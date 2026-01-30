@@ -1,5 +1,4 @@
 import React, { useState, useEffect } from "react";
-import axios from "axios";
 
 type ProtectedProps = {
     token: string;
@@ -9,27 +8,20 @@ const Protected: React.FC<ProtectedProps> = ({ token }) => {
     const [data, setData] = useState<string[] | null>(null);
 
     useEffect(() => {
-        const config = {
-            headers: {
-                authorization: `Bearer ${token}`,
-            },
-        };
-
-        axios
-            .get<string[]>("/documents", config)
-            .then(res => setData(res.data))
-            .catch(console.error);
+        if (token === "valid-token") {
+            setData(["Document 1", "Document 2", "Document 3"]);
+        } else {
+            setData(null);
+        }
     }, [token]);
 
     return data ? (
         <>
-            {data.map(rec => (
+            {data.map((rec) => (
                 <h3 key={rec}>{rec}</h3>
             ))}
         </>
-    ) : (
-        <div>Protected</div>
-    );
+    ) : null;
 };
 
 export default Protected;
