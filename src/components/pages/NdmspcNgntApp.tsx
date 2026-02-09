@@ -7,6 +7,7 @@ import {
   Minimize2,
   Database,
   X,
+  Menu,
 } from "lucide-react";
 
 // Components
@@ -178,7 +179,16 @@ export function NdmspcNgntApp() {
                 onClick={() => setIsMobileSidebarOpen(!isMobileSidebarOpen)}
                 className="md:hidden h-7 w-7"
               >
-                <LayoutDashboard size={16} />
+                <Menu size={16} />
+              </Button>
+              {/* Mobile 2D/3D Toggle */}
+              <Button 
+                variant="ghost" 
+                size="icon" 
+                onClick={() => setIsSpatialMode(!isSpatialMode)}
+                className={`md:hidden h-7 w-7 rounded-lg transition-all ${isSpatialMode ? "bg-primary text-primary-foreground" : "opacity-60"}`}
+              >
+                {isSpatialMode ? <LayoutDashboard size={16} /> : <LucideBox size={16} />}
               </Button>
               <div className="h-2 w-2 rounded-full bg-primary animate-pulse" />
               <span className="text-[9px] md:text-[10px] font-black uppercase tracking-widest text-foreground/70 truncate max-w-[100px] md:max-w-[150px]">{activeWorkspace.title}</span>
