@@ -1,4 +1,4 @@
-import { Cpu, Globe, Database, FileUp } from "lucide-react";
+import { FileUp } from "lucide-react";
 // Add a special "Loader" workspace definition
 export const LOADER_WORKSPACE = {
   id: "loader",

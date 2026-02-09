@@ -4,19 +4,18 @@ import { useStore } from "../../store/useStore";
 import {
   Box as LucideBox,
   LayoutDashboard,
-  Maximize2,
   Minimize2,
   Database,
   X,
 } from "lucide-react";
 
 // Components
-import { Rail } from "./Rail";
-import { Inspector } from "./Inspector";
-import { Workspace } from "./Workspace";
-import { Scene } from "./Scene";
-import { TopHeader } from "./Header";
-import { StateManager } from "./StateManager";
+import { Rail } from "../layout/Rail";
+import { Inspector } from "../inspection/Inspector";
+import { Workspace } from "../layout/Workspace";
+import { Scene } from "../visualization/Scene";
+import { TopHeader } from "../layout/Header";
+import { StateManager } from "../store/StateManager";
 import { Button } from "../ui/button";
 
 // Data
@@ -40,8 +39,8 @@ export function NdmspcNgntApp() {
 
   // Loader states
   const [url, setUrl] = useState("");
-  const [isLoading, setIsLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [isLoading] = useState(false);
+  const [error] = useState<string | null>(null);
 
   const mockUser = {
     fullName: "Mvala Architect",

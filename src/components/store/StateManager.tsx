@@ -1,4 +1,4 @@
-import React from "react";
+
 import { useStore } from "../../store/useStore";
 import { ScrollArea } from "../ui/scroll-area";
 import { Database, Braces, FileCode, DownloadCloud } from "lucide-react";

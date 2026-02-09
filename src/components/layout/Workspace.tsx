@@ -1,4 +1,4 @@
-import React from "react";
+
 import { Layout, Code2 } from "lucide-react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../ui/tabs";
 

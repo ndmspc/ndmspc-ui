@@ -1,7 +1,5 @@
-import React from "react";
-import { SidebarForm } from "./SidebarForm";
+import { SidebarForm } from "../forms/SidebarForm";
 import { ScrollArea } from "../ui/scroll-area";
-import { Button } from "../ui/button";
 import { Upload } from "lucide-react";
 
 export function Inspector({ activeWorkspace, onFormChange, onExport, initialValues, onFileUpload }: any) {
