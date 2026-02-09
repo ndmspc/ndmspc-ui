@@ -11,7 +11,13 @@ import {
 import useAuth from "../../hooks/useAuth";
 
 export function UserAccount() {
+  const hasConfig =
+    Boolean(import.meta.env.VITE_KEYCLOAK_URL) &&
+    Boolean(import.meta.env.VITE_KEYCLOAK_REALM) &&
+    Boolean(import.meta.env.VITE_KEYCLOAK_CLIENT);
   const [isAuthenticated, , userInfo, login, logout] = useAuth();
+
+  if (!hasConfig) return null;
 
   return (
     <DropdownMenu>
