@@ -1,0 +1,126 @@
+import React, { useRef, useEffect } from "react";
+import { useFrame, useThree } from "@react-three/fiber";
+import {
+  PerspectiveCamera,
+  Environment,
+  ContactShadows,
+  Box,
+} from "@react-three/drei";
+import { useKeyboard } from "../../hooks/useKeyboard";
+import { SpatialInspector } from "./SpatialInspector";
+import * as THREE from "three";
+
+export function Scene({
+  isSpatialMode,
+  isExpanded,
+  activeWorkspace,
+  liveJson,
+  onFormChange,
+  user,
+  onFileUpload,
+  onUrlLoad,
+  url,
+  setUrl,
+  isLoading,
+  error,
+  onExport,
+}: any) {
+  const { gl } = useThree();
+  const keys = useKeyboard();
+
+  const rotation = useRef({ x: 0, y: 0 });
+  const isDragging = useRef(false);
+
+  useEffect(() => {
+    const handleMouseDown = () => (isDragging.current = true);
+    const handleMouseUp = () => (isDragging.current = false);
+    const handleMouseMove = (e: MouseEvent) => {
+      if (!isDragging.current || !isSpatialMode) return;
+      rotation.current.y -= e.movementX * 0.002;
+      rotation.current.x -= e.movementY * 0.002;
+      rotation.current.x = Math.max(
+        -Math.PI / 2.1,
+        Math.min(Math.PI / 2.1, rotation.current.x)
+      );
+    };
+
+    gl.domElement.addEventListener("mousedown", handleMouseDown);
+    window.addEventListener("mouseup", handleMouseUp);
+    window.addEventListener("mousemove", handleMouseMove);
+    return () => {
+      gl.domElement.removeEventListener("mousedown", handleMouseDown);
+      window.removeEventListener("mouseup", handleMouseUp);
+      window.removeEventListener("mousemove", handleMouseMove);
+    };
+  }, [gl, isSpatialMode]);
+
+  useFrame((state, delta) => {
+    if (!isSpatialMode) return;
+    state.camera.rotation.set(rotation.current.x, rotation.current.y, 0, "YXZ");
+
+    const moveSpeed = 12 * delta;
+    const { forward, backward, left, right, up, down } = keys;
+    const forwardVec = new THREE.Vector3(0, 0, -1).applyQuaternion(
+      state.camera.quaternion
+    );
+    const sideVec = new THREE.Vector3(1, 0, 0).applyQuaternion(
+      state.camera.quaternion
+    );
+    const worldUp = new THREE.Vector3(0, 1, 0);
+
+    if (forward) state.camera.position.addScaledVector(forwardVec, moveSpeed);
+    if (backward) state.camera.position.addScaledVector(forwardVec, -moveSpeed);
+    if (left) state.camera.position.addScaledVector(sideVec, -moveSpeed);
+    if (right) state.camera.position.addScaledVector(sideVec, moveSpeed);
+    if (up) state.camera.position.addScaledVector(worldUp, moveSpeed);
+    if (down) state.camera.position.addScaledVector(worldUp, -moveSpeed);
+  });
+
+  return (
+    <>
+      {/* Move camera to be in front of the cube at [0, 0, 0] */}
+      <PerspectiveCamera makeDefault position={[0, 2, 6]} lookAt={[0, 0, 0]} />
+      <Environment preset="city" />
+      <ambientLight intensity={0.5} />
+      <pointLight position={[10, 10, 10]} intensity={1.5} />
+      {isSpatialMode && (
+        <>
+          {/* Center cube at [0, 0.75, 0] so it sits on the grid */}
+          <Box position={[0, 0.75, 0]} args={[1.5, 1.5, 1.5]}>
+            <meshStandardMaterial
+              color={liveJson?.renderer?.raytracing ? "#3b82f6" : "#71717a"}
+              metalness={0.6}
+              roughness={0.2}
+            />
+          </Box>
+          {isExpanded && (
+            <group position={[2.5, 1.5, 0]}>
+              <SpatialInspector
+                activeWorkspace={activeWorkspace}
+                onFormChange={onFormChange}
+                onFileUpload={onFileUpload}
+                onUrlLoad={onUrlLoad}
+                url={url}
+                setUrl={setUrl}
+                isLoading={isLoading}
+                error={error}
+                onExport={onExport}
+                liveJson={liveJson}
+              />
+            </group>
+          )}
+          <gridHelper
+            args={[40, 40, 0x888888, 0x444444]}
+            position={[0, 0, 0]}
+          />
+          <ContactShadows
+            position={[0, 0, 0]}
+            opacity={0.5}
+            scale={20}
+            blur={2.5}
+          />
+        </>
+      )}
+    </>
+  );
+}

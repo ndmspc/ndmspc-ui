@@ -1,17 +1,5 @@
-import useAuth from "./hooks/useAuth.tsx";
-import Protected from "./components/pages/Protected.tsx";
-import Public from "./components/pages/Public.tsx";
+import { NdmspcNgntApp } from "./components/F3F/NdmspcNgntApp";
 
-function App() {
-    const [isLogin, token, userInfo, logout, isLoading] = useAuth();
-
-    console.log("App render - isLogin:", isLogin, "token:", token, "isLoading:", isLoading);
-
-    return isLogin ? (
-        <Protected token={token || ""} userInfo={userInfo} onLogout={logout} />
-    ) : (
-        <Public />
-    );
+export default function App() {
+  return <NdmspcNgntApp />;
 }
-
-export default App;
