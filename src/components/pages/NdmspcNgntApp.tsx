@@ -30,6 +30,7 @@ export function NdmspcNgntApp() {
   const [isSpatialMode, setIsSpatialMode] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [showStateRegistry, setShowStateRegistry] = useState(false);
+  const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
 
   // Resizable Logic
   const [inspectorWidth, setInspectorWidth] = useState<number | null>(null);
@@ -124,8 +125,17 @@ export function NdmspcNgntApp() {
   return (
     <div className="flex h-screen w-full bg-background text-foreground transition-colors duration-300 relative overflow-hidden font-sans">
 
+      {/* Mobile Overlay for Sidebar */}
+      {!isFullscreen && isMobileSidebarOpen && (
+        <div 
+          className="fixed inset-0 bg-black/50 z-40 md:hidden" 
+          onClick={() => setIsMobileSidebarOpen(false)}
+        />
+      )}
+
       {/* 1. SIDEBAR RAIL */}
-      <aside className={`border-r border-border flex transition-all duration-300 ease-in-out bg-card z-30 ${isExpanded && !isSpatialMode ? "w-auto" : "w-[72px]"}`}>
+      {!isFullscreen && (
+      <aside className={`border-r border-border flex transition-all duration-300 ease-in-out bg-card z-50 ${isExpanded && !isSpatialMode ? "w-auto" : "w-[72px]"} fixed md:relative h-full left-0 top-0 ${isMobileSidebarOpen ? "translate-x-0" : "-translate-x-full md:translate-x-0"}`}>
         <div className="flex flex-col h-full shrink-0 border-r border-border/50">
           <div className="flex flex-col items-center py-4 border-b border-border/50 gap-2">
             <Button variant="ghost" size="icon" onClick={() => setIsSpatialMode(!isSpatialMode)} className={`h-10 w-10 rounded-xl transition-all ${isSpatialMode ? "bg-primary text-primary-foreground shadow-lg" : "opacity-50 hover:opacity-100"}`}>
@@ -139,7 +149,7 @@ export function NdmspcNgntApp() {
         {!isSpatialMode && isExpanded && (
           <div
             style={{ width: inspectorWidth ? `${inspectorWidth}px` : "fit-content", minWidth: "280px", maxWidth: "850px" }}
-            className="flex flex-col shrink-0 relative group h-full"
+            className="flex flex-col shrink-0 relative group h-full md:min-w-[280px] min-w-[240px]"
           >
             <Inspector
               activeWorkspace={activeWorkspace}
@@ -148,31 +158,43 @@ export function NdmspcNgntApp() {
               initialValues={liveConfigs[activeWorkspace.id]}
               onFileUpload={handleFileUpload}
             />
-            <div onMouseDown={() => { isResizing.current = true; document.body.style.cursor = "col-resize"; }} className="absolute -right-1 top-0 w-2 h-full cursor-col-resize z-50 group-hover:bg-primary/10 transition-colors" />
+            <div onMouseDown={() => { isResizing.current = true; document.body.style.cursor = "col-resize"; }} className="hidden md:block absolute -right-1 top-0 w-2 h-full cursor-col-resize z-50 group-hover:bg-primary/10 transition-colors" />
           </div>
         )}
       </aside>
+      )}
 
       {/* 2. MAIN VIEWPORT */}
-      <main className="flex-1 relative bg-muted/20">
-        <div ref={viewportRef} className={`w-full h-full relative overflow-hidden transition-all duration-500 shadow-inner flex flex-col bg-background ${isFullscreen ? "rounded-none p-0" : "rounded-xl border border-border"}`}>
+      <main className="flex-1 relative bg-muted/20 md:ml-0">
+        <div ref={viewportRef} className={`w-full h-full relative overflow-hidden transition-all duration-500 shadow-inner flex flex-col bg-background ${isFullscreen ? "rounded-none p-0" : "md:rounded-xl md:border border-border"}`}>
 
-          <div className="flex items-center justify-between p-3 border-b border-border/40 bg-background/80 backdrop-blur-md z-[100] w-full shrink-0">
-            <div className="flex items-center gap-3 pl-2">
+          {!isFullscreen && (
+          <div className="flex items-center justify-between p-2 md:p-3 border-b border-border/40 bg-background/80 backdrop-blur-md z-[100] w-full shrink-0">
+            <div className="flex items-center gap-2 md:gap-3 pl-1 md:pl-2">
+              {/* Mobile Menu Button */}
+              <Button 
+                variant="ghost" 
+                size="icon" 
+                onClick={() => setIsMobileSidebarOpen(!isMobileSidebarOpen)}
+                className="md:hidden h-7 w-7"
+              >
+                <LayoutDashboard size={16} />
+              </Button>
               <div className="h-2 w-2 rounded-full bg-primary animate-pulse" />
-              <span className="text-[10px] font-black uppercase tracking-widest text-foreground/70 truncate max-w-[150px]">{activeWorkspace.title}</span>
-              <div className="h-4 w-[1px] bg-border mx-1" />
-              <Button variant="ghost" onClick={() => setShowStateRegistry(!showStateRegistry)} className="h-6 px-2 gap-2 text-[9px] uppercase font-bold text-muted-foreground hover:text-primary">
-                <Database size={12} /> Registry
+              <span className="text-[9px] md:text-[10px] font-black uppercase tracking-widest text-foreground/70 truncate max-w-[100px] md:max-w-[150px]">{activeWorkspace.title}</span>
+              <div className="h-4 w-[1px] bg-border mx-0.5 md:mx-1" />
+              <Button variant="ghost" onClick={() => setShowStateRegistry(!showStateRegistry)} className="h-6 px-1.5 md:px-2 gap-1 md:gap-2 text-[8px] md:text-[9px] uppercase font-bold text-muted-foreground hover:text-primary">
+                <Database size={12} /> <span className="hidden sm:inline">Registry</span>
               </Button>
             </div>
             <TopHeader />
           </div>
+          )}
 
           <div className="flex-1 relative overflow-hidden">
             {showStateRegistry && (
-              <div className="absolute inset-4 z-[110] animate-in zoom-in-95 fade-in duration-200">
-                <div className="relative h-full">
+              <div className="absolute inset-2 sm:inset-4 md:inset-6 z-[110] animate-in zoom-in-95 fade-in duration-200">
+                <div className="relative h-full overflow-hidden">
                   <Button variant="ghost" size="icon" onClick={() => setShowStateRegistry(false)} className="absolute top-2 right-2 z-[120] h-8 w-8 bg-background shadow-xl rounded-full border border-border/50"><X size={14} /></Button>
                   <StateManager onExport={handleExport} />
                 </div>
@@ -196,15 +218,15 @@ export function NdmspcNgntApp() {
             </div>
 
             {!isSpatialMode && (
-              <div className="absolute inset-0 z-40 pointer-events-none p-4">
+              <div className="absolute inset-0 z-40 pointer-events-none p-2 md:p-4">
                 <div className="pointer-events-auto h-full w-full flex flex-col">
                   <Workspace liveJson={liveConfigs[activeWorkspace.id]} activeTitle={activeWorkspace.title} />
                 </div>
               </div>
             )}
 
-            <div className="absolute bottom-6 right-6 z-[100] pointer-events-auto">
-              <Button variant="outline" size="icon" onClick={toggleFullscreen} className="bg-background/80 backdrop-blur-md rounded-full h-10 w-10 shadow-xl border-border/50 transition-transform active:scale-90"><Minimize2 size={18} /></Button>
+            <div className="absolute bottom-3 right-3 md:bottom-6 md:right-6 z-[100] pointer-events-auto">
+              <Button variant="outline" size="icon" onClick={toggleFullscreen} className="bg-background/80 backdrop-blur-md rounded-full h-8 w-8 md:h-10 md:w-10 shadow-xl border-border/50 transition-transform active:scale-90"><Minimize2 size={16} className="md:w-[18px] md:h-[18px]" /></Button>
             </div>
           </div>
         </div>
