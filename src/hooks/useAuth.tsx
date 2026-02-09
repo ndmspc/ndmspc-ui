@@ -37,15 +37,32 @@ export interface UserInfo {
 
 
 const useAuth = (): [boolean, string | null, UserInfo | null, () => void, () => void, boolean] => {
-  const isRun = useRef(false);
+  const initState = useRef<"idle" | "in-progress" | "ready">("idle");
   const [token, setToken] = useState<string | null>(null);
   const [isLogin, setLogin] = useState(false);
   const [userInfo, setUserInfo] = useState<UserInfo | null>(null);
   const [isLoading, setIsLoading] = useState(true);
 
-  useEffect(() => {
-    if (isRun.current) return;
-    isRun.current = true;
+  const hasConfig =
+    Boolean(import.meta.env.VITE_KEYCLOAK_URL) &&
+    Boolean(import.meta.env.VITE_KEYCLOAK_REALM) &&
+    Boolean(import.meta.env.VITE_KEYCLOAK_CLIENT);
+
+  const initAuth = (onLoad: "check-sso" | "login-required") => {
+    if (initState.current === "in-progress") return Promise.resolve(false);
+    if (initState.current === "ready") {
+      if (onLoad === "login-required") {
+        client.login();
+      }
+      return Promise.resolve(true);
+    }
+    if (!hasConfig) {
+      initState.current = "idle";
+      setIsLoading(false);
+      return Promise.resolve(false);
+    }
+    initState.current = "in-progress";
+    setIsLoading(true);
 
     console.log("Starting Keycloak initialization...");
     console.log("Keycloak config:", {
@@ -54,13 +71,14 @@ const useAuth = (): [boolean, string | null, UserInfo | null, () => void, () => 
       clientId: import.meta.env.VITE_KEYCLOAK_CLIENT,
     });
 
-    client
+    return client
       .init({
-        onLoad: "check-sso",
+        onLoad,
         checkLoginIframe: false,
-        enableLogging: true
+        enableLogging: true,
       })
       .then((res) => {
+        initState.current = "ready";
         console.log("Keycloak init success, authenticated:", res);
         console.log("Token:", client.token);
         setLogin(res);
@@ -69,25 +87,37 @@ const useAuth = (): [boolean, string | null, UserInfo | null, () => void, () => 
         if (res) {
           return client.loadUserInfo();
         }
+
+        return null;
       })
       .then((info) => {
         if (info) {
           console.log("User info loaded:", info);
           setUserInfo(info as UserInfo);
         }
+
+        return true;
       })
       .catch((error) => {
-        console.error("Keycloak error:", error);
+        initState.current = "idle";
+        if (onLoad !== "check-sso") {
+          console.error("Keycloak error:", error);
+        }
+        return false;
       })
       .finally(() => {
         console.log("Keycloak initialization complete");
         setIsLoading(false);
       });
-  }, []);
+  };
 
   const login = () => {
-    client.login();
+    initAuth("login-required");
   };
+  useEffect(() => {
+    initAuth("check-sso");
+  }, []);
+
 
   const logout = () => {
     client.logout({
