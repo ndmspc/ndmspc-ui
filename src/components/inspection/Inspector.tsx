@@ -5,13 +5,13 @@ import { Upload } from "lucide-react";
 export function Inspector({ activeWorkspace, onFormChange, onExport, initialValues, onFileUpload }: any) {
   return (
     <div className="flex flex-col h-full overflow-hidden">
-      <div className="p-4 border-b border-border bg-muted/20">
-        <h1 className="text-[10px] font-bold uppercase tracking-widest text-primary truncate">
+      <div className="p-3 md:p-4 border-b border-border bg-muted/20">
+        <h1 className="text-[9px] md:text-[10px] font-bold uppercase tracking-widest text-primary truncate">
           {activeWorkspace.title}
         </h1>
       </div>
       <ScrollArea className="flex-1">
-        <div className="p-4 min-w-[280px]">
+        <div className="p-3 md:p-4 min-w-[240px] md:min-w-[280px]">
           {activeWorkspace.id === 'loader' ? (
             <div className="space-y-6">
               <label className="flex flex-col items-center justify-center w-full h-32 border-2 border-dashed border-border rounded-xl cursor-pointer hover:bg-muted/50 transition-all group">
