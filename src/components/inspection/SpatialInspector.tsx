@@ -1,6 +1,5 @@
-import React from "react";
 import { Html, Float, Billboard } from "@react-three/drei";
-import { SidebarForm } from "./SidebarForm";
+import { SidebarForm } from "../forms/SidebarForm";
 import { ScrollArea } from "../ui/scroll-area";
 import { Upload } from "lucide-react";
 

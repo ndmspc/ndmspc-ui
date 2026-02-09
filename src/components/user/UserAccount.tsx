@@ -1,4 +1,3 @@
-import React from "react";
 import { User, Shield, LogOut, Mail, Settings, LogIn } from "lucide-react";
 import { Button } from "../ui/button";
 import {

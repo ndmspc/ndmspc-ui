@@ -1,4 +1,4 @@
-import { NdmspcNgntApp } from "./components/F3F/NdmspcNgntApp";
+import { NdmspcNgntApp } from "./components/pages/NdmspcNgntApp";
 
 export default function App() {
   return <NdmspcNgntApp />;

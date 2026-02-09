@@ -1,4 +1,4 @@
-import React, { useRef, useEffect } from "react";
+import { useRef, useEffect } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
 import {
   PerspectiveCamera,
@@ -7,7 +7,7 @@ import {
   Box,
 } from "@react-three/drei";
 import { useKeyboard } from "../../hooks/useKeyboard";
-import { SpatialInspector } from "./SpatialInspector";
+import { SpatialInspector } from "../inspection/SpatialInspector";
 import * as THREE from "three";
 
 export function Scene({
@@ -16,7 +16,6 @@ export function Scene({
   activeWorkspace,
   liveJson,
   onFormChange,
-  user,
   onFileUpload,
   onUrlLoad,
   url,

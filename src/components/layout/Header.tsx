@@ -1,31 +1,12 @@
-import React, { useEffect, useState } from "react";
-import { Sun, Moon, Monitor } from "lucide-react";
-import { UserAccount } from "./UserAccount";
+import { useEffect, useState } from "react";
+import { Sun, Moon } from "lucide-react";
+import { UserAccount } from "../user/UserAccount";
 import { Button } from "../ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuTrigger,
-} from "../ui/dropdown-menu";
 
 export function TopHeader() {
   const [isDark, setIsDark] = useState(() =>
     document.documentElement.classList.contains("dark")
   );
-
-  // Simulated User Data
-  const mockUser = {
-    fullName: "Mvala Architect",
-    email: "mvala@f3f-ngnt.io",
-    username: "admin_mvala",
-    roles: ["Super_User", "Engine_Admin"],
-  };
-
-  const handleLogout = () => {
-    alert("Session Terminated");
-  };
 
   useEffect(() => {
     const root = window.document.documentElement;
@@ -53,7 +34,7 @@ export function TopHeader() {
         )}
       </Button>
       {/* SEPARATE USER COMPONENT */}
-      <UserAccount user={mockUser} onLogout={handleLogout} />
+      <UserAccount />
     </div>
   );
 }
