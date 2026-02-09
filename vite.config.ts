@@ -26,9 +26,47 @@ export default defineConfig({
         secure: false,
       }
     }
-
-  }
-
+  },
+  build: {
+    // Suppress chunk size warnings
+    chunkSizeWarningLimit: 1000,
+    // Use esbuild for lightweight minification
+    minify: 'esbuild',
+    // Disable source maps in production to save memory
+    sourcemap: false,
+    // Reduce peak memory during bundling
+    rollupOptions: {
+      output: {
+        // Increase max parallel writes to reduce memory buildup
+        experimentalMinChunkSize: 20000,
+        manualChunks(id) {
+          if (id.includes('node_modules/react')) {
+            return 'react-vendor';
+          }
+          if (id.includes('node_modules/three')) {
+            return 'three-vendor';
+          }
+          if (id.includes('node_modules/@react-three')) {
+            return 'react-three-vendor';
+          }
+        },
+      },
+    },
+  },
+  optimizeDeps: {
+    // Pre-bundle large dependencies to reduce memory usage during build
+    include: [
+      'react',
+      'react-dom',
+      'three',
+      'zustand',
+      'axios',
+    ],
+  },
+  ssr: {
+    // Skip node modules that cause OOM
+    noExternal: [],
+  },
 })
 
 
