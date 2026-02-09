@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect, useCallback } from "react";
 import { Canvas } from "@react-three/fiber";
 import { useStore } from "../../store/useStore";
+import { brokerManagerGet } from "@ndmspc/ndmvr";
 import {
   Box as LucideBox,
   LayoutDashboard,
@@ -22,7 +23,58 @@ import { Button } from "../ui/button";
 // Data
 import { LOADER_WORKSPACE } from "../../data/schemas";
 
+const apiUrl = import.meta.env.VITE_NDMSPC_API_URL || "http://localhost:8080/api";
+
 export function NdmspcNgntApp() {
+  // WebSocket Connection
+  const connectWebSocket = () => {
+    const wsUrl = apiUrl.replace("/api", "/ws/root.websocket").replace("http", "ws");
+    console.log("Connecting to WebSocket:", wsUrl);
+    try {
+      brokerManagerGet().getBrokerByUrl(wsUrl, true);
+      setWsConnected(true);
+      console.log("WebSocket connection initiated to:", wsUrl);
+    } catch (error) {
+      console.error("Failed to connect WebSocket:", error);
+      setWsConnected(false);
+    }
+  };
+
+  const disconnectWebSocket = () => {
+    const wsUrl = apiUrl.replace("/api", "/ws/root.websocket").replace("http", "ws");
+    console.log("Disconnecting from WebSocket:", wsUrl);
+    try {
+      brokerManagerGet().disconnectWsByUrl(wsUrl);
+      setWsConnected(false);
+      setLastHeartbeat(null);
+      console.log("WebSocket disconnected");
+    } catch (error) {
+      console.error("Failed to disconnect WebSocket:", error);
+    }
+  };
+
+  // Connect WebSocket on component mount
+  useEffect(() => {
+    // Auto-connect on mount
+    connectWebSocket();
+    
+    // Cleanup on unmount or re-run (React Strict Mode)
+    return () => {
+      try {
+        const wsUrl = apiUrl.replace("/api", "/ws/root.websocket").replace("http", "ws");
+        console.log("Cleaning up WebSocket connection:", wsUrl);
+        brokerManagerGet()?.disconnectWsByUrl(wsUrl);
+      } catch (error) {
+        console.log("Cleanup: brokerManager not available or already disconnected");
+      }
+    };
+  }, []);
+
+  // Handle heartbeat updates from DataStreamViewer
+  const handleHeartbeat = () => {
+    setLastHeartbeat(Date.now());
+  };
+
   const { workspaces, liveConfigs, addWorkspace, updateConfig } = useStore();
 
   // --- STATE MANAGEMENT ---
@@ -32,6 +84,8 @@ export function NdmspcNgntApp() {
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [showStateRegistry, setShowStateRegistry] = useState(false);
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
+  const [wsConnected, setWsConnected] = useState(false);
+  const [lastHeartbeat, setLastHeartbeat] = useState<number | null>(null);
 
   // Resizable Logic
   const [inspectorWidth, setInspectorWidth] = useState<number | null>(null);
@@ -197,7 +251,7 @@ export function NdmspcNgntApp() {
                 <Database size={12} /> <span className="hidden sm:inline">Registry</span>
               </Button>
             </div>
-            <TopHeader />
+            <TopHeader wsConnected={wsConnected} lastHeartbeat={lastHeartbeat} onConnectWs={connectWebSocket} onDisconnectWs={disconnectWebSocket} />
           </div>
           )}
 
@@ -230,7 +284,7 @@ export function NdmspcNgntApp() {
             {!isSpatialMode && (
               <div className="absolute inset-0 z-40 pointer-events-none p-2 md:p-4">
                 <div className="pointer-events-auto h-full w-full flex flex-col">
-                  <Workspace liveJson={liveConfigs[activeWorkspace.id]} activeTitle={activeWorkspace.title} />
+                  <Workspace liveJson={liveConfigs[activeWorkspace.id]} activeTitle={activeWorkspace.title} onHeartbeat={handleHeartbeat} />
                 </div>
               </div>
             )}
