@@ -55,7 +55,7 @@ export function TopHeader({ wsConnected = false, lastHeartbeat = null, onConnect
       {/* WebSocket Status - Compact */}
       <button
         onClick={() => setShowWsInfo(!showWsInfo)}
-        className="flex items-center gap-1.5 px-2 py-1 rounded-lg bg-muted/40 border border-border/30 cursor-pointer hover:bg-muted/60 transition-colors relative"
+        className="flex items-center gap-1.5 px-2 py-1 bg-muted/40 border border-border/30 cursor-pointer hover:bg-muted/60 transition-colors relative"
         title="Click for WebSocket info"
       >
         {wsConnected ? (
@@ -73,7 +73,7 @@ export function TopHeader({ wsConnected = false, lastHeartbeat = null, onConnect
 
       {/* WebSocket Info Popover */}
       {showWsInfo && (
-        <div className="absolute top-10 right-0 z-50 w-[28rem] bg-card border border-border rounded-lg shadow-lg p-4 animate-in fade-in zoom-in-95 duration-200 max-w-[calc(100vw-2rem)]">
+        <div className="absolute top-10 right-0 z-30 w-[28rem] bg-card border border-border shadow-lg p-4 animate-in fade-in zoom-in-95 duration-200 max-w-[calc(100vw-2rem)]">
           <div className="flex items-center justify-between mb-4">
             <span className="text-sm font-bold uppercase text-foreground">WebSocket Info</span>
             <button
@@ -153,7 +153,7 @@ export function TopHeader({ wsConnected = false, lastHeartbeat = null, onConnect
       {/* Overlay to close popover */}
       {showWsInfo && (
         <div 
-          className="fixed inset-0 z-40"
+          className="fixed inset-0 z-20"
           onClick={() => setShowWsInfo(false)}
         />
       )}
@@ -162,7 +162,7 @@ export function TopHeader({ wsConnected = false, lastHeartbeat = null, onConnect
       <Button
         variant="ghost"
         size="icon"
-        className="h-8 w-8 rounded-full transition-all duration-300 active:scale-90"
+        className="h-8 w-8 transition-all duration-300 active:scale-90"
         onClick={() => setIsDark(!isDark)}
         title={isDark ? "Switch to Light Mode" : "Switch to Dark Mode"}
       >

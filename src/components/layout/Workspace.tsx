@@ -20,8 +20,8 @@ export function Workspace({
   onConnectionFailed,
   onConnectionClosed,
 }: WorkspaceProps) {
-  const [gridRows, setGridRows] = useState(2);
-  const [gridCols, setGridCols] = useState(2);
+  const [gridRows, setGridRows] = useState(1);
+  const [gridCols, setGridCols] = useState(1);
   const [activeTab, setActiveTab] = useState("viewport");
 
   const totalPads = gridRows * gridCols;

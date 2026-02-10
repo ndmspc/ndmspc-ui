@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { persist } from 'zustand/middleware';
 import { DEFAULT_SCHEMAS } from '../data/schemas';
 
 const generateDefaults = (properties: any) => {
@@ -21,23 +22,75 @@ interface AppState {
   workspaces: any[];
   liveConfigs: Record<string, any>;
   addWorkspace: (schema: any) => void;
+  deleteWorkspace: (id: string) => void;
   updateConfig: (id: string, data: any) => void;
+  updateWorkspaceTitle: (id: string, title: string) => void;
+  updateWorkspace: (id: string, workspace: any) => void;
+  clearAllWorkspaces: () => void;
+  resetToDefaults: () => void;
 }
 
-export const useStore = create<AppState>((set) => ({
-  workspaces: DEFAULT_SCHEMAS,
-  liveConfigs: DEFAULT_SCHEMAS.reduce((acc, ws) => {
-    acc[ws.id] = generateDefaults(ws.properties);
-    return acc;
-  }, {} as Record<string, any>),
+export const useStore = create<AppState>()(
+  persist(
+    (set) => ({
+      workspaces: DEFAULT_SCHEMAS,
+      liveConfigs: DEFAULT_SCHEMAS.reduce((acc, ws) => {
+        acc[ws.id] = generateDefaults(ws.properties);
+        return acc;
+      }, {} as Record<string, any>),
 
-  addWorkspace: (schema) => set((state) => ({
-    workspaces: [schema, ...state.workspaces],
-    liveConfigs: { ...state.liveConfigs, [schema.id]: generateDefaults(schema.properties) }
-  })),
+      addWorkspace: (schema) => set((state) => {
+        const newWorkspaces = [schema, ...state.workspaces];
+        const newLiveConfigs = { ...state.liveConfigs, [schema.id]: generateDefaults(schema.properties) };
+        return {
+          workspaces: newWorkspaces,
+          liveConfigs: newLiveConfigs
+        };
+      }),
 
-  updateConfig: (id, data) => set((state) => ({
-    liveConfigs: { ...state.liveConfigs, [id]: data }
-  })),
-}));
+      deleteWorkspace: (id) => set((state) => {
+        const newLiveConfigs = { ...state.liveConfigs };
+        delete newLiveConfigs[id];
+        return {
+          workspaces: state.workspaces.filter((ws) => ws.id !== id),
+          liveConfigs: newLiveConfigs
+        };
+      }),
+
+      updateConfig: (id, data) => set((state) => ({
+        liveConfigs: { ...state.liveConfigs, [id]: data }
+      })),
+
+      updateWorkspaceTitle: (id, title) => set((state) => ({
+        workspaces: state.workspaces.map((ws) =>
+          ws.id === id ? { ...ws, title } : ws
+        ),
+      })),
+
+      updateWorkspace: (id, workspace) => set((state) => ({
+        workspaces: state.workspaces.map((ws) =>
+          ws.id === id ? workspace : ws
+        ),
+        liveConfigs: { ...state.liveConfigs, [id]: generateDefaults(workspace.properties) }
+      })),
+
+      clearAllWorkspaces: () => set(() => ({
+        workspaces: [],
+        liveConfigs: {}
+      })),
+
+      resetToDefaults: () => set(() => ({
+        workspaces: DEFAULT_SCHEMAS,
+        liveConfigs: DEFAULT_SCHEMAS.reduce((acc, ws) => {
+          acc[ws.id] = generateDefaults(ws.properties);
+          return acc;
+        }, {} as Record<string, any>)
+      })),
+    }),
+    {
+      name: 'ndmspc-workspaces-storage',
+      partialize: (state) => ({ workspaces: state.workspaces, liveConfigs: state.liveConfigs }),
+    }
+  )
+);
 

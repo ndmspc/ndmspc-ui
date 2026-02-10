@@ -98,13 +98,6 @@ const useAuth = (): [boolean, string | null, UserInfo | null, () => void, () => 
       setIsLoading(true);
     }
 
-    console.log(`Starting Keycloak initialization (${onLoad ? onLoad : "manual check"}, timeout: ${timeout}ms)...`);
-    console.log("Keycloak config:", {
-      url: import.meta.env.VITE_KEYCLOAK_URL,
-      realm: import.meta.env.VITE_KEYCLOAK_REALM,
-      clientId: import.meta.env.VITE_KEYCLOAK_CLIENT,
-    });
-
     const initOptions: any = {
       checkLoginIframe: false,
       enableLogging: true,
@@ -132,8 +125,6 @@ const useAuth = (): [boolean, string | null, UserInfo | null, () => void, () => 
         }
         initState.current = "ready";
         setKeycloakAvailable(true);
-        console.log("Keycloak init success, authenticated:", res);
-        console.log("Token:", client.token);
         setLogin(res);
         setToken(client.token ?? null);
 
@@ -145,7 +136,6 @@ const useAuth = (): [boolean, string | null, UserInfo | null, () => void, () => 
       })
       .then((info) => {
         if (info) {
-          console.log("User info loaded:", info);
           setUserInfo(info as UserInfo);
         }
 
@@ -171,13 +161,11 @@ const useAuth = (): [boolean, string | null, UserInfo | null, () => void, () => 
           initState.current = "idle";
           
           // Try to use existing SSO info even when service is down
-          console.log("Checking for existing SSO session...");
           if (client.token && client.tokenParsed) {
             const now = Math.floor(Date.now() / 1000);
             const tokenExp = client.tokenParsed.exp;
             
             if (tokenExp && tokenExp > now) {
-              console.log("Found valid stored token, using it despite service being down");
               initState.current = "ready";
               setLogin(true);
               setToken(client.token);
@@ -198,18 +186,16 @@ const useAuth = (): [boolean, string | null, UserInfo | null, () => void, () => 
               };
               
               setUserInfo(userInfoFromToken);
-              console.log("Using user info from stored token:", userInfoFromToken);
               return true;
             } else {
-              console.log("Stored token is expired");
+              // Stored token is expired
             }
           } else {
-            console.log("No stored token found");
+            // No stored token found
           }
         } else {
           // Server is running - mark as available even though init failed
           // This allows user to retry login
-          console.log("Server is running and responsive - marking as available");
           setKeycloakAvailable(true);
         }
         
@@ -233,7 +219,6 @@ const useAuth = (): [boolean, string | null, UserInfo | null, () => void, () => 
         return false;
       })
       .finally(() => {
-        console.log(`Keycloak ${onLoad} initialization complete`);
         if (!onLoad) {
           setIsLoading(false);
         }
@@ -241,8 +226,6 @@ const useAuth = (): [boolean, string | null, UserInfo | null, () => void, () => 
   };
 
   const login = async () => {
-    console.log("Initiating Keycloak login...");
-    
     // Clear previous error
     setErrorMessage(null);
     
@@ -259,12 +242,10 @@ const useAuth = (): [boolean, string | null, UserInfo | null, () => void, () => 
     
     // If already authenticated or ready, just trigger login
     if (client.authenticated || initState.current === "ready") {
-      console.log("Server is available, proceeding with login redirect...");
       client.login();
       return;
     }
     
-    console.log("Keycloak server is available, initializing with login-required...");
     // Try to initialize with login-required
     initAuth("login-required");
   };
@@ -288,14 +269,11 @@ const useAuth = (): [boolean, string | null, UserInfo | null, () => void, () => 
   };
 
   const retryLogin = async () => {
-    console.log("Retrying Keycloak connection...");
-    
     // Clear previous error
     setErrorMessage(null);
     
     // If already authenticated, just update the state
     if (client.authenticated) {
-      console.log("Already authenticated, updating state");
       initState.current = "ready";
       setKeycloakAvailable(true);
       setLogin(true);
@@ -330,12 +308,10 @@ const useAuth = (): [boolean, string | null, UserInfo | null, () => void, () => 
       client.updateToken(60)
         .then((refreshed) => {
           if (refreshed) {
-            console.log('Token refreshed');
             setToken(client.token ?? null);
           }
         })
-        .catch((error) => {
-          console.log('Failed to refresh token:', error);
+        .catch(() => {
           logout();
         });
     }, 60000);
