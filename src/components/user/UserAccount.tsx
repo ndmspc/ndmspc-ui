@@ -1,4 +1,4 @@
-import { User, Shield, LogOut, Mail, Settings, LogIn } from "lucide-react";
+import { User, Shield, LogOut, Mail, Settings, LogIn, AlertCircle, RefreshCw } from "lucide-react";
 import { Button } from "../ui/button";
 import {
   DropdownMenu,
@@ -15,7 +15,7 @@ export function UserAccount() {
     Boolean(import.meta.env.VITE_KEYCLOAK_URL) &&
     Boolean(import.meta.env.VITE_KEYCLOAK_REALM) &&
     Boolean(import.meta.env.VITE_KEYCLOAK_CLIENT);
-  const [isAuthenticated, , userInfo, login, logout] = useAuth();
+  const [isAuthenticated, , userInfo, login, logout, , keycloakAvailable, retryLogin, errorMessage] = useAuth();
 
   if (!hasConfig) return null;
 
@@ -88,10 +88,63 @@ export function UserAccount() {
               <p className="text-[10px] text-muted-foreground mt-1">Please sign in to access all features.</p>
             </DropdownMenuLabel>
             <DropdownMenuSeparator />
-            <DropdownMenuItem className="cursor-pointer" onClick={login}>
-              <LogIn className="mr-2 h-4 w-4 opacity-70" />
-              <span className="text-xs font-bold">Sign In</span>
-            </DropdownMenuItem>
+            {keycloakAvailable === false ? (
+              <>
+                <DropdownMenuItem disabled className="text-destructive focus:text-destructive">
+                  <AlertCircle className="mr-2 h-4 w-4" />
+                  <span className="text-xs">Auth service unavailable</span>
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <div className="p-3 space-y-3">
+                  {errorMessage ? (
+                    <p className="text-[9px] text-destructive font-medium">
+                      {errorMessage}
+                    </p>
+                  ) : (
+                    <p className="text-[9px] text-destructive/80">
+                      The authentication service is currently unavailable. Please check your connection and try again.
+                    </p>
+                  )}
+                  <Button 
+                    size="sm" 
+                    variant="outline" 
+                    className="w-full h-7 text-xs" 
+                    onClick={retryLogin}
+                  >
+                    <RefreshCw className="mr-1.5 h-3 w-3" />
+                    Retry Connection
+                  </Button>
+                </div>
+              </>
+            ) : keycloakAvailable === null ? (
+              <>
+                <div className="p-3">
+                  <p className="text-[9px] text-muted-foreground animate-pulse">
+                    Checking authentication service...
+                  </p>
+                </div>
+              </>
+            ) : (
+              <>
+                <DropdownMenuItem className="cursor-pointer" onClick={login}>
+                  <LogIn className="mr-2 h-4 w-4 opacity-70" />
+                  <span className="text-xs font-bold">Sign In</span>
+                </DropdownMenuItem>
+                {errorMessage && (
+                  <>
+                    <DropdownMenuSeparator />
+                    <div className="p-3 bg-destructive/10 border-t border-destructive/20">
+                      <div className="flex items-start gap-2">
+                        <AlertCircle className="h-3 w-3 text-destructive mt-0.5 flex-shrink-0" />
+                        <p className="text-[10px] text-destructive font-medium leading-tight">
+                          {errorMessage}
+                        </p>
+                      </div>
+                    </div>
+                  </>
+                )}
+              </>
+            )}
           </>
         )}
       </DropdownMenuContent>

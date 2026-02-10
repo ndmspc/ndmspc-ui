@@ -8,9 +8,18 @@ interface WorkspaceProps {
   liveJson: any;
   activeTitle: string;
   onHeartbeat?: () => void;
+  onConnectionEstablished?: () => void;
+  onConnectionFailed?: (error: any) => void;
+  onConnectionClosed?: () => void;
 }
 
-export function Workspace({ liveJson, onHeartbeat }: WorkspaceProps) {
+export function Workspace({ 
+  liveJson, 
+  onHeartbeat,
+  onConnectionEstablished,
+  onConnectionFailed,
+  onConnectionClosed,
+}: WorkspaceProps) {
   const [gridRows, setGridRows] = useState(2);
   const [gridCols, setGridCols] = useState(2);
   const [activeTab, setActiveTab] = useState("viewport");
@@ -69,7 +78,12 @@ export function Workspace({ liveJson, onHeartbeat }: WorkspaceProps) {
       </div>
 
       <div className={`flex-1 ${activeTab === "stream" ? "" : "hidden"}`}>
-        <DataStreamViewer onHeartbeat={onHeartbeat} padIds={padIds} />
+        <DataStreamViewer 
+          onHeartbeat={onHeartbeat} 
+          onConnectionEstablished={onConnectionEstablished}
+          onConnectionFailed={onConnectionFailed}
+          onConnectionClosed={onConnectionClosed}
+        />
       </div>
 
       <div className={`flex-1 ${activeTab === "output" ? "" : "hidden"}`}>
