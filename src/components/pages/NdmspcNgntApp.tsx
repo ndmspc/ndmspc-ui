@@ -5,8 +5,6 @@ import { brokerManagerGet } from "@ndmspc/ndmvr";
 import useNdmspcWebsocket from "../../hooks/useNdmspcWebsocket";
 import { parseWebsocketMessage } from "../../lib/utils";
 import {
-  Box as LucideBox,
-  LayoutDashboard,
   Minimize2,
   Database,
   X,
@@ -528,7 +526,7 @@ export function NdmspcNgntApp() {
   };
 
   return (
-    <div className="flex h-screen w-full bg-background text-foreground transition-colors duration-300 relative overflow-hidden font-sans">
+    <div className="flex h-full w-full bg-background text-foreground transition-colors duration-300 relative overflow-hidden font-sans">
 
       {/* Progress Dialog - 2D Mode Only */}
       {!isSpatialMode && (
@@ -665,28 +663,30 @@ export function NdmspcNgntApp() {
       {/* Mobile Overlay for Sidebar */}
       {!isFullscreen && isMobileSidebarOpen && (
         <div 
-          className="fixed inset-0 bg-black/50 z-20 md:hidden" 
+          className="fixed inset-0 bg-black/50 z-40 md:hidden" 
           onClick={() => setIsMobileSidebarOpen(false)}
+          style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0 }}
         />
       )}
 
       {/* 1. SIDEBAR RAIL */}
       {!isFullscreen && (
-      <aside className={`border-r border-border flex transition-all duration-300 ease-in-out bg-card z-30 ${isExpanded && !isSpatialMode ? "w-auto" : "w-[72px]"} fixed md:relative h-full left-0 top-0 ${isMobileSidebarOpen ? "translate-x-0" : "-translate-x-full md:translate-x-0"}`}>
+      <aside 
+        className={`border-r border-border flex transition-all duration-300 ease-in-out bg-card ${isExpanded && !isSpatialMode ? "w-auto" : "w-[72px]"} ${isMobileSidebarOpen ? "translate-x-0 fixed inset-y-0 left-0 z-50 md:relative md:translate-x-0" : "-translate-x-full fixed inset-y-0 left-0 z-50 md:relative md:translate-x-0"}`}
+        style={{ 
+          height: isMobileSidebarOpen ? '100dvh' : undefined,
+          maxHeight: isMobileSidebarOpen ? '100dvh' : undefined,
+        }}
+      >
         <div className="flex flex-col h-full shrink-0 border-r border-border/50">
-          <div className="flex flex-col items-center py-4 border-b border-border/50 gap-2">
-            <Button variant="ghost" size="icon" onClick={() => setIsSpatialMode(!isSpatialMode)} className={`h-10 w-10 rounded-xl transition-all ${isSpatialMode ? "bg-primary text-primary-foreground shadow-lg" : "opacity-50 hover:opacity-100"}`}>
-              {isSpatialMode ? <LayoutDashboard size={18} /> : <LucideBox size={18} />}
-            </Button>
-          </div>
-          <Rail isExpanded={isExpanded} setIsExpanded={setIsExpanded} activeWorkspaceId={activeWorkspace.id} setActiveWorkspace={setActiveWorkspace} dynamicSchemas={workspaces} loaderWorkspace={LOADER_WORKSPACE} />
+          <Rail isExpanded={isExpanded} setIsExpanded={setIsExpanded} activeWorkspaceId={activeWorkspace.id} setActiveWorkspace={setActiveWorkspace} dynamicSchemas={workspaces} loaderWorkspace={LOADER_WORKSPACE} isSpatialMode={isSpatialMode} setIsSpatialMode={setIsSpatialMode} />
         </div>
 
         {/* 2D INSPECTOR PANEL */}
         {!isSpatialMode && isExpanded && (
           <div
             style={{ width: inspectorWidth ? `${inspectorWidth}px` : "fit-content", minWidth: "280px", maxWidth: "850px" }}
-            className="flex flex-col shrink-0 relative group h-full md:min-w-[280px] min-w-[240px]"
+            className="flex flex-col shrink-0 relative group h-full md:min-w-[280px] min-w-[240px] overflow-hidden"
           >
             <Inspector
               activeWorkspace={activeWorkspace}
@@ -707,11 +707,19 @@ export function NdmspcNgntApp() {
       )}
 
       {/* 2. MAIN VIEWPORT */}
-      <main className="flex-1 relative bg-muted/20 md:ml-0">
+      <main 
+        className="flex-1 relative bg-muted/20 md:ml-0"
+        onClick={() => {
+          // Close mobile sidebar when clicking on main viewport
+          if (isMobileSidebarOpen && window.innerWidth < 768) {
+            setIsMobileSidebarOpen(false);
+          }
+        }}
+      >
         <div ref={viewportRef} className={`w-full h-full relative overflow-hidden transition-all duration-500 shadow-inner flex flex-col bg-background ${isFullscreen ? "rounded-none p-0" : "md:rounded-xl md:border border-border"}`}>
 
           {!isFullscreen && (
-          <div className="flex items-center justify-between p-2 md:p-3 border-b border-border/40 bg-background/80 backdrop-blur-md z-20 w-full shrink-0">
+          <div className="flex items-center justify-between p-2 md:p-3 border-b border-border/40 bg-background/80 backdrop-blur-md z-[200] w-full shrink-0 relative">
             <div className="flex items-center gap-2 md:gap-3 pl-1 md:pl-2">
               {/* Mobile Menu Button */}
               <Button 
@@ -721,15 +729,6 @@ export function NdmspcNgntApp() {
                 className="md:hidden h-7 w-7"
               >
                 <Menu size={16} />
-              </Button>
-              {/* Mobile 2D/3D Toggle */}
-              <Button 
-                variant="ghost" 
-                size="icon" 
-                onClick={() => setIsSpatialMode(!isSpatialMode)}
-                className={`md:hidden h-7 w-7 rounded-lg transition-all ${isSpatialMode ? "bg-primary text-primary-foreground" : "opacity-60"}`}
-              >
-                {isSpatialMode ? <LayoutDashboard size={16} /> : <LucideBox size={16} />}
               </Button>
               <div className="h-2 w-2 rounded-full bg-primary animate-pulse" />
               <span className="text-[9px] md:text-[10px] font-black uppercase tracking-widest text-foreground/70 truncate max-w-[100px] md:max-w-[150px]">{activeWorkspace.title}</span>
@@ -744,9 +743,9 @@ export function NdmspcNgntApp() {
 
           <div className="flex-1 relative overflow-hidden">
             {showStateRegistry && (
-              <div className="absolute inset-2 sm:inset-4 md:inset-6 z-30 animate-in zoom-in-95 fade-in duration-200">
+              <div className="absolute inset-2 sm:inset-4 md:inset-6 z-[150] animate-in zoom-in-95 fade-in duration-200">
                 <div className="relative h-full overflow-hidden">
-                  <Button variant="ghost" size="icon" onClick={() => setShowStateRegistry(false)} className="absolute top-2 right-2 z-40 h-8 w-8 bg-background shadow-xl rounded-full border border-border/50"><X size={14} /></Button>
+                  <Button variant="ghost" size="icon" onClick={() => setShowStateRegistry(false)} className="absolute top-2 right-2 z-[151] h-8 w-8 bg-background shadow-xl rounded-full border border-border/50"><X size={14} /></Button>
                   <StateManager onExport={handleExport} />
                 </div>
               </div>

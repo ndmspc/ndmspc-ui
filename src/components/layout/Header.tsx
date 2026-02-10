@@ -51,7 +51,7 @@ export function TopHeader({ wsConnected = false, lastHeartbeat = null, onConnect
   }, [isDark]);
 
   return (
-    <div className="flex items-center gap-2 md:gap-4 relative">
+    <div className="flex items-center gap-2 md:gap-4 relative z-[300]">
       {/* WebSocket Status - Compact */}
       <button
         onClick={() => setShowWsInfo(!showWsInfo)}
@@ -73,7 +73,7 @@ export function TopHeader({ wsConnected = false, lastHeartbeat = null, onConnect
 
       {/* WebSocket Info Popover */}
       {showWsInfo && (
-        <div className="absolute top-10 right-0 z-30 w-[28rem] bg-card border border-border shadow-lg p-4 animate-in fade-in zoom-in-95 duration-200 max-w-[calc(100vw-2rem)]">
+        <div className="fixed top-14 right-2 md:absolute md:top-10 md:right-0 z-[301] w-[28rem] bg-card border-2 border-border shadow-2xl rounded-lg p-4 animate-in fade-in zoom-in-95 duration-200 max-w-[calc(100vw-1rem)]" style={{ position: 'fixed' }}>
           <div className="flex items-center justify-between mb-4">
             <span className="text-sm font-bold uppercase text-foreground">WebSocket Info</span>
             <button

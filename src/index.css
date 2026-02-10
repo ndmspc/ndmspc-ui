@@ -77,9 +77,19 @@
   * {
     @apply border-border;
   }
+  html {
+    height: 100vh;
+    height: 100dvh; /* Dynamic viewport height for mobile */
+  }
   body {
     @apply bg-background text-foreground font-sans;
     font-feature-settings: "rlig" 1, "calt" 1;
+    height: 100%;
+    overflow: hidden;
+  }
+  #root {
+    height: 100%;
+    overflow: hidden;
   }
 }
 
