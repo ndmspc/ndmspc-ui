@@ -26,13 +26,16 @@ import { LOADER_WORKSPACE } from "../../data/schemas";
 const apiUrl = import.meta.env.VITE_NDMSPC_API_URL || "http://localhost:8080/api";
 
 export function NdmspcNgntApp() {
+  const heartbeatTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const HEARTBEAT_TIMEOUT = 30000; // 30 seconds
+
   // WebSocket Connection
   const connectWebSocket = () => {
     const wsUrl = apiUrl.replace("/api", "/ws/root.websocket").replace("http", "ws");
     console.log("Connecting to WebSocket:", wsUrl);
     try {
       brokerManagerGet().getBrokerByUrl(wsUrl, true);
-      setWsConnected(true);
+      // Don't set wsConnected to true yet - wait for actual connection confirmation
       console.log("WebSocket connection initiated to:", wsUrl);
     } catch (error) {
       console.error("Failed to connect WebSocket:", error);
@@ -47,10 +50,53 @@ export function NdmspcNgntApp() {
       brokerManagerGet().disconnectWsByUrl(wsUrl);
       setWsConnected(false);
       setLastHeartbeat(null);
+      if (heartbeatTimeoutRef.current) {
+        clearTimeout(heartbeatTimeoutRef.current);
+      }
       console.log("WebSocket disconnected");
     } catch (error) {
       console.error("Failed to disconnect WebSocket:", error);
     }
+  };
+
+  // Handle connection established
+  const handleConnectionEstablished = () => {
+    console.log("WebSocket connection established successfully");
+    setWsConnected(true);
+    setLastHeartbeat(Date.now());
+    resetHeartbeatTimeout();
+  };
+
+  // Handle connection failed
+  const handleConnectionFailed = (error: any) => {
+    console.error("WebSocket connection failed:", error);
+    setWsConnected(false);
+    setLastHeartbeat(null);
+    if (heartbeatTimeoutRef.current) {
+      clearTimeout(heartbeatTimeoutRef.current);
+    }
+  };
+
+  // Handle connection closed
+  const handleConnectionClosed = () => {
+    console.log("WebSocket connection closed");
+    setWsConnected(false);
+    setLastHeartbeat(null);
+    if (heartbeatTimeoutRef.current) {
+      clearTimeout(heartbeatTimeoutRef.current);
+    }
+  };
+
+  // Reset heartbeat timeout
+  const resetHeartbeatTimeout = () => {
+    if (heartbeatTimeoutRef.current) {
+      clearTimeout(heartbeatTimeoutRef.current);
+    }
+    // Set a timeout to mark connection as stale if no heartbeat received
+    heartbeatTimeoutRef.current = setTimeout(() => {
+      console.warn("No heartbeat received for", HEARTBEAT_TIMEOUT / 1000, "seconds");
+      setWsConnected(false);
+    }, HEARTBEAT_TIMEOUT);
   };
 
   // Connect WebSocket on component mount
@@ -64,6 +110,9 @@ export function NdmspcNgntApp() {
         const wsUrl = apiUrl.replace("/api", "/ws/root.websocket").replace("http", "ws");
         console.log("Cleaning up WebSocket connection:", wsUrl);
         brokerManagerGet()?.disconnectWsByUrl(wsUrl);
+        if (heartbeatTimeoutRef.current) {
+          clearTimeout(heartbeatTimeoutRef.current);
+        }
       } catch (error) {
         console.log("Cleanup: brokerManager not available or already disconnected");
       }
@@ -72,7 +121,9 @@ export function NdmspcNgntApp() {
 
   // Handle heartbeat updates from DataStreamViewer
   const handleHeartbeat = () => {
+    console.log("Heartbeat received");
     setLastHeartbeat(Date.now());
+    resetHeartbeatTimeout();
   };
 
   const { workspaces, liveConfigs, addWorkspace, updateConfig } = useStore();
@@ -284,7 +335,14 @@ export function NdmspcNgntApp() {
             {!isSpatialMode && (
               <div className="absolute inset-0 z-40 pointer-events-none p-2 md:p-4">
                 <div className="pointer-events-auto h-full w-full flex flex-col">
-                  <Workspace liveJson={liveConfigs[activeWorkspace.id]} activeTitle={activeWorkspace.title} onHeartbeat={handleHeartbeat} />
+                  <Workspace 
+                    liveJson={liveConfigs[activeWorkspace.id]} 
+                    activeTitle={activeWorkspace.title} 
+                    onHeartbeat={handleHeartbeat}
+                    onConnectionEstablished={handleConnectionEstablished}
+                    onConnectionFailed={handleConnectionFailed}
+                    onConnectionClosed={handleConnectionClosed}
+                  />
                 </div>
               </div>
             )}

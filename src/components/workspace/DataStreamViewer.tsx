@@ -13,16 +13,23 @@ interface DataStreamMessage {
 
 interface DataStreamViewerProps {
   onHeartbeat?: () => void;
-  padIds?: string[];
+  onConnectionEstablished?: () => void;
+  onConnectionFailed?: (error: any) => void;
+  onConnectionClosed?: () => void;
 }
 
 // Module-level storage to persist messages across tab switches
 const messageHistory: DataStreamMessage[] = [];
 let messageIdCounter = 0;
 
-export function DataStreamViewer({ onHeartbeat}: DataStreamViewerProps = {}) {
+export function DataStreamViewer({ 
+  onHeartbeat,
+  onConnectionEstablished,
+  onConnectionFailed,
+  onConnectionClosed,
+}: DataStreamViewerProps = {}) {
   const [messages, setMessages] = useState<DataStreamMessage[]>(messageHistory);
-  const [isActive, setIsActive] = useState(true);
+  const [isActive, setIsActive] = useState(false);
   const [maxMessages, setMaxMessages] = useState(50);
   const isActiveRef = useRef(isActive);
   const processedIdsRef = useRef(new Set<string>());
@@ -51,7 +58,17 @@ export function DataStreamViewer({ onHeartbeat}: DataStreamViewerProps = {}) {
 
     if (parsedJson) {
       messageType = parsedJson?.event || parsedJson?.type || "json";
-      if (parsedJson?.event === "heartbeat") {
+      
+      // Handle connection events
+      if (parsedJson?.event === "welcome") {
+        console.log("Welcome event received - connection established:", parsedJson?.payload);
+        messageType = "welcome";
+        onConnectionEstablished?.();
+      } else if (parsedJson?.event === "goodbye") {
+        console.log("Goodbye event received - connection closed:", parsedJson?.payload);
+        messageType = "goodbye";
+        onConnectionClosed?.();
+      } else if (parsedJson?.event === "heartbeat") {
         messageType = "heartbeat";
         onHeartbeat?.();
       }
@@ -90,8 +107,37 @@ export function DataStreamViewer({ onHeartbeat}: DataStreamViewerProps = {}) {
     setMessages([...messageHistory]);
   };
 
-  // Use the WebSocket hook with custom callback
-  useNdmspcWebsocket(handleWebsocketMessage, { source: "DataStreamViewer" });
+  // Handle connection established
+  const handleConnectionEstablished = () => {
+    console.log("WebSocket connected and receiving messages");
+    setIsActive(true);
+    onConnectionEstablished?.();
+  };
+
+  // Handle connection failed
+  const handleConnectionFailed = (error: any) => {
+    console.error("WebSocket connection failed:", error);
+    setIsActive(false);
+    onConnectionFailed?.(error);
+  };
+
+  // Handle connection closed
+  const handleConnectionClosed = () => {
+    console.log("WebSocket connection closed");
+    setIsActive(false);
+    onConnectionClosed?.();
+  };
+
+  // Use the WebSocket hook with custom callback and connection handlers
+  useNdmspcWebsocket(
+    handleWebsocketMessage, 
+    { source: "DataStreamViewer" },
+    {
+      onConnectionEstablished: handleConnectionEstablished,
+      onConnectionFailed: handleConnectionFailed,
+      onConnectionClosed: handleConnectionClosed,
+    }
+  );
 
   const clearMessages = () => {
     messageHistory.length = 0;
