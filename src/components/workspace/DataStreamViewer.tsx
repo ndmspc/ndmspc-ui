@@ -61,11 +61,9 @@ export function DataStreamViewer({
       
       // Handle connection events
       if (parsedJson?.event === "welcome") {
-        console.log("Welcome event received - connection established:", parsedJson?.payload);
         messageType = "welcome";
         onConnectionEstablished?.();
       } else if (parsedJson?.event === "goodbye") {
-        console.log("Goodbye event received - connection closed:", parsedJson?.payload);
         messageType = "goodbye";
         onConnectionClosed?.();
       } else if (parsedJson?.event === "heartbeat") {
@@ -109,7 +107,6 @@ export function DataStreamViewer({
 
   // Handle connection established
   const handleConnectionEstablished = () => {
-    console.log("WebSocket connected and receiving messages");
     setIsActive(true);
     onConnectionEstablished?.();
   };
@@ -123,7 +120,6 @@ export function DataStreamViewer({
 
   // Handle connection closed
   const handleConnectionClosed = () => {
-    console.log("WebSocket connection closed");
     setIsActive(false);
     onConnectionClosed?.();
   };

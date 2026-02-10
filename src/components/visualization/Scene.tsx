@@ -8,6 +8,7 @@ import {
 } from "@react-three/drei";
 import { useKeyboard } from "../../hooks/useKeyboard";
 import { SpatialInspector } from "../inspection/SpatialInspector";
+import { SpatialProgressDialog } from "../workspace/SpatialProgressDialog";
 import * as THREE from "three";
 
 export function Scene({
@@ -23,12 +24,30 @@ export function Scene({
   isLoading,
   error,
   onExport,
+  onRun,
+  onRenameWorkspace,
+  onDeleteWorkspace,
+  showProgress,
+  progressItems,
+  isExecuting,
+  autoCloseProgress,
+  selectedRequestKeys,
+  expandedRequestKeys,
+  onExecute,
+  onCloseProgress,
+  onToggleSelect,
+  onToggleExpand,
+  setAutoCloseProgress,
 }: any) {
-  const { gl } = useThree();
+  const { gl, invalidate } = useThree();
   const keys = useKeyboard();
 
   const rotation = useRef({ x: 0, y: 0 });
   const isDragging = useRef(false);
+
+  useEffect(() => {
+    invalidate();
+  }, [showProgress, progressItems, isExpanded, activeWorkspace, liveJson, invalidate]);
 
   useEffect(() => {
     const handleMouseDown = () => (isDragging.current = true);
@@ -104,9 +123,26 @@ export function Scene({
                 isLoading={isLoading}
                 error={error}
                 onExport={onExport}
+                onRun={onRun}
+                onRenameWorkspace={onRenameWorkspace}
+                onDeleteWorkspace={onDeleteWorkspace}
                 liveJson={liveJson}
               />
             </group>
+          )}
+          {showProgress && (
+            <SpatialProgressDialog
+              progressItems={progressItems}
+              isExecuting={isExecuting}
+              autoCloseProgress={autoCloseProgress}
+              selectedRequestKeys={selectedRequestKeys}
+              expandedRequestKeys={expandedRequestKeys}
+              onExecute={onExecute}
+              onClose={onCloseProgress}
+              onToggleSelect={onToggleSelect}
+              onToggleExpand={onToggleExpand}
+              setAutoCloseProgress={setAutoCloseProgress}
+            />
           )}
           <gridHelper
             args={[40, 40, 0x888888, 0x444444]}

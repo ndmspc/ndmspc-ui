@@ -16,7 +16,13 @@ const useNdmspcWebsocket = (
   options: UseNdmspcWebsocketOptions = {}
 ) => {
   const connectionEstablishedRef = useRef(false);
+  const callbackRef = useRef(callback);
   const { onConnectionEstablished, onConnectionFailed, onConnectionClosed } = options;
+
+  // Keep callback ref up to date
+  useLayoutEffect(() => {
+    callbackRef.current = callback;
+  }, [callback]);
 
   useLayoutEffect(() => {
     let isComponentMounted = true;
@@ -36,8 +42,8 @@ const useNdmspcWebsocket = (
               onConnectionEstablished?.();
             }
             
-            if (callback) {
-              callback(processedData);
+            if (callbackRef.current) {
+              callbackRef.current(processedData);
               return;
             }
             defaultCallback(processedData);

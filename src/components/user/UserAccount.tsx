@@ -1,4 +1,5 @@
-import { User, Shield, LogOut, Mail, Settings, LogIn, AlertCircle, RefreshCw } from "lucide-react";
+import { User, Shield, LogOut, Mail, Settings, LogIn, AlertCircle, RefreshCw, Trash2, RotateCcw, FolderOpen } from "lucide-react";
+import { useState } from "react";
 import { Button } from "../ui/button";
 import {
   DropdownMenu,
@@ -8,19 +9,52 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "../ui/dropdown-menu";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "../ui/dialog";
+import { ScrollArea } from "../ui/scroll-area";
 import useAuth from "../../hooks/useAuth";
+import { useStore } from "../../store/useStore";
 
 export function UserAccount() {
+  const [showSettings, setShowSettings] = useState(false);
+  const { workspaces, deleteWorkspace, clearAllWorkspaces, resetToDefaults } = useStore();
+  
   const hasConfig =
     Boolean(import.meta.env.VITE_KEYCLOAK_URL) &&
     Boolean(import.meta.env.VITE_KEYCLOAK_REALM) &&
     Boolean(import.meta.env.VITE_KEYCLOAK_CLIENT);
   const [isAuthenticated, , userInfo, login, logout, , keycloakAvailable, retryLogin, errorMessage] = useAuth();
 
+  const handleDeleteWorkspace = (id: string, title: string) => {
+    if (confirm(`Are you sure you want to delete workspace "${title}"?`)) {
+      deleteWorkspace(id);
+    }
+  };
+
+  const handleClearAll = () => {
+    if (confirm('Are you sure you want to delete ALL workspaces? This will clear localStorage.')) {
+      clearAllWorkspaces();
+      alert('All workspaces cleared from localStorage.');
+    }
+  };
+
+  const handleResetToDefaults = () => {
+    if (confirm('Reset to default workspaces? This will replace all current workspaces.')) {
+      resetToDefaults();
+      alert('Workspaces reset to defaults.');
+    }
+  };
+
   if (!hasConfig) return null;
 
   return (
-    <DropdownMenu>
+    <>
+      <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <Button
           variant="ghost"
@@ -66,9 +100,9 @@ export function UserAccount() {
               <Shield className="mr-2 h-4 w-4 opacity-70" />
               <span className="text-xs">Security Settings</span>
             </DropdownMenuItem>
-            <DropdownMenuItem className="cursor-pointer">
+            <DropdownMenuItem className="cursor-pointer" onClick={() => setShowSettings(true)}>
               <Settings className="mr-2 h-4 w-4 opacity-70" />
-              <span className="text-xs">Preferences</span>
+              <span className="text-xs">Workspace Settings</span>
             </DropdownMenuItem>
 
             <DropdownMenuSeparator />
@@ -87,6 +121,13 @@ export function UserAccount() {
               <span className="text-sm font-bold">Guest User</span>
               <p className="text-[10px] text-muted-foreground mt-1">Please sign in to access all features.</p>
             </DropdownMenuLabel>
+            <DropdownMenuSeparator />
+            
+            <DropdownMenuItem className="cursor-pointer" onClick={() => setShowSettings(true)}>
+              <Settings className="mr-2 h-4 w-4 opacity-70" />
+              <span className="text-xs">Workspace Settings</span>
+            </DropdownMenuItem>
+            
             <DropdownMenuSeparator />
             {keycloakAvailable === false ? (
               <>
@@ -118,6 +159,11 @@ export function UserAccount() {
               </>
             ) : keycloakAvailable === null ? (
               <>
+                <DropdownMenuItem className="cursor-pointer" onClick={login}>
+                  <LogIn className="mr-2 h-4 w-4 opacity-70" />
+                  <span className="text-xs font-bold">Sign In</span>
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
                 <div className="p-3">
                   <p className="text-[9px] text-muted-foreground animate-pulse">
                     Checking authentication service...
@@ -149,5 +195,85 @@ export function UserAccount() {
         )}
       </DropdownMenuContent>
     </DropdownMenu>
+
+    {/* Workspace Settings Dialog */}
+    <Dialog open={showSettings} onOpenChange={setShowSettings}>
+      <DialogContent className="max-w-2xl max-h-[80vh]">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2">
+            <FolderOpen className="h-5 w-5" />
+            Workspace Management
+          </DialogTitle>
+          <DialogDescription>
+            Manage your workspaces and localStorage settings
+          </DialogDescription>
+        </DialogHeader>
+        
+        <div className="space-y-6">
+          {/* Storage Actions */}
+          <div className="space-y-3">
+            <h3 className="text-sm font-semibold">Storage Actions</h3>
+            <div className="flex flex-wrap gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={handleResetToDefaults}
+                className="text-xs"
+              >
+                <RotateCcw className="mr-2 h-3.5 w-3.5" />
+                Reset to Defaults
+              </Button>
+              <Button
+                variant="destructive"
+                size="sm"
+                onClick={handleClearAll}
+                className="text-xs"
+              >
+                <Trash2 className="mr-2 h-3.5 w-3.5" />
+                Clear All Workspaces
+              </Button>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              Workspaces are automatically saved to localStorage. {workspaces.length} workspace{workspaces.length !== 1 ? 's' : ''} currently stored.
+            </p>
+          </div>
+
+          {/* Workspace List */}
+          <div className="space-y-3">
+            <h3 className="text-sm font-semibold">Workspaces ({workspaces.length})</h3>
+            <ScrollArea className="h-[300px] border rounded-md">
+              <div className="p-3 space-y-2">
+                {workspaces.length === 0 ? (
+                  <div className="text-center py-8 text-muted-foreground text-sm">
+                    No workspaces found
+                  </div>
+                ) : (
+                  workspaces.map((ws) => (
+                    <div
+                      key={ws.id}
+                      className="flex items-center justify-between p-3 border rounded-lg bg-muted/20 hover:bg-muted/40 transition-colors"
+                    >
+                      <div className="flex-1 min-w-0">
+                        <p className="text-sm font-medium truncate">{ws.title}</p>
+                        <p className="text-xs text-muted-foreground font-mono truncate">{ws.id}</p>
+                      </div>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        onClick={() => handleDeleteWorkspace(ws.id, ws.title)}
+                        className="h-8 w-8 text-destructive hover:text-destructive hover:bg-destructive/10"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </Button>
+                    </div>
+                  ))
+                )}
+              </div>
+            </ScrollArea>
+          </div>
+        </div>
+      </DialogContent>
+    </Dialog>
+  </>
   );
 }

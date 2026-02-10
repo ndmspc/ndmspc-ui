@@ -28,7 +28,7 @@ export function StateManager({ onExport }: { onExport: (id: string) => void }) {
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 sm:gap-4">
                 <div className="flex flex-col border border-border/50 rounded-lg bg-muted/10 overflow-hidden">
                   <div className="p-2 border-b bg-muted/30 flex items-center gap-2"><FileCode size={12} /><span className="text-[9px] uppercase font-bold opacity-60">Schema_Definition</span></div>
-                  <pre className="p-3 sm:p-4 text-[9px] sm:text-[10px] text-primary/60 overflow-auto max-h-[200px] sm:max-h-[250px] md:max-h-[300px]">{JSON.stringify({ properties: ws.properties }, null, 2)}</pre>
+                  <pre className="p-3 sm:p-4 text-[9px] sm:text-[10px] text-primary/60 overflow-auto max-h-[200px] sm:max-h-[250px] md:max-h-[300px]">{JSON.stringify({ title: ws.title, properties: ws.properties }, null, 2)}</pre>
                 </div>
                 <div className="flex flex-col border border-primary/20 rounded-lg bg-primary/[0.02] overflow-hidden">
                   <div className="p-2 border-b bg-primary/5 flex items-center gap-2 text-primary"><Braces size={12} /><span className="text-[9px] uppercase font-bold">Applied_State</span></div>

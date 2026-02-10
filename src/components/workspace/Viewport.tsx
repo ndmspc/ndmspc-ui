@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Minus, Plus, Maximize2, Loader2 } from "lucide-react";
-import { parse as jsrootParse, redraw as jsrootRedraw } from "jsroot";
+import { Minus, Plus, Maximize2, Loader2, Columns, Rows, RotateCcw } from "lucide-react";
+import { parse as jsrootParse, draw as jsrootDraw } from "jsroot";
 import useNdmspcWebsocket from "../../hooks/useNdmspcWebsocket";
 import { parseWebsocketMessage } from "../../lib/utils";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../ui/tabs";
@@ -8,6 +8,7 @@ import { Button } from "../ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "../ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select";
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuTrigger } from "../ui/dropdown-menu";
+import { attachClickHandler, attachDblClickHandler, attachHoverHandler } from "./userHandlers";
 
 interface ViewportProps {
   gridRows: number;
@@ -20,11 +21,11 @@ interface ViewportProps {
   onColsDecrease: () => void;
 }
 
-const padObjectsCache: Record<string, { obj: any; opts: string }> = {};
+const padObjectsCache: Record<string, { obj: any; opts: string; handlers?: { click?: any; dbclick?: any; dblclick?: any; hover?: any } }> = {};
 
 interface ViewportPadProps {
   padId: string;
-  entry?: { obj: any; opts: string };
+  entry?: { obj: any; opts: string; handlers?: { click?: any; dbclick?: any; dblclick?: any; hover?: any } };
 }
 
 function ViewportPad({ padId, entry }: ViewportPadProps) {
@@ -37,12 +38,22 @@ function ViewportPad({ padId, entry }: ViewportPadProps) {
   const maximizedRef = useRef<HTMLDivElement | null>(null);
   const maximizedTabRefs = useRef<Map<number, HTMLDivElement | null>>(new Map());
 
+  const drawWithHandler = (container: HTMLDivElement | null, obj: any, opts: string) => {
+    if (!container) return;
+    container.innerHTML = '';
+    jsrootDraw(container, obj, opts)
+      .then((painter: any) => {
+        attachClickHandler(painter, entry?.handlers?.click);
+        attachDblClickHandler(painter, entry?.handlers?.dbclick);
+        attachHoverHandler(painter, entry?.handlers?.hover);
+      })
+      .catch(() => {});
+  };
+
   useEffect(() => {
     if (!entry || !singleRef.current || arrayItems?.length) return;
     const frame = requestAnimationFrame(() => {
-      if (singleRef.current) {
-        jsrootRedraw(singleRef.current, entry.obj, entry.opts);
-      }
+      drawWithHandler(singleRef.current, entry.obj, entry.opts);
     });
     return () => cancelAnimationFrame(frame);
   }, [entry, arrayItems]);
@@ -52,8 +63,7 @@ function ViewportPad({ padId, entry }: ViewportPadProps) {
     const activeIndex = parseInt(activeTab.split('-').pop() || '0', 10);
     const frame = requestAnimationFrame(() => {
       const container = tabRefs.current.get(activeIndex);
-      if (!container) return;
-      jsrootRedraw(container, arrayItems[activeIndex], entry.opts);
+      drawWithHandler(container || null, arrayItems[activeIndex], entry.opts);
     });
     return () => cancelAnimationFrame(frame);
   }, [activeTab, entry, arrayItems]);
@@ -63,24 +73,12 @@ function ViewportPad({ padId, entry }: ViewportPadProps) {
     
     setIsLoading(true);
     const timer = setTimeout(() => {
-      console.log("[Viewport] Drawing to maximized view", { arrayItems, entry });
-      
       if (arrayItems?.length) {
         const activeIndex = parseInt(activeTab.split('-').pop() || '0', 10);
         const container = maximizedTabRefs.current.get(activeIndex);
-        if (!container) {
-          console.log("[Viewport] maximizedTabRef not ready for index", activeIndex);
-          setIsLoading(false);
-          return;
-        }
-        jsrootRedraw(container, arrayItems[activeIndex], entry.opts);
+        drawWithHandler(container || null, arrayItems[activeIndex], entry.opts);
       } else {
-        if (!maximizedRef.current) {
-          console.log("[Viewport] maximizedRef not ready");
-          setIsLoading(false);
-          return;
-        }
-        jsrootRedraw(maximizedRef.current, entry.obj, entry.opts);
+        drawWithHandler(maximizedRef.current, entry.obj, entry.opts);
       }
       setIsLoading(false);
     }, 300);
@@ -246,13 +244,14 @@ export function Viewport({
   onColsDecrease,
 }: ViewportProps) {
   const padObjectsRef = useRef(padObjectsCache);
-  const [padEntries, setPadEntries] = useState<Record<string, { obj: any; opts: string }>>(() => ({
+  const [padEntries, setPadEntries] = useState<Record<string, { obj: any; opts: string; handlers?: { click?: any; dbclick?: any; dblclick?: any; hover?: any } }>>(() => ({
     ...padObjectsRef.current,
   }));
-  const [padMode, setPadMode] = useState<string>("rotate");
+  const [padMode, setPadMode] = useState<string>("fixed");
   const [fixedPad, setFixedPad] = useState<string>(padIds[0] || "pad1");
   const [selectedPads, setSelectedPads] = useState<string[]>(padIds);
   const [nextPad, setNextPad] = useState<string>(padIds[0] || "pad1");
+  const [contentPad, setContentPad] = useState<string>("pad2");
   const [resizeKey, setResizeKey] = useState(0);
   const nextPadIndexRef = useRef(0);
   const padModeRef = useRef(padMode);
@@ -316,11 +315,11 @@ export function Viewport({
     };
   }, []);
 
-  const updatePadEntry = (padId: string, obj: any, opts: string) => {
-    padObjectsRef.current[padId] = { obj, opts };
+  const updatePadEntry = (padId: string, obj: any, opts: string, handlers?: { click?: any; dbclick?: any; dblclick?: any; hover?: any }) => {
+    padObjectsRef.current[padId] = { obj, opts, handlers };
     setPadEntries((prev) => ({
       ...prev,
-      [padId]: { obj, opts },
+      [padId]: { obj, opts, handlers },
     }));
   };
 
@@ -337,7 +336,31 @@ export function Viewport({
       return;
     }
 
-    const objects: Array<{ key: string; parsed: any }> = [];
+    // Handle content event
+    if (dynamicPayload?.content) {
+      const jsrootString = typeof dynamicPayload.content === "string"
+        ? dynamicPayload.content
+        : JSON.stringify(dynamicPayload.content);
+      if (jsrootString.trim().startsWith("{")) {
+        const parsed = jsrootParse(jsrootString);
+        const drawOpts = "";
+        updatePadEntry(contentPad, parsed, drawOpts);
+      }
+      return;
+    }
+
+    // Extract mapping pad name from map data if available
+    let requestedPad = null;
+    if (dynamicPayload?.map?.mappingPad) {
+      requestedPad = dynamicPayload.map.mappingPad;
+    }
+
+    // Extract contentPad from map data
+    if (dynamicPayload?.map?.contentPad) {
+      setContentPad(dynamicPayload.map.contentPad);
+    }
+
+    const objects: Array<{ key: string; parsed: any; handlers?: { click?: any; dbclick?: any; dblclick?: any; hover?: any } }> = [];
 
     Object.entries(dynamicPayload as Record<string, any>).forEach(([key, value]) => {
       if (value && typeof value === "object" && "obj" in value) {
@@ -349,13 +372,17 @@ export function Viewport({
         if (!jsrootString.trim().startsWith("{")) return;
 
         const parsed = jsrootParse(jsrootString);
-        objects.push({ key, parsed });
+        const handlers = value?.handlers;
+        const normalizedHandlers = handlers
+          ? { ...handlers, dbclick: handlers.dbclick ?? handlers.dblclick }
+          : handlers;
+        objects.push({ key, parsed, handlers: normalizedHandlers });
       }
     });
 
     if (padModeRef.current === "rotate") {
       const activePads = selectedPadsRef.current.length > 0 ? selectedPadsRef.current : padIds;
-      objects.forEach(({ parsed }) => {
+      objects.forEach(({ parsed, handlers }) => {
         // Find the index of nextPad in padIds or use the current nextPadIndexRef
         let startIndex = padIds.indexOf(nextPadRef.current);
         if (startIndex === -1) {
@@ -380,7 +407,7 @@ export function Viewport({
         if (!targetPad) return;
 
         const drawOpts = "colz text";
-        updatePadEntry(targetPad, parsed, drawOpts);
+        updatePadEntry(targetPad, parsed, drawOpts, handlers);
         
         // Update next pad state for UI
         const nextIndex = nextPadIndexRef.current;
@@ -402,10 +429,11 @@ export function Viewport({
         }
       });
     } else if (padModeRef.current === "fixed") {
-      console.log("[Viewport] Fixed mode - drawing to pad:", fixedPadRef.current);
-      objects.forEach(({ parsed }) => {
+      // Use requested pad from websocket if available and valid, otherwise use fixed pad
+      const targetPad = (requestedPad && padIds.includes(requestedPad)) ? requestedPad : fixedPadRef.current;
+      objects.forEach(({ parsed, handlers }) => {
         const drawOpts = "colz text";
-        updatePadEntry(fixedPadRef.current, parsed, drawOpts);
+        updatePadEntry(targetPad, parsed, drawOpts, handlers);
       });
     }
   };
@@ -414,7 +442,7 @@ export function Viewport({
 
   useEffect(() => {
     setPadEntries((prev) => {
-      const next: Record<string, { obj: any; opts: string }> = {};
+      const next: Record<string, { obj: any; opts: string; handlers?: { click?: any; dbclick?: any; dblclick?: any; hover?: any } }> = {};
       padIds.forEach((padId) => {
         if (padObjectsRef.current[padId]) {
           next[padId] = padObjectsRef.current[padId];
@@ -424,13 +452,28 @@ export function Viewport({
     });
   }, [padIds]);
 
+  const clearPads = () => {
+    if (!window.confirm('Are you sure you want to clear all pads?')) return;
+    // Clear the cache
+    Object.keys(padObjectsRef.current).forEach(key => {
+      delete padObjectsRef.current[key];
+    });
+    // Clear the state
+    setPadEntries({});
+    // Trigger a resize to force redraw
+    setResizeKey(prev => prev + 1);
+  };
+
   return (
     <>
       <div className="p-3 md:p-4 border-b border-border/50 bg-muted/30 shrink-0">
         <div className="flex items-center justify-between gap-4">
           <div className="flex items-center gap-4">
             <div className="flex items-center gap-2">
-              <span className="text-[9px] font-bold uppercase text-foreground">Rows:</span>
+              <div className="flex items-center gap-1">
+                <Rows className="h-3 w-3 text-primary" />
+                <span className="text-[9px] font-bold uppercase text-foreground">Rows:</span>
+              </div>
               <button
                 onClick={onRowsDecrease}
                 className="p-1 rounded hover:bg-muted/50 transition-colors"
@@ -449,7 +492,10 @@ export function Viewport({
             </div>
 
             <div className="flex items-center gap-2">
-              <span className="text-[9px] font-bold uppercase text-foreground">Cols:</span>
+              <div className="flex items-center gap-1">
+                <Columns className="h-3 w-3 text-primary" />
+                <span className="text-[9px] font-bold uppercase text-foreground">Cols:</span>
+              </div>
               <button
                 onClick={onColsDecrease}
                 className="p-1 rounded hover:bg-muted/50 transition-colors"
@@ -537,7 +583,16 @@ export function Viewport({
             </div>
           </div>
 
-          <span className="text-[9px] text-muted-foreground">Total pads: {totalPads}</span>
+          <div className="flex items-center gap-2">
+            <span className="text-[9px] text-muted-foreground">Total pads: {totalPads}</span>
+            <button
+              onClick={clearPads}
+              className="p-1 rounded hover:bg-muted/50 transition-colors group"
+              title="Reset all pads"
+            >
+              <RotateCcw className="h-3 w-3 text-muted-foreground group-hover:text-destructive" />
+            </button>
+          </div>
         </div>
       </div>
 
