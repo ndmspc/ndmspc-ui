@@ -12,7 +12,8 @@ export function SpatialInspector({
   onRenameWorkspace,
   onDeleteWorkspace,
   liveJson,
-  wsConnected = true
+  wsConnected = true,
+  onConnectWs
 }: any) {
   return (
     <Billboard follow={true} position={[2.5, 0, -1.5]}>
@@ -84,6 +85,7 @@ export function SpatialInspector({
                     onExport={onExport}
                     onRun={onRun}
                     wsConnected={wsConnected}
+                    onConnectWs={onConnectWs}
                   />
                 )}
               </div>

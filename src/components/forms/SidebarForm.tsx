@@ -1,4 +1,4 @@
-import { useMemo, useState, useEffect } from "react";
+import { useMemo, useState, useEffect, useRef, useCallback } from "react";
 import { useForm, useFormContext } from "react-hook-form";
 import { Check, RotateCcw, DownloadCloud, Play, ChevronsUpDown, ChevronsDownUp, Plus, Trash2 } from "lucide-react";
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "../ui/accordion";
@@ -243,12 +243,39 @@ const ArrayOfArraysField = ({ fieldName, label, maxElements }: any) => {
   );
 };
 
-export function SidebarForm({ schema, onChange, initialValues, onExport, onRun, wsConnected = true }: any) {
+export function SidebarForm({ schema, onChange, initialValues, onExport, onRun, wsConnected = true, onConnectWs }: any) {
   const schemaDefaults = useMemo(() => generateDefaults(schema?.properties || {}), [schema]);
   const allAccordionKeys = useMemo(() => getAllKeys(schema?.properties || {}), [schema]);
 
   // 1. Initialize with all keys to start EXPANDED
   const [expandedKeys, setExpandedKeys] = useState<string[]>(allAccordionKeys);
+  
+  // Track pending run when connecting
+  const pendingRunSchemaIdRef = useRef<string | null>(null);
+  
+  const handleRunClick = useCallback((schemaId: string) => {
+    if (!wsConnected) {
+      // Store the schema ID for when connection completes
+      pendingRunSchemaIdRef.current = schemaId;
+      // Initiate connection
+      onConnectWs?.();
+    } else {
+      // Already connected, run immediately
+      onRun?.(schemaId);
+    }
+  }, [wsConnected, onRun, onConnectWs]);
+  
+  // When connection succeeds, run the pending operation
+  useEffect(() => {
+    if (wsConnected && pendingRunSchemaIdRef.current) {
+      const schemaId = pendingRunSchemaIdRef.current;
+      pendingRunSchemaIdRef.current = null;
+      // Defer by a tick to ensure connection is fully settled
+      setTimeout(() => {
+        onRun?.(schemaId);
+      }, 100);
+    }
+  }, [wsConnected, onRun]);
 
   // Use schema defaults if initialValues is empty or undefined
   const currentApplied = useMemo(() => {
@@ -315,8 +342,8 @@ export function SidebarForm({ schema, onChange, initialValues, onExport, onRun, 
             <Check size={12} className="mr-2" /> Apply
           </Button>
           {onRun && (
-            <Button type="button" variant="default" size="sm" onClick={() => onRun(schema.id)} disabled={!wsConnected} className="w-full h-8 rounded-full text-[10px] uppercase font-black bg-green-600 hover:bg-green-700 text-white disabled:opacity-50 disabled:cursor-not-allowed">
-              <Play size={11} className="mr-2" /> Run
+            <Button type="button" variant="default" size="sm" onClick={() => handleRunClick(schema.id)} className={`w-full h-8 rounded-full text-[10px] uppercase font-black text-white ${wsConnected ? 'bg-green-600 hover:bg-green-700' : 'bg-amber-600 hover:bg-amber-700'}`}>
+              <Play size={11} className="mr-2" /> {wsConnected ? 'Run' : 'Connect & Run'}
             </Button>
           )}
           <Button type="button" variant="ghost" size="sm" onClick={() => form.reset(schemaDefaults)} className="w-full h-8 rounded-full text-[9px] uppercase font-bold text-muted-foreground hover:text-primary">

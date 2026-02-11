@@ -3,7 +3,7 @@ import { ScrollArea } from "../ui/scroll-area";
 import { Button } from "../ui/button";
 import { Pencil, Upload, RotateCcw, Trash2 } from "lucide-react";
 
-export function Inspector({ activeWorkspace, onFormChange, onExport, initialValues, onFileUpload, onApiFetch, onRenameWorkspace, onDeleteWorkspace, onRun, onResetHistory, wsConnected }: any) {
+export function Inspector({ activeWorkspace, onFormChange, onExport, initialValues, onFileUpload, onApiFetch, onRenameWorkspace, onDeleteWorkspace, onRun, onResetHistory, wsConnected, onConnectWs }: any) {
   return (
     <div className="flex flex-col h-full overflow-hidden">
       <div className="p-3 md:p-4 border-b border-border bg-muted/20">
@@ -77,6 +77,7 @@ export function Inspector({ activeWorkspace, onFormChange, onExport, initialValu
               onExport={onExport}
               onRun={onRun}
               wsConnected={wsConnected}
+              onConnectWs={onConnectWs}
             />
           )}
         </div>
