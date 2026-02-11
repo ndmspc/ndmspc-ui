@@ -7,7 +7,7 @@ import { ScrollArea } from '../ui/scroll-area';
 import { Server, Plus, Trash2, Check, X } from 'lucide-react';
 
 export function ApiSettings() {
-  const { servers, activeServerId, addServer, removeServer, setActiveServer, updateServer } = useApiStore();
+  const { servers, activeServerId, addServer, removeServer, setActiveServer, updateServer, skipServerSelectorPrompt, setSkipServerSelectorPrompt } = useApiStore();
 
   const [newServerName, setNewServerName] = useState('');
   const [newServerUrl, setNewServerUrl] = useState('');
@@ -229,6 +229,22 @@ export function ApiSettings() {
             Add API Server
           </Button>
         )}
+      </div>
+
+      {/* Settings */}
+      <div className="border-t border-border px-4 py-3 space-y-3 shrink-0">
+        <div className="flex items-start gap-2">
+          <input
+            type="checkbox"
+            id="skipServerSelector"
+            checked={skipServerSelectorPrompt}
+            onChange={(e) => setSkipServerSelectorPrompt(e.target.checked)}
+            className="h-4 w-4 rounded border-input mt-0.5"
+          />
+          <label htmlFor="skipServerSelector" className="text-xs text-muted-foreground cursor-pointer leading-relaxed">
+            Always use active server without asking
+          </label>
+        </div>
       </div>
     </div>
   );

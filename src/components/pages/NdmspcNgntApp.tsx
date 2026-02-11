@@ -15,6 +15,7 @@ import {
   Loader2,
   ChevronDown,
   Play,
+  Wifi,
 } from "lucide-react";
 
 // Components
@@ -36,32 +37,94 @@ import {
 // Data
 import { LOADER_WORKSPACE } from "../../data/schemas";
 
+const CLIENT_HISTORY_WINDOW_MS = 5 * 60 * 1000;
+
 export function NdmspcNgntApp() {
   // Get active API server from store (reactive)
-  const { servers, activeServerId } = useApiStore();
-  const activeServer = servers.find(s => s.id === activeServerId);
+  const { servers, activeServerId, setActiveServer, skipServerSelectorPrompt } = useApiStore();
+  // Always get the latest active server (for correct connection after selection)
+  const getActiveServer = () => {
+    const currentServers = useApiStore.getState().servers;
+    const currentActiveId = useApiStore.getState().activeServerId;
+    return currentServers.find(s => s.id === currentActiveId);
+  };
+  const activeServer = getActiveServer();
   const apiUrl = activeServer?.url || "http://localhost:8080/api";
   const wsUrl = apiUrl.replace("/api", "/ws/root.websocket").replace("http", "ws");
   
   const heartbeatTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const HEARTBEAT_TIMEOUT = 30000; // 30 seconds - backup check
   const connectedWsUrlRef = useRef<string | null>(null);
+  const successTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const connectionAttemptTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const CONNECTION_ATTEMPT_TIMEOUT = 10000; // 10 seconds - timeout for connection attempt
 
   // WebSocket Connection
-  const connectWebSocket = () => {
+  // Actual WebSocket connection logic
+  const performWebSocketConnection = () => {
+    // Always use the latest active server (in case it was just changed)
+    const currentActiveServer = getActiveServer();
+    const currentApiUrl = currentActiveServer?.url || "http://localhost:8080/api";
+    const currentWsUrl = currentApiUrl.replace("/api", "/ws/root.websocket").replace("http", "ws");
+    // Always disconnect previous broker before connecting
     try {
-      brokerManagerGet().getBrokerByUrl(wsUrl, true);
-      connectedWsUrlRef.current = wsUrl;
-      
-      // Check current status
-      const status = brokerManagerGet().getBrokerStatus(wsUrl);
-      if (status.connected) {
-        setWsConnected(true);
-        setLastHeartbeat(Date.now());
+      if (connectedWsUrlRef.current) {
+        brokerManagerGet().disconnectWsByUrl(connectedWsUrlRef.current);
+        connectedWsUrlRef.current = null;
       }
+    } catch (e) {
+      // Ignore disconnect errors
+    }
+    setWsConnecting(true);
+    setWsConnectFailed(false);
+    setWsConnectSuccess(false);
+    // Clear any existing attempt timeout
+    if (connectionAttemptTimeoutRef.current) {
+      clearTimeout(connectionAttemptTimeoutRef.current);
+    }
+    // Set a timeout to fail if connection doesn't complete within CONNECTION_ATTEMPT_TIMEOUT
+    connectionAttemptTimeoutRef.current = setTimeout(() => {
+      setWsConnecting(false);
+      setWsConnected(false);
+      setWsConnectFailed(true);
+      setWsConnectSuccess(false); // Hide success if failed
+      // Auto-hide failed after 1.2 seconds
+      if (successTimeoutRef.current) clearTimeout(successTimeoutRef.current);
+      successTimeoutRef.current = setTimeout(() => {
+        setWsConnectFailed(false);
+      }, 1200);
+    }, CONNECTION_ATTEMPT_TIMEOUT);
+    try {
+      brokerManagerGet().getBrokerByUrl(currentWsUrl, true);
+      connectedWsUrlRef.current = currentWsUrl;
+      // Connection is async - let the callbacks handle the result
+      // Don't check status immediately, wait for connection callbacks
     } catch (error) {
       console.error("Failed to connect WebSocket:", error);
+      // Clear the timeout since we failed immediately
+      if (connectionAttemptTimeoutRef.current) {
+        clearTimeout(connectionAttemptTimeoutRef.current);
+      }
+      setWsConnecting(false);
       setWsConnected(false);
+      setWsConnectFailed(true);
+      setWsConnectSuccess(false); // Hide success if failed
+      // Auto-hide failed after 3 seconds
+      if (successTimeoutRef.current) clearTimeout(successTimeoutRef.current);
+      successTimeoutRef.current = setTimeout(() => {
+        setWsConnectFailed(false);
+      }, 3000);
+    }
+  };
+
+  // WebSocket Connection trigger (shows server selector if multiple servers)
+  const connectWebSocket = () => {
+    // If multiple servers exist and not skipping prompt, show selector
+    if (servers.length > 1 && !skipServerSelectorPrompt) {
+      setShowServerSelector(true);
+    } else {
+      // Single server, no servers, or skip prompt enabled - connect directly
+      performWebSocketConnection();
     }
   };
 
@@ -75,6 +138,11 @@ export function NdmspcNgntApp() {
       }
       setWsConnected(false);
       setLastHeartbeat(null);
+      setWsClientCount(null);
+      setWsClientHistory([]);
+      setWsClientList([]);
+      setWsSelfId(null);
+      setWsServerStartedAt(null);
       if (heartbeatTimeoutRef.current) {
         clearTimeout(heartbeatTimeoutRef.current);
       }
@@ -98,66 +166,77 @@ export function NdmspcNgntApp() {
 
   // Handle connection established
   const handleConnectionEstablished = useCallback(() => {
+    // Clear the connection attempt timeout since we succeeded
+    if (connectionAttemptTimeoutRef.current) {
+      clearTimeout(connectionAttemptTimeoutRef.current);
+    }
+    
     setWsConnected(true);
+    setWsConnecting(false);
+    setWsConnectSuccess(true);
+    setWsConnectFailed(false); // Hide failed if success
     setLastHeartbeat(Date.now());
     resetHeartbeatTimeout();
+    
+    // Auto-hide success after 3 seconds
+    if (successTimeoutRef.current) clearTimeout(successTimeoutRef.current);
+    successTimeoutRef.current = setTimeout(() => {
+      setWsConnectSuccess(false);
+    }, 3000);
   }, [resetHeartbeatTimeout]);
 
   // Handle connection failed
   const handleConnectionFailed = useCallback((_error: any) => {
+    // Clear the connection attempt timeout since we already failed
+    if (connectionAttemptTimeoutRef.current) {
+      clearTimeout(connectionAttemptTimeoutRef.current);
+    }
+    
     setWsConnected(false);
+    setWsConnecting(false);
+    setWsConnectFailed(true);
+    setWsConnectSuccess(false); // Hide success if failed
     setLastHeartbeat(null);
+    setWsClientCount(null);
+    setWsClientHistory([]);
+    setWsClientList([]);
+    setWsSelfId(null);
+    setWsServerStartedAt(null);
     if (heartbeatTimeoutRef.current) {
       clearTimeout(heartbeatTimeoutRef.current);
     }
+    
+    // Auto-hide failed after 1.2 seconds
+    if (successTimeoutRef.current) clearTimeout(successTimeoutRef.current);
+    successTimeoutRef.current = setTimeout(() => {
+      setWsConnectFailed(false);
+    }, 1200);
   }, []);
 
   // Handle connection closed
   const handleConnectionClosed = useCallback(() => {
+    if (connectionAttemptTimeoutRef.current) {
+      clearTimeout(connectionAttemptTimeoutRef.current);
+    }
     setWsConnected(false);
+    setWsConnecting(false);
     setLastHeartbeat(null);
+    setWsClientCount(null);
+    setWsClientHistory([]);
+    setWsClientList([]);
+    setWsSelfId(null);
+    setWsServerStartedAt(null);
     if (heartbeatTimeoutRef.current) {
       clearTimeout(heartbeatTimeoutRef.current);
     }
   }, []);
 
-  // Connect WebSocket when active API server changes
+  // Cleanup: disconnect when component unmounts (no auto-connect - user must manually connect via button)
   useEffect(() => {
-    // Disconnect from previous WebSocket if URL changed
-    if (connectedWsUrlRef.current && connectedWsUrlRef.current !== wsUrl) {
-      try {
-        brokerManagerGet().disconnectWsByUrl(connectedWsUrlRef.current);
-      } catch (error) {
-        console.error("Error disconnecting previous WebSocket:", error);
-      }
-      setWsConnected(false);
-      setLastHeartbeat(null);
-      if (heartbeatTimeoutRef.current) {
-        clearTimeout(heartbeatTimeoutRef.current);
-      }
-    }
-    
-    // Connect to new WebSocket
-    try {
-      brokerManagerGet().getBrokerByUrl(wsUrl, true);
-      connectedWsUrlRef.current = wsUrl;
-      
-      // Check immediate status
-      const status = brokerManagerGet().getBrokerStatus(wsUrl);
-      if (status.connected) {
-        setWsConnected(true);
-        setLastHeartbeat(Date.now());
-      }
-    } catch (error) {
-      console.error("Failed to connect WebSocket:", error);
-      setWsConnected(false);
-    }
-    
-    // Cleanup: disconnect when component unmounts
     return () => {
       if (connectedWsUrlRef.current) {
         try {
-          brokerManagerGet()?.disconnectWsByUrl(connectedWsUrlRef.current);
+          brokerManagerGet().disconnectWsByUrl(connectedWsUrlRef.current);
           if (heartbeatTimeoutRef.current) {
             clearTimeout(heartbeatTimeoutRef.current);
           }
@@ -165,8 +244,14 @@ export function NdmspcNgntApp() {
           // Cleanup: brokerManager not available or already disconnected
         }
       }
+      if (connectionAttemptTimeoutRef.current) {
+        clearTimeout(connectionAttemptTimeoutRef.current);
+      }
+      if (successTimeoutRef.current) {
+        clearTimeout(successTimeoutRef.current);
+      }
     };
-  }, [wsUrl]);
+  }, []);
 
   // Handle heartbeat updates from DataStreamViewer
   const handleHeartbeat = useCallback(() => {
@@ -198,7 +283,16 @@ export function NdmspcNgntApp() {
 
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
   const [wsConnected, setWsConnected] = useState(false);
+  const [wsConnecting, setWsConnecting] = useState(false);
+  const [wsConnectSuccess, setWsConnectSuccess] = useState(false);
+  const [wsConnectFailed, setWsConnectFailed] = useState(false);
+  const [showServerSelector, setShowServerSelector] = useState(false);
   const [lastHeartbeat, setLastHeartbeat] = useState<number | null>(null);
+  const [wsClientCount, setWsClientCount] = useState<number | null>(null);
+  const [wsClientHistory, setWsClientHistory] = useState<Array<{ timestamp: number; count: number }>>([]);
+  const [wsClientList, setWsClientList] = useState<Array<{ wsId: number; username: string; connectedAt?: number }>>([]);
+  const [wsSelfId, setWsSelfId] = useState<number | null>(null);
+  const [wsServerStartedAt, setWsServerStartedAt] = useState<number | null>(null);
 
   // Resizable Logic
   const [inspectorWidth, setInspectorWidth] = useState<number | null>(null);
@@ -229,11 +323,57 @@ export function NdmspcNgntApp() {
     roles: ["Super_User"],
   };
 
+  const pushClientCount = useCallback((count: number) => {
+    const now = Date.now();
+    setWsClientCount(count);
+    setWsClientHistory((prev) => {
+      const trimmed = prev.filter((item) => now - item.timestamp <= CLIENT_HISTORY_WINDOW_MS);
+      return [...trimmed, { timestamp: now, count }];
+    });
+  }, []);
+
   // Handle WebSocket messages for workspace schema updates
   const handleWebsocketMessage = useCallback((data: any) => {
     const { parsedJson } = parseWebsocketMessage(data);
     
     if (!parsedJson) return;
+
+    const normalizeUsers = (users: any[]) => users
+      .map((item: any) => ({
+        wsId: Number(item?.wsId),
+        username: String(item?.username ?? ""),
+        connectedAt: typeof item?.connectedAt === "number" ? item.connectedAt : undefined,
+      }))
+      .filter((item: any) => Number.isFinite(item.wsId) && item.username.length > 0);
+
+    if (parsedJson?.event === "heartbeat") {
+      const nextCount = parsedJson?.payload?.clients;
+      if (typeof nextCount === "number") {
+        pushClientCount(nextCount);
+      }
+      const serverStartedAt = parsedJson?.payload?.serverStartedAt;
+      if (typeof serverStartedAt === "number") {
+        setWsServerStartedAt(serverStartedAt);
+      }
+      const users = parsedJson?.payload?.users;
+      if (Array.isArray(users)) {
+        setWsClientList(normalizeUsers(users));
+      }
+    } else if (parsedJson?.event === "welcome") {
+      const nextId = parsedJson?.payload?.wsId;
+      if (typeof nextId === "number") {
+        setWsSelfId(nextId);
+      }
+    } else if (parsedJson?.event === "clients") {
+      const nextCount = parsedJson?.payload?.count;
+      if (typeof nextCount === "number") {
+        pushClientCount(nextCount);
+      }
+      const users = parsedJson?.payload?.users;
+      if (Array.isArray(users)) {
+        setWsClientList(normalizeUsers(users));
+      }
+    }
 
     let newSchema = null;
     
@@ -269,7 +409,7 @@ export function NdmspcNgntApp() {
         runWorkspaceRef.current = null;
       }
     }
-  }, [activeWorkspace, updateWorkspace]);
+  }, [activeWorkspace, pushClientCount, updateWorkspace]);
 
   // Register WebSocket listener with connection callbacks
   useNdmspcWebsocket(handleWebsocketMessage, null, {
@@ -585,6 +725,37 @@ export function NdmspcNgntApp() {
   return (
     <div className="flex h-full w-full bg-background text-foreground transition-colors duration-300 relative overflow-hidden font-sans">
 
+      {/* Server Selector Dialog */}
+      <Dialog open={showServerSelector} onOpenChange={setShowServerSelector}>
+        <DialogContent className="max-w-sm">
+          <DialogHeader>
+            <DialogTitle>Select Server</DialogTitle>
+            <DialogDescription>Choose which server to connect to</DialogDescription>
+          </DialogHeader>
+          <div className="space-y-2 max-h-[60vh] overflow-y-auto">
+            {servers.map((server: any) => (
+              <button
+                key={server.id}
+                onClick={() => {
+                  setActiveServer(server.id);
+                  setShowServerSelector(false);
+                  // Wait for state to update, then connect with the selected server
+                  setTimeout(() => performWebSocketConnection(), 0);
+                }}
+                className={`w-full p-3 rounded-md text-left transition-colors ${
+                  server.id === activeServerId
+                    ? 'bg-primary/20 border border-primary'
+                    : 'bg-muted/30 border border-border hover:bg-muted/50'
+                }`}
+              >
+                <p className="text-sm font-medium">{server.name || server.url}</p>
+                <p className="text-xs text-muted-foreground">{server.url}</p>
+              </button>
+            ))}
+          </div>
+        </DialogContent>
+      </Dialog>
+
       {/* Progress Dialog - 2D Mode Only */}
       {!isSpatialMode && (
       <Dialog open={showProgress} onOpenChange={(open) => {
@@ -757,6 +928,7 @@ export function NdmspcNgntApp() {
               onRun={handleRun}
               onResetHistory={handleResetHistory}
               wsConnected={wsConnected}
+              onConnectWs={connectWebSocket}
             />
             <div onMouseDown={() => { isResizing.current = true; document.body.style.cursor = "col-resize"; }} className="hidden md:block absolute -right-1 top-0 w-2 h-full cursor-col-resize z-10 group-hover:bg-primary/10 transition-colors" />
           </div>
@@ -790,12 +962,39 @@ export function NdmspcNgntApp() {
               </Button>
               <div className="h-2 w-2 rounded-full bg-primary animate-pulse" />
               <span className="text-[9px] md:text-[10px] font-black uppercase tracking-widest text-foreground/70 truncate max-w-[100px] md:max-w-[150px]">{activeWorkspace.title}</span>
+              {wsConnectSuccess && (
+                <div className="ml-1 md:ml-2 inline-flex items-center gap-1 px-2 py-0.5 text-[8px] font-bold uppercase rounded-full bg-green-500/10 border border-green-500/30 text-green-600">
+                  <CheckCircle2 size={10} />
+                  <span className="hidden sm:inline">Connected!</span>
+                </div>
+              )}
+              {wsConnectFailed && (
+                <div className="ml-1 md:ml-2 inline-flex items-center gap-1 px-2 py-0.5 text-[8px] font-bold uppercase rounded-full bg-red-500/10 border border-red-500/30 text-red-600">
+                  <XCircle size={10} />
+                  <span className="hidden sm:inline">Failed!</span>
+                </div>
+              )}
+              {wsConnecting && (
+                <div className="ml-1 md:ml-2 inline-flex items-center gap-1 px-2 py-0.5 text-[8px] font-bold uppercase rounded-full bg-yellow-500/10 border border-yellow-500/30 text-yellow-600">
+                  <span className="hidden sm:inline">Connecting...</span>
+                </div>
+              )}
+              {!wsConnected && !wsConnectSuccess && !wsConnectFailed && !wsConnecting && (
+                <button
+                  onClick={connectWebSocket}
+                  disabled={wsConnecting}
+                  className="ml-1 md:ml-2 inline-flex items-center gap-1 px-2 py-0.5 text-[8px] font-bold uppercase rounded-full bg-orange-500/10 border border-orange-500/30 text-orange-600 hover:bg-orange-500/20 transition-colors disabled:opacity-70 disabled:cursor-not-allowed"
+                >
+                  <Wifi size={10} />
+                  <span className="hidden sm:inline">Connect</span>
+                </button>
+              )}
               <div className="h-4 w-[1px] bg-border mx-0.5 md:mx-1" />
               <Button variant="ghost" onClick={() => setShowStateRegistry(!showStateRegistry)} className="h-6 px-1.5 md:px-2 gap-1 md:gap-2 text-[8px] md:text-[9px] uppercase font-bold text-muted-foreground hover:text-primary">
                 <Database size={12} /> <span className="hidden sm:inline">Registry</span>
               </Button>
             </div>
-            <TopHeader wsConnected={wsConnected} lastHeartbeat={lastHeartbeat} wsUrl={wsUrl} onConnectWs={connectWebSocket} onDisconnectWs={disconnectWebSocket} />
+            <TopHeader wsConnected={wsConnected} lastHeartbeat={lastHeartbeat} wsClientCount={wsClientCount} wsClientHistory={wsClientHistory} wsClientList={wsClientList} wsSelfId={wsSelfId} wsServerStartedAt={wsServerStartedAt} wsUrl={wsUrl} onConnectWs={connectWebSocket} onDisconnectWs={disconnectWebSocket} />
           </div>
           )}
 
@@ -836,6 +1035,7 @@ export function NdmspcNgntApp() {
                   setAutoCloseProgress={setAutoCloseProgress}
                   url={url} setUrl={setUrl} isLoading={isLoading} error={error}
                   wsConnected={wsConnected}
+                  onConnectWs={connectWebSocket}
                 />
               </Canvas>
             </div>

@@ -39,6 +39,7 @@ export function Scene({
   onToggleExpand,
   setAutoCloseProgress,
   wsConnected = true,
+  onConnectWs,
 }: any) {
   const { gl, invalidate } = useThree();
   const keys = useKeyboard();
@@ -129,6 +130,7 @@ export function Scene({
                 onDeleteWorkspace={onDeleteWorkspace}
                 liveJson={liveJson}
                 wsConnected={wsConnected}
+                onConnectWs={onConnectWs}
               />
             </group>
           )}
