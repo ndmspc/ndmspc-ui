@@ -15,13 +15,12 @@ export function TopHeader({ wsConnected = false, lastHeartbeat = null, wsUrl = "
   const [isDark, setIsDark] = useState(() =>
     document.documentElement.classList.contains("dark")
   );
-  const [, setUpdateTrigger] = useState(0);
+  const [currentTime, setCurrentTime] = useState(Date.now());
   const [showWsInfo, setShowWsInfo] = useState(false);
 
   const getHeartbeatTime = () => {
     if (!lastHeartbeat) return "Never";
-    const now = Date.now();
-    const diff = now - lastHeartbeat;
+    const diff = currentTime - lastHeartbeat;
     if (diff < 1000) return "Just now";
     if (diff < 60000) return `${Math.floor(diff / 1000)}s ago`;
     return `${Math.floor(diff / 60000)}m ago`;
@@ -35,7 +34,7 @@ export function TopHeader({ wsConnected = false, lastHeartbeat = null, wsUrl = "
 
   useEffect(() => {
     const timer = setInterval(() => {
-      setUpdateTrigger(prev => prev + 1);
+      setCurrentTime(Date.now());
     }, 1000);
     return () => clearInterval(timer);
   }, []);

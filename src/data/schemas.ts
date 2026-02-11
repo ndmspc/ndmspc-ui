@@ -5,7 +5,13 @@ export const LOADER_WORKSPACE = {
   title: "Schema_Loader",
   icon: FileUp,
   type: "object",
-  properties: {} // Empty properties, we'll handle custom logic in App
+  properties: {}, // Empty properties, we'll handle custom logic in App
+  metadata: {
+    viewportLayout: {
+      gridRows: 1,
+      gridCols: 1
+    }
+  }
 };
 
 export const DEFAULT_SCHEMAS = [
@@ -38,6 +44,12 @@ export const DEFAULT_SCHEMAS = [
             }
           }
         }
+      }
+    },
+    metadata: {
+      viewportLayout: {
+        gridRows: 1,
+        gridCols: 1
       }
     }
   }

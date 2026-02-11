@@ -44,16 +44,21 @@ export function NdmspcNgntApp() {
   const wsUrl = apiUrl.replace("/api", "/ws/root.websocket").replace("http", "ws");
   
   const heartbeatTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const HEARTBEAT_TIMEOUT = 30000; // 30 seconds
-  const connectedWsUrlRef = useRef<string | null>(null); // Track currently connected WebSocket URL
-  const mountingRef = useRef(true); // Track if we're in initial mount phase
+  const HEARTBEAT_TIMEOUT = 30000; // 30 seconds - backup check
+  const connectedWsUrlRef = useRef<string | null>(null);
 
   // WebSocket Connection
   const connectWebSocket = () => {
     try {
       brokerManagerGet().getBrokerByUrl(wsUrl, true);
       connectedWsUrlRef.current = wsUrl;
-      // Don't set wsConnected to true yet - wait for actual connection confirmation
+      
+      // Check current status
+      const status = brokerManagerGet().getBrokerStatus(wsUrl);
+      if (status.connected) {
+        setWsConnected(true);
+        setLastHeartbeat(Date.now());
+      }
     } catch (error) {
       console.error("Failed to connect WebSocket:", error);
       setWsConnected(false);
@@ -78,54 +83,53 @@ export function NdmspcNgntApp() {
     }
   };
 
+  // Reset heartbeat timeout (backup check)
+  const resetHeartbeatTimeout = useCallback(() => {
+    if (heartbeatTimeoutRef.current) {
+      clearTimeout(heartbeatTimeoutRef.current);
+    }
+    heartbeatTimeoutRef.current = setTimeout(() => {
+      const status = brokerManagerGet().getBrokerStatus(wsUrl);
+      if (!status.connected) {
+        setWsConnected(false);
+      }
+    }, HEARTBEAT_TIMEOUT);
+  }, [wsUrl]);
+
   // Handle connection established
-  const handleConnectionEstablished = () => {
+  const handleConnectionEstablished = useCallback(() => {
     setWsConnected(true);
     setLastHeartbeat(Date.now());
     resetHeartbeatTimeout();
-  };
+  }, [resetHeartbeatTimeout]);
 
   // Handle connection failed
-  const handleConnectionFailed = (error: any) => {
-    console.error("WebSocket connection failed:", error);
+  const handleConnectionFailed = useCallback((_error: any) => {
     setWsConnected(false);
     setLastHeartbeat(null);
     if (heartbeatTimeoutRef.current) {
       clearTimeout(heartbeatTimeoutRef.current);
     }
-  };
+  }, []);
 
   // Handle connection closed
-  const handleConnectionClosed = () => {
+  const handleConnectionClosed = useCallback(() => {
     setWsConnected(false);
     setLastHeartbeat(null);
     if (heartbeatTimeoutRef.current) {
       clearTimeout(heartbeatTimeoutRef.current);
     }
-  };
-
-  // Reset heartbeat timeout
-  const resetHeartbeatTimeout = () => {
-    if (heartbeatTimeoutRef.current) {
-      clearTimeout(heartbeatTimeoutRef.current);
-    }
-    // Set a timeout to mark connection as stale if no heartbeat received
-    heartbeatTimeoutRef.current = setTimeout(() => {
-      setWsConnected(false);
-    }, HEARTBEAT_TIMEOUT);
-  };
+  }, []);
 
   // Connect WebSocket when active API server changes
   useEffect(() => {
-    // Skip disconnect on first mount (handles React StrictMode double mount)
-    if (!mountingRef.current && connectedWsUrlRef.current && connectedWsUrlRef.current !== wsUrl) {
-      console.log(`Switching WebSocket from ${connectedWsUrlRef.current} to ${wsUrl}`);
+    // Disconnect from previous WebSocket if URL changed
+    if (connectedWsUrlRef.current && connectedWsUrlRef.current !== wsUrl) {
       try {
         brokerManagerGet().disconnectWsByUrl(connectedWsUrlRef.current);
       } catch (error) {
         console.error("Error disconnecting previous WebSocket:", error);
       }
-      // Reset connection state
       setWsConnected(false);
       setLastHeartbeat(null);
       if (heartbeatTimeoutRef.current) {
@@ -133,12 +137,17 @@ export function NdmspcNgntApp() {
       }
     }
     
-    mountingRef.current = false;
-    
     // Connect to new WebSocket
     try {
       brokerManagerGet().getBrokerByUrl(wsUrl, true);
       connectedWsUrlRef.current = wsUrl;
+      
+      // Check immediate status
+      const status = brokerManagerGet().getBrokerStatus(wsUrl);
+      if (status.connected) {
+        setWsConnected(true);
+        setLastHeartbeat(Date.now());
+      }
     } catch (error) {
       console.error("Failed to connect WebSocket:", error);
       setWsConnected(false);
@@ -157,16 +166,16 @@ export function NdmspcNgntApp() {
         }
       }
     };
-  }, [wsUrl]); // Re-run when wsUrl changes
+  }, [wsUrl]);
 
   // Handle heartbeat updates from DataStreamViewer
-  const handleHeartbeat = () => {
+  const handleHeartbeat = useCallback(() => {
     setWsConnected(true); // Ensure connection is marked as active when heartbeats flow
     setLastHeartbeat(Date.now());
     resetHeartbeatTimeout();
-  };
+  }, [resetHeartbeatTimeout]);
 
-  const { workspaces, liveConfigs, addWorkspace, deleteWorkspace, updateConfig, updateWorkspaceTitle, updateWorkspace } = useStore();
+  const { workspaces, liveConfigs, addWorkspace, deleteWorkspace, updateConfig, updateWorkspaceTitle, updateWorkspace, importWorkspace } = useStore();
 
   // --- STATE MANAGEMENT ---
   const [activeWorkspace, setActiveWorkspace] = useState<any>(workspaces[0] || LOADER_WORKSPACE);
@@ -186,6 +195,7 @@ export function NdmspcNgntApp() {
       setActiveWorkspace(fallbackWorkspace);
     }
   }, [workspaces, activeWorkspace]);
+
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
   const [wsConnected, setWsConnected] = useState(false);
   const [lastHeartbeat, setLastHeartbeat] = useState<number | null>(null);
@@ -517,10 +527,17 @@ export function NdmspcNgntApp() {
     reader.onload = (event) => {
       try {
         const json = JSON.parse(event.target?.result as string);
-        const schemaTitle = json?.title || json?.Schema_Definition?.title || json?.schema_definition?.title;
-        const newWs = { id: json.id || `c-${Date.now()}`, title: schemaTitle || "Uploaded", ...json };
-        addWorkspace(newWs);
-        setActiveWorkspace(newWs);
+        // Import the workspace (this will also clear pads automatically)
+        importWorkspace(JSON.stringify(json));
+        // Set active workspace from imported data
+        const importedWorkspace = {
+          id: json.id,
+          title: json.title || "Imported Workspace",
+          type: json.type || "object",
+          properties: json.properties || {},
+          metadata: json.metadata || {}
+        };
+        setActiveWorkspace(importedWorkspace);
       } catch (err) { alert("Invalid JSON"); }
     };
     reader.readAsText(file);
@@ -739,6 +756,7 @@ export function NdmspcNgntApp() {
               onDeleteWorkspace={handleDeleteWorkspace}
               onRun={handleRun}
               onResetHistory={handleResetHistory}
+              wsConnected={wsConnected}
             />
             <div onMouseDown={() => { isResizing.current = true; document.body.style.cursor = "col-resize"; }} className="hidden md:block absolute -right-1 top-0 w-2 h-full cursor-col-resize z-10 group-hover:bg-primary/10 transition-colors" />
           </div>
@@ -817,6 +835,7 @@ export function NdmspcNgntApp() {
                   onToggleExpand={handleToggleExpand}
                   setAutoCloseProgress={setAutoCloseProgress}
                   url={url} setUrl={setUrl} isLoading={isLoading} error={error}
+                  wsConnected={wsConnected}
                 />
               </Canvas>
             </div>
@@ -826,7 +845,8 @@ export function NdmspcNgntApp() {
                 <div className="pointer-events-auto h-full w-full flex flex-col">
                   <Workspace 
                     liveJson={liveConfigs[activeWorkspace.id]} 
-                    activeTitle={activeWorkspace.title} 
+                    activeTitle={activeWorkspace.title}
+                    workspaceId={activeWorkspace.id}
                     onHeartbeat={handleHeartbeat}
                     onConnectionEstablished={handleConnectionEstablished}
                     onConnectionFailed={handleConnectionFailed}

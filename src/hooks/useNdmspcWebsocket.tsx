@@ -15,7 +15,6 @@ const useNdmspcWebsocket = (
   extra: any = null,
   options: UseNdmspcWebsocketOptions = {}
 ) => {
-  const connectionEstablishedRef = useRef(false);
   const callbackRef = useRef(callback);
   const { onConnectionEstablished, onConnectionFailed, onConnectionClosed } = options;
 
@@ -36,28 +35,48 @@ const useNdmspcWebsocket = (
         }))
         .subscribe({
           next: (processedData: any) => {
-            // Mark connection as established on first successful message
-            if (!connectionEstablishedRef.current && isComponentMounted) {
-              connectionEstablishedRef.current = true;
-              onConnectionEstablished?.();
+            if (!isComponentMounted) return;
+            
+            const [data] = processedData;
+            
+            // Check if this is a broker connection event
+            try {
+              const parsed = JSON.parse(data);
+              if (parsed._brokerEvent) {
+                // Handle broker connection events
+                switch (parsed.type) {
+                  case 'connected':
+                    onConnectionEstablished?.();
+                    break;
+                  case 'error':
+                    onConnectionFailed?.(parsed);
+                    break;
+                  case 'closed':
+                    onConnectionClosed?.();
+                    break;
+                }
+                // Don't pass broker events to regular callback
+                return;
+              }
+            } catch (e) {
+              // Not JSON or not a broker event, continue processing
             }
             
+            // Pass regular messages to callback
             if (callbackRef.current) {
               callbackRef.current(processedData);
-              return;
+            } else {
+              defaultCallback(processedData);
             }
-            defaultCallback(processedData);
           },
           error: (error: any) => {
             console.error("WebSocket subscription error:", error);
             if (isComponentMounted) {
-              connectionEstablishedRef.current = false;
               onConnectionFailed?.(error);
             }
           },
           complete: () => {
             if (isComponentMounted) {
-              connectionEstablishedRef.current = false;
               onConnectionClosed?.();
             }
           }
@@ -73,7 +92,7 @@ const useNdmspcWebsocket = (
         onConnectionFailed?.(error);
       }
     }
-  }, []);
+  }, [extra, onConnectionEstablished, onConnectionFailed, onConnectionClosed]);
 
   return null;
 };

@@ -243,7 +243,7 @@ const ArrayOfArraysField = ({ fieldName, label, maxElements }: any) => {
   );
 };
 
-export function SidebarForm({ schema, onChange, initialValues, onExport, onRun }: any) {
+export function SidebarForm({ schema, onChange, initialValues, onExport, onRun, wsConnected = true }: any) {
   const schemaDefaults = useMemo(() => generateDefaults(schema?.properties || {}), [schema]);
   const allAccordionKeys = useMemo(() => getAllKeys(schema?.properties || {}), [schema]);
 
@@ -315,7 +315,7 @@ export function SidebarForm({ schema, onChange, initialValues, onExport, onRun }
             <Check size={12} className="mr-2" /> Apply
           </Button>
           {onRun && (
-            <Button type="button" variant="default" size="sm" onClick={() => onRun(schema.id)} className="w-full h-8 rounded-full text-[10px] uppercase font-black bg-green-600 hover:bg-green-700 text-white">
+            <Button type="button" variant="default" size="sm" onClick={() => onRun(schema.id)} disabled={!wsConnected} className="w-full h-8 rounded-full text-[10px] uppercase font-black bg-green-600 hover:bg-green-700 text-white disabled:opacity-50 disabled:cursor-not-allowed">
               <Play size={11} className="mr-2" /> Run
             </Button>
           )}

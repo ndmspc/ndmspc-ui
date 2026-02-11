@@ -28,6 +28,9 @@ interface AppState {
   updateWorkspace: (id: string, workspace: any) => void;
   clearAllWorkspaces: () => void;
   resetToDefaults: () => void;
+  updateViewportLayout: (id: string, gridRows: number, gridCols: number) => void;
+  exportWorkspace: (id: string) => string | null;
+  importWorkspace: (jsonData: string) => void;
 }
 
 export const useStore = create<AppState>()(
@@ -40,7 +43,14 @@ export const useStore = create<AppState>()(
       }, {} as Record<string, any>),
 
       addWorkspace: (schema) => set((state) => {
-        const newWorkspaces = [schema, ...state.workspaces];
+        const workspaceWithMetadata = {
+          ...schema,
+          metadata: {
+            ...schema.metadata,
+            viewportLayout: schema.metadata?.viewportLayout || { gridRows: 1, gridCols: 1 }
+          }
+        };
+        const newWorkspaces = [workspaceWithMetadata, ...state.workspaces];
         const newLiveConfigs = { ...state.liveConfigs, [schema.id]: generateDefaults(schema.properties) };
         return {
           workspaces: newWorkspaces,
@@ -74,18 +84,114 @@ export const useStore = create<AppState>()(
         liveConfigs: { ...state.liveConfigs, [id]: generateDefaults(workspace.properties) }
       })),
 
-      clearAllWorkspaces: () => set(() => ({
-        workspaces: [],
-        liveConfigs: {}
+      clearAllWorkspaces: () => set(() => {
+        return {
+          workspaces: [],
+          liveConfigs: {}
+        };
+      }),
+
+      resetToDefaults: () => set(() => {
+        return {
+          workspaces: DEFAULT_SCHEMAS.map(schema => ({
+            ...schema,
+            metadata: {
+              ...schema.metadata,
+              viewportLayout: { gridRows: 1, gridCols: 1 }
+            }
+          })),
+          liveConfigs: DEFAULT_SCHEMAS.reduce((acc, ws) => {
+            acc[ws.id] = generateDefaults(ws.properties);
+            return acc;
+          }, {} as Record<string, any>)
+        };
+      }),
+
+      updateViewportLayout: (id, gridRows, gridCols) => set((state) => ({
+        workspaces: state.workspaces.map((ws) =>
+          ws.id === id
+            ? {
+                ...ws,
+                metadata: {
+                  ...ws.metadata,
+                  viewportLayout: { gridRows, gridCols }
+                }
+              }
+            : ws
+        )
       })),
 
-      resetToDefaults: () => set(() => ({
-        workspaces: DEFAULT_SCHEMAS,
-        liveConfigs: DEFAULT_SCHEMAS.reduce((acc, ws) => {
-          acc[ws.id] = generateDefaults(ws.properties);
-          return acc;
-        }, {} as Record<string, any>)
-      })),
+      exportWorkspace: (id: string): string | null => {
+        // Get the workspace from store
+        const state: AppState = useStore.getState();
+        const workspace = state.workspaces.find((ws: any) => ws.id === id);
+        if (!workspace) return null;
+        
+        // Return workspace as JSON string with metadata included
+        return JSON.stringify({
+          ...workspace,
+          exportedAt: new Date().toISOString(),
+          metadata: {
+            ...workspace.metadata,
+            viewportLayout: workspace.metadata?.viewportLayout || { gridRows: 1, gridCols: 1 }
+          }
+        }, null, 2);
+      },
+
+      importWorkspace: (jsonData: string) => set((state) => {
+        try {
+          const importedWorkspace = JSON.parse(jsonData);
+          
+          // Find matching schema definition to get blueprint
+          const schemaBlueprint = DEFAULT_SCHEMAS.find(ws => ws.id === importedWorkspace.id);
+          
+          // Merge imported workspace with schema blueprint, preserving both metadata and properties
+          const mergedWorkspace = {
+            ...schemaBlueprint,
+            ...importedWorkspace,
+            id: importedWorkspace.id,
+            title: importedWorkspace.title || schemaBlueprint?.title || 'Imported Workspace',
+            type: importedWorkspace.type || 'object',
+            properties: {
+              ...(schemaBlueprint?.properties || {}),
+              ...(importedWorkspace.properties || {})
+            },
+            metadata: {
+              ...schemaBlueprint?.metadata,
+              ...importedWorkspace.metadata,
+              viewportLayout: importedWorkspace.metadata?.viewportLayout || schemaBlueprint?.metadata?.viewportLayout || { gridRows: 1, gridCols: 1 }
+            }
+          };
+
+          // Check if workspace already exists, update or add
+          const existingIndex = state.workspaces.findIndex(ws => ws.id === mergedWorkspace.id);
+          let newWorkspaces: any[];
+          
+          if (existingIndex >= 0) {
+            newWorkspaces = state.workspaces.map((ws, idx) => 
+              idx === existingIndex ? mergedWorkspace : ws
+            );
+          } else {
+            newWorkspaces = [mergedWorkspace, ...state.workspaces];
+          }
+
+          // Update live configs
+          const newLiveConfigs = {
+            ...state.liveConfigs,
+            [mergedWorkspace.id]: generateDefaults(mergedWorkspace.properties)
+          };
+
+          return {
+            workspaces: newWorkspaces,
+            liveConfigs: newLiveConfigs
+          };
+        } catch (error) {
+          console.error('Failed to import workspace:', error);
+          return state;
+        }
+      }),
+
+
     }),
     {
       name: 'ndmspc-workspaces-storage',
