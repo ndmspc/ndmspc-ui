@@ -840,21 +840,24 @@ export function NdmspcNgntApp() {
               </Canvas>
             </div>
 
-            {!isSpatialMode && (
-              <div className="absolute inset-0 z-40 pointer-events-none p-2 md:p-4">
-                <div className="pointer-events-auto h-full w-full flex flex-col">
-                  <Workspace 
-                    liveJson={liveConfigs[activeWorkspace.id]} 
-                    activeTitle={activeWorkspace.title}
-                    workspaceId={activeWorkspace.id}
-                    onHeartbeat={handleHeartbeat}
-                    onConnectionEstablished={handleConnectionEstablished}
-                    onConnectionFailed={handleConnectionFailed}
-                    onConnectionClosed={handleConnectionClosed}
-                  />
-                </div>
+            <div
+              className={`absolute inset-0 z-40 p-2 md:p-4 transition-opacity duration-300 ${
+                isSpatialMode ? "opacity-0 pointer-events-none" : "opacity-100 pointer-events-none"
+              }`}
+              aria-hidden={isSpatialMode}
+            >
+              <div className={`${isSpatialMode ? "pointer-events-none" : "pointer-events-auto"} h-full w-full flex flex-col`}>
+                <Workspace 
+                  liveJson={liveConfigs[activeWorkspace.id]} 
+                  activeTitle={activeWorkspace.title}
+                  workspaceId={activeWorkspace.id}
+                  onHeartbeat={handleHeartbeat}
+                  onConnectionEstablished={handleConnectionEstablished}
+                  onConnectionFailed={handleConnectionFailed}
+                  onConnectionClosed={handleConnectionClosed}
+                />
               </div>
-            )}
+            </div>
 
             <div className="absolute bottom-3 right-3 md:bottom-6 md:right-6 z-[100] pointer-events-auto">
               <Button variant="outline" size="icon" onClick={toggleFullscreen} className="bg-background/80 backdrop-blur-md rounded-full h-8 w-8 md:h-10 md:w-10 shadow-xl border-border/50 transition-transform active:scale-90"><Minimize2 size={16} className="md:w-[18px] md:h-[18px]" /></Button>
