@@ -6,18 +6,17 @@ import { Button } from "../ui/button";
 interface TopHeaderProps {
   wsConnected?: boolean;
   lastHeartbeat?: number | null;
+  wsUrl?: string;
   onConnectWs?: () => void;
   onDisconnectWs?: () => void;
 }
 
-export function TopHeader({ wsConnected = false, lastHeartbeat = null, onConnectWs, onDisconnectWs }: TopHeaderProps) {
+export function TopHeader({ wsConnected = false, lastHeartbeat = null, wsUrl = "ws://localhost:8080/ws/root.websocket", onConnectWs, onDisconnectWs }: TopHeaderProps) {
   const [isDark, setIsDark] = useState(() =>
     document.documentElement.classList.contains("dark")
   );
   const [, setUpdateTrigger] = useState(0);
   const [showWsInfo, setShowWsInfo] = useState(false);
-
-  const wsUrl = import.meta.env.VITE_NDMSPC_WS_URL || "ws://localhost:8080/ws/root.websocket";
 
   const getHeartbeatTime = () => {
     if (!lastHeartbeat) return "Never";

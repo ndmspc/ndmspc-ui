@@ -1,3 +1,5 @@
+import { useApiStore } from '../../store/useApiStore';
+
 const attachHandler = (painter: any, handler: any, configureMethod: string, delayMs?: number) => {
   if (!painter || !handler) {
     return;
@@ -8,9 +10,12 @@ const attachHandler = (painter: any, handler: any, configureMethod: string, dela
     return;
   }
 
-  const apiUrl = import.meta.env.VITE_NDMSPC_API_URL || "http://localhost:8080/api";
   let hoverTimer: number | null = null;
   configure.call(painter, (args: any) => {
+    // Dynamically get the current active API URL from the store
+    const activeServer = useApiStore.getState().getActiveServer();
+    const apiUrl = activeServer?.url || import.meta.env.VITE_NDMSPC_API_URL || "http://localhost:8080/api";
+    
     const payload = {
       ...handler.payload,
       args,
