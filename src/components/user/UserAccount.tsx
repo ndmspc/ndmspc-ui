@@ -1,4 +1,4 @@
-import { User, Shield, LogOut, Mail, Settings, LogIn, AlertCircle, RefreshCw, Trash2, RotateCcw, FolderOpen } from "lucide-react";
+import { User, Shield, LogOut, Mail, Settings, LogIn, AlertCircle, RefreshCw, Trash2, RotateCcw, FolderOpen, Server, Plus, Check, X } from "lucide-react";
 import { useState } from "react";
 import { Button } from "../ui/button";
 import {
@@ -17,12 +17,25 @@ import {
   DialogTitle,
 } from "../ui/dialog";
 import { ScrollArea } from "../ui/scroll-area";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "../ui/tabs";
+import { Input } from "../ui/input";
+import { Label } from "../ui/label";
 import useAuth from "../../hooks/useAuth";
 import { useStore } from "../../store/useStore";
+import { useApiStore } from "../../store/useApiStore";
 
 export function UserAccount() {
   const [showSettings, setShowSettings] = useState(false);
   const { workspaces, deleteWorkspace, clearAllWorkspaces, resetToDefaults } = useStore();
+  const { servers, activeServerId, addServer, removeServer, setActiveServer, updateServer } = useApiStore();
+  
+  // API Server state
+  const [newServerName, setNewServerName] = useState('');
+  const [newServerUrl, setNewServerUrl] = useState('');
+  const [showAddForm, setShowAddForm] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editName, setEditName] = useState('');
+  const [editUrl, setEditUrl] = useState('');
   
   const hasConfig =
     Boolean(import.meta.env.VITE_KEYCLOAK_URL) &&
@@ -50,7 +63,40 @@ export function UserAccount() {
     }
   };
 
-  if (!hasConfig) return null;
+  // API Server handlers
+  const handleAddServer = () => {
+    if (newServerName.trim() && newServerUrl.trim()) {
+      addServer(newServerName.trim(), newServerUrl.trim());
+      setNewServerName('');
+      setNewServerUrl('');
+      setShowAddForm(false);
+    }
+  };
+
+  const handleStartEdit = (id: string, name: string, url: string) => {
+    setEditingId(id);
+    setEditName(name);
+    setEditUrl(url);
+  };
+
+  const handleSaveEdit = () => {
+    if (editingId && editName.trim() && editUrl.trim()) {
+      updateServer(editingId, { name: editName.trim(), url: editUrl.trim() });
+      setEditingId(null);
+    }
+  };
+
+  const handleCancelEdit = () => {
+    setEditingId(null);
+    setEditName('');
+    setEditUrl('');
+  };
+
+  const handleRemoveServer = (id: string) => {
+    if (servers.length > 1 && window.confirm('Remove this API server?')) {
+      removeServer(id);
+    }
+  };
 
   return (
     <>
@@ -61,7 +107,7 @@ export function UserAccount() {
           size="icon"
           className="h-8 w-8 rounded-full border border-border/50 bg-background overflow-hidden hover:bg-muted transition-colors"
         >
-          {userInfo?.picture ? (
+          {hasConfig && userInfo?.picture ? (
             <img src={userInfo.picture} alt={userInfo.preferred_username} className="h-full w-full object-cover" />
           ) : (
             <User className="h-4 w-4 opacity-70" />
@@ -69,7 +115,7 @@ export function UserAccount() {
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-64 font-sans shadow-xl border-border/50">
-        {isAuthenticated ? (
+        {hasConfig && isAuthenticated ? (
           <>
             <DropdownMenuLabel className="flex flex-col gap-1 p-3">
               <div className="flex items-center justify-between">
@@ -102,7 +148,7 @@ export function UserAccount() {
             </DropdownMenuItem>
             <DropdownMenuItem className="cursor-pointer" onClick={() => setShowSettings(true)}>
               <Settings className="mr-2 h-4 w-4 opacity-70" />
-              <span className="text-xs">Workspace Settings</span>
+              <span className="text-xs">Settings</span>
             </DropdownMenuItem>
 
             <DropdownMenuSeparator />
@@ -117,76 +163,84 @@ export function UserAccount() {
           </>
         ) : (
           <>
-            <DropdownMenuLabel className="p-3">
-              <span className="text-sm font-bold">Guest User</span>
-              <p className="text-[10px] text-muted-foreground mt-1">Please sign in to access all features.</p>
-            </DropdownMenuLabel>
-            <DropdownMenuSeparator />
+            {hasConfig && (
+              <>
+                <DropdownMenuLabel className="p-3">
+                  <span className="text-sm font-bold">Guest User</span>
+                  <p className="text-[10px] text-muted-foreground mt-1">Please sign in to access all features.</p>
+                </DropdownMenuLabel>
+                <DropdownMenuSeparator />
+              </>
+            )}
             
             <DropdownMenuItem className="cursor-pointer" onClick={() => setShowSettings(true)}>
               <Settings className="mr-2 h-4 w-4 opacity-70" />
-              <span className="text-xs">Workspace Settings</span>
+              <span className="text-xs">Settings</span>
             </DropdownMenuItem>
             
-            <DropdownMenuSeparator />
-            {keycloakAvailable === false ? (
+            {hasConfig && (
               <>
-                <DropdownMenuItem disabled className="text-destructive focus:text-destructive">
-                  <AlertCircle className="mr-2 h-4 w-4" />
-                  <span className="text-xs">Auth service unavailable</span>
-                </DropdownMenuItem>
                 <DropdownMenuSeparator />
-                <div className="p-3 space-y-3">
-                  {errorMessage ? (
-                    <p className="text-[9px] text-destructive font-medium">
-                      {errorMessage}
-                    </p>
-                  ) : (
-                    <p className="text-[9px] text-destructive/80">
-                      The authentication service is currently unavailable. Please check your connection and try again.
-                    </p>
-                  )}
-                  <Button 
-                    size="sm" 
-                    variant="outline" 
-                    className="w-full h-7 text-xs" 
-                    onClick={retryLogin}
-                  >
-                    <RefreshCw className="mr-1.5 h-3 w-3" />
-                    Retry Connection
-                  </Button>
-                </div>
-              </>
-            ) : keycloakAvailable === null ? (
-              <>
-                <DropdownMenuItem className="cursor-pointer" onClick={login}>
-                  <LogIn className="mr-2 h-4 w-4 opacity-70" />
-                  <span className="text-xs font-bold">Sign In</span>
-                </DropdownMenuItem>
-                <DropdownMenuSeparator />
-                <div className="p-3">
-                  <p className="text-[9px] text-muted-foreground animate-pulse">
-                    Checking authentication service...
-                  </p>
-                </div>
-              </>
-            ) : (
-              <>
-                <DropdownMenuItem className="cursor-pointer" onClick={login}>
-                  <LogIn className="mr-2 h-4 w-4 opacity-70" />
-                  <span className="text-xs font-bold">Sign In</span>
-                </DropdownMenuItem>
-                {errorMessage && (
+                {keycloakAvailable === false ? (
                   <>
+                    <DropdownMenuItem disabled className="text-destructive focus:text-destructive">
+                      <AlertCircle className="mr-2 h-4 w-4" />
+                      <span className="text-xs">Auth service unavailable</span>
+                    </DropdownMenuItem>
                     <DropdownMenuSeparator />
-                    <div className="p-3 bg-destructive/10 border-t border-destructive/20">
-                      <div className="flex items-start gap-2">
-                        <AlertCircle className="h-3 w-3 text-destructive mt-0.5 flex-shrink-0" />
-                        <p className="text-[10px] text-destructive font-medium leading-tight">
+                    <div className="p-3 space-y-3">
+                      {errorMessage ? (
+                        <p className="text-[9px] text-destructive font-medium">
                           {errorMessage}
                         </p>
-                      </div>
+                      ) : (
+                        <p className="text-[9px] text-destructive/80">
+                          The authentication service is currently unavailable. Please check your connection and try again.
+                        </p>
+                      )}
+                      <Button 
+                        size="sm" 
+                        variant="outline" 
+                        className="w-full h-7 text-xs" 
+                        onClick={retryLogin}
+                      >
+                        <RefreshCw className="mr-1.5 h-3 w-3" />
+                        Retry Connection
+                      </Button>
                     </div>
+                  </>
+                ) : keycloakAvailable === null ? (
+                  <>
+                    <DropdownMenuItem className="cursor-pointer" onClick={login}>
+                      <LogIn className="mr-2 h-4 w-4 opacity-70" />
+                      <span className="text-xs font-bold">Sign In</span>
+                    </DropdownMenuItem>
+                    <DropdownMenuSeparator />
+                    <div className="p-3">
+                      <p className="text-[9px] text-muted-foreground animate-pulse">
+                        Checking authentication service...
+                      </p>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <DropdownMenuItem className="cursor-pointer" onClick={login}>
+                      <LogIn className="mr-2 h-4 w-4 opacity-70" />
+                      <span className="text-xs font-bold">Sign In</span>
+                    </DropdownMenuItem>
+                    {errorMessage && (
+                      <>
+                        <DropdownMenuSeparator />
+                        <div className="p-3 bg-destructive/10 border-t border-destructive/20">
+                          <div className="flex items-start gap-2">
+                            <AlertCircle className="h-3 w-3 text-destructive mt-0.5 flex-shrink-0" />
+                            <p className="text-[10px] text-destructive font-medium leading-tight">
+                              {errorMessage}
+                            </p>
+                          </div>
+                        </div>
+                      </>
+                    )}
                   </>
                 )}
               </>
@@ -196,82 +250,272 @@ export function UserAccount() {
       </DropdownMenuContent>
     </DropdownMenu>
 
-    {/* Workspace Settings Dialog */}
+    {/* Settings Dialog */}
     <Dialog open={showSettings} onOpenChange={setShowSettings}>
-      <DialogContent className="max-w-2xl max-h-[80vh]">
+      <DialogContent className="max-w-2xl max-h-[85vh] flex flex-col">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
-            <FolderOpen className="h-5 w-5" />
-            Workspace Management
+            <Settings className="h-5 w-5" />
+            Settings
           </DialogTitle>
           <DialogDescription>
-            Manage your workspaces and localStorage settings
+            Manage your workspaces and API servers
           </DialogDescription>
         </DialogHeader>
         
-        <div className="space-y-6">
-          {/* Storage Actions */}
-          <div className="space-y-3">
-            <h3 className="text-sm font-semibold">Storage Actions</h3>
-            <div className="flex flex-wrap gap-2">
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={handleResetToDefaults}
-                className="text-xs"
-              >
-                <RotateCcw className="mr-2 h-3.5 w-3.5" />
-                Reset to Defaults
-              </Button>
-              <Button
-                variant="destructive"
-                size="sm"
-                onClick={handleClearAll}
-                className="text-xs"
-              >
-                <Trash2 className="mr-2 h-3.5 w-3.5" />
-                Clear All Workspaces
-              </Button>
-            </div>
-            <p className="text-xs text-muted-foreground">
-              Workspaces are automatically saved to localStorage. {workspaces.length} workspace{workspaces.length !== 1 ? 's' : ''} currently stored.
-            </p>
-          </div>
+        <Tabs defaultValue="workspaces" className="flex-1 flex flex-col">
+          <TabsList className="w-full justify-start">
+            <TabsTrigger value="workspaces" className="flex items-center gap-2">
+              <FolderOpen size={14} />
+              Workspaces
+            </TabsTrigger>
+            <TabsTrigger value="api-servers" className="flex items-center gap-2">
+              <Server size={14} />
+              API Servers
+            </TabsTrigger>
+          </TabsList>
 
-          {/* Workspace List */}
-          <div className="space-y-3">
-            <h3 className="text-sm font-semibold">Workspaces ({workspaces.length})</h3>
-            <ScrollArea className="h-[300px] border rounded-md">
-              <div className="p-3 space-y-2">
-                {workspaces.length === 0 ? (
-                  <div className="text-center py-8 text-muted-foreground text-sm">
-                    No workspaces found
-                  </div>
-                ) : (
-                  workspaces.map((ws) => (
-                    <div
-                      key={ws.id}
-                      className="flex items-center justify-between p-3 border rounded-lg bg-muted/20 hover:bg-muted/40 transition-colors"
-                    >
-                      <div className="flex-1 min-w-0">
-                        <p className="text-sm font-medium truncate">{ws.title}</p>
-                        <p className="text-xs text-muted-foreground font-mono truncate">{ws.id}</p>
-                      </div>
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        onClick={() => handleDeleteWorkspace(ws.id, ws.title)}
-                        className="h-8 w-8 text-destructive hover:text-destructive hover:bg-destructive/10"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </Button>
-                    </div>
-                  ))
-                )}
+          <TabsContent value="workspaces" className="flex-1 mt-4 space-y-6">
+            {/* Storage Actions */}
+            <div className="space-y-3">
+              <h3 className="text-sm font-semibold">Storage Actions</h3>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={handleResetToDefaults}
+                  className="text-xs"
+                >
+                  <RotateCcw className="mr-2 h-3.5 w-3.5" />
+                  Reset to Defaults
+                </Button>
+                <Button
+                  variant="destructive"
+                  size="sm"
+                  onClick={handleClearAll}
+                  className="text-xs"
+                >
+                  <Trash2 className="mr-2 h-3.5 w-3.5" />
+                  Clear All Workspaces
+                </Button>
               </div>
-            </ScrollArea>
-          </div>
-        </div>
+              <p className="text-xs text-muted-foreground">
+                Workspaces are automatically saved to localStorage. {workspaces.length} workspace{workspaces.length !== 1 ? 's' : ''} currently stored.
+              </p>
+            </div>
+
+            {/* Workspace List */}
+            <div className="space-y-3">
+              <h3 className="text-sm font-semibold">Workspaces ({workspaces.length})</h3>
+              <ScrollArea className="h-[300px] border rounded-md">
+                <div className="p-3 space-y-2">
+                  {workspaces.length === 0 ? (
+                    <div className="text-center py-8 text-muted-foreground text-sm">
+                      No workspaces found
+                    </div>
+                  ) : (
+                    workspaces.map((ws) => (
+                      <div
+                        key={ws.id}
+                        className="flex items-center justify-between p-3 border rounded-lg bg-muted/20 hover:bg-muted/40 transition-colors"
+                      >
+                        <div className="flex-1 min-w-0">
+                          <p className="text-sm font-medium truncate">{ws.title}</p>
+                          <p className="text-xs text-muted-foreground font-mono truncate">{ws.id}</p>
+                        </div>
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          onClick={() => handleDeleteWorkspace(ws.id, ws.title)}
+                          className="h-8 w-8 text-destructive hover:text-destructive hover:bg-destructive/10"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </Button>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </ScrollArea>
+            </div>
+          </TabsContent>
+
+          <TabsContent value="api-servers" className="flex-1 mt-4 flex flex-col">
+            {/* Server List */}
+            <div className="flex-1 space-y-3">
+              <h3 className="text-sm font-semibold">API Servers ({servers.length})</h3>
+              <ScrollArea className="h-[300px] border rounded-md">
+                <div className="p-3 space-y-2">
+                  {servers.map((server) => {
+                    const isEditing = editingId === server.id;
+                    const isActive = activeServerId === server.id;
+
+                    return (
+                      <div
+                        key={server.id}
+                        className={`border rounded-lg overflow-hidden transition-colors ${
+                          isActive
+                            ? 'border-primary bg-primary/5'
+                            : 'border-border bg-muted/20'
+                        }`}
+                      >
+                        {isEditing ? (
+                          <div className="p-3 space-y-3">
+                            <div>
+                              <Label htmlFor={`edit-name-${server.id}`} className="text-xs mb-1 block">
+                                Server Name
+                              </Label>
+                              <Input
+                                id={`edit-name-${server.id}`}
+                                value={editName}
+                                onChange={(e) => setEditName(e.target.value)}
+                                className="h-8 text-xs"
+                                placeholder="Server name"
+                              />
+                            </div>
+                            <div>
+                              <Label htmlFor={`edit-url-${server.id}`} className="text-xs mb-1 block">
+                                API URL
+                              </Label>
+                              <Input
+                                id={`edit-url-${server.id}`}
+                                value={editUrl}
+                                onChange={(e) => setEditUrl(e.target.value)}
+                                className="h-8 text-xs font-mono"
+                                placeholder="http://localhost:8080/api"
+                              />
+                            </div>
+                            <div className="flex gap-2">
+                              <Button
+                                onClick={handleSaveEdit}
+                                size="sm"
+                                className="flex-1 h-7 text-xs"
+                              >
+                                <Check size={12} className="mr-1" />
+                                Save
+                              </Button>
+                              <Button
+                                onClick={handleCancelEdit}
+                                size="sm"
+                                variant="outline"
+                                className="flex-1 h-7 text-xs"
+                              >
+                                <X size={12} className="mr-1" />
+                                Cancel
+                              </Button>
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="p-3">
+                            <div className="flex items-center justify-between mb-2 gap-2">
+                              <button
+                                onClick={() => handleStartEdit(server.id, server.name, server.url)}
+                                className="text-sm font-medium hover:text-primary transition-colors text-left flex-1 min-w-0"
+                              >
+                                {server.name}
+                              </button>
+                              <div className="flex items-center gap-2">
+                                {isActive ? (
+                                  <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-primary text-primary-foreground whitespace-nowrap">
+                                    Active
+                                  </span>
+                                ) : (
+                                  <Button
+                                    onClick={() => setActiveServer(server.id)}
+                                    size="sm"
+                                    variant="outline"
+                                    className="h-6 px-2 text-[10px] font-semibold whitespace-nowrap"
+                                  >
+                                    Set Active
+                                  </Button>
+                                )}
+                                {servers.length > 1 && (
+                                  <Button
+                                    onClick={() => handleRemoveServer(server.id)}
+                                    size="sm"
+                                    variant="ghost"
+                                    className="h-6 w-6 p-0 text-destructive hover:text-destructive hover:bg-destructive/10"
+                                  >
+                                    <Trash2 size={14} />
+                                  </Button>
+                                )}
+                              </div>
+                            </div>
+                            <p className="text-xs text-muted-foreground font-mono break-all bg-muted/30 p-2 rounded border">
+                              {server.url}
+                            </p>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </ScrollArea>
+            </div>
+
+            {/* Add Server Section */}
+            <div className="border-t pt-4 mt-4">
+              {showAddForm ? (
+                <div className="space-y-3">
+                  <div>
+                    <Label htmlFor="new-server-name" className="text-xs mb-1 block">
+                      Server Name
+                    </Label>
+                    <Input
+                      id="new-server-name"
+                      value={newServerName}
+                      onChange={(e) => setNewServerName(e.target.value)}
+                      className="h-8 text-xs"
+                      placeholder="Production Server"
+                    />
+                  </div>
+                  <div>
+                    <Label htmlFor="new-server-url" className="text-xs mb-1 block">
+                      API URL
+                    </Label>
+                    <Input
+                      id="new-server-url"
+                      value={newServerUrl}
+                      onChange={(e) => setNewServerUrl(e.target.value)}
+                      className="h-8 text-xs font-mono"
+                      placeholder="http://localhost:8080/api"
+                    />
+                  </div>
+                  <div className="flex gap-2">
+                    <Button
+                      onClick={handleAddServer}
+                      size="sm"
+                      className="flex-1 h-8 text-xs"
+                      disabled={!newServerName.trim() || !newServerUrl.trim()}
+                    >
+                      <Check size={12} className="mr-1" />
+                      Add Server
+                    </Button>
+                    <Button
+                      onClick={() => {
+                        setShowAddForm(false);
+                        setNewServerName('');
+                        setNewServerUrl('');
+                      }}
+                      size="sm"
+                      variant="outline"
+                      className="h-8 px-3 text-xs"
+                    >
+                      <X size={12} />
+                    </Button>
+                  </div>
+                </div>
+              ) : (
+                <Button
+                  onClick={() => setShowAddForm(true)}
+                  className="w-full h-9 text-xs gap-2"
+                >
+                  <Plus size={14} />
+                  Add API Server
+                </Button>
+              )}
+            </div>
+          </TabsContent>
+        </Tabs>
       </DialogContent>
     </Dialog>
   </>

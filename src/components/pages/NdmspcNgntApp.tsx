@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect, useCallback } from "react";
 import { Canvas } from "@react-three/fiber";
 import { useStore } from "../../store/useStore";
+import { useApiStore } from "../../store/useApiStore";
 import { brokerManagerGet } from "@ndmspc/ndmvr";
 import useNdmspcWebsocket from "../../hooks/useNdmspcWebsocket";
 import { parseWebsocketMessage } from "../../lib/utils";
@@ -35,17 +36,23 @@ import {
 // Data
 import { LOADER_WORKSPACE } from "../../data/schemas";
 
-const apiUrl = import.meta.env.VITE_NDMSPC_API_URL || "http://localhost:8080/api";
-
 export function NdmspcNgntApp() {
+  // Get active API server from store (reactive)
+  const { servers, activeServerId } = useApiStore();
+  const activeServer = servers.find(s => s.id === activeServerId);
+  const apiUrl = activeServer?.url || "http://localhost:8080/api";
+  const wsUrl = apiUrl.replace("/api", "/ws/root.websocket").replace("http", "ws");
+  
   const heartbeatTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const HEARTBEAT_TIMEOUT = 30000; // 30 seconds
+  const connectedWsUrlRef = useRef<string | null>(null); // Track currently connected WebSocket URL
+  const mountingRef = useRef(true); // Track if we're in initial mount phase
 
   // WebSocket Connection
   const connectWebSocket = () => {
-    const wsUrl = apiUrl.replace("/api", "/ws/root.websocket").replace("http", "ws");
     try {
       brokerManagerGet().getBrokerByUrl(wsUrl, true);
+      connectedWsUrlRef.current = wsUrl;
       // Don't set wsConnected to true yet - wait for actual connection confirmation
     } catch (error) {
       console.error("Failed to connect WebSocket:", error);
@@ -54,9 +61,13 @@ export function NdmspcNgntApp() {
   };
 
   const disconnectWebSocket = () => {
-    const wsUrl = apiUrl.replace("/api", "/ws/root.websocket").replace("http", "ws");
     try {
-      brokerManagerGet().disconnectWsByUrl(wsUrl);
+      if (connectedWsUrlRef.current) {
+        brokerManagerGet().disconnectWsByUrl(connectedWsUrlRef.current);
+        connectedWsUrlRef.current = null;
+      } else {
+        brokerManagerGet().disconnectWsByUrl(wsUrl);
+      }
       setWsConnected(false);
       setLastHeartbeat(null);
       if (heartbeatTimeoutRef.current) {
@@ -104,24 +115,49 @@ export function NdmspcNgntApp() {
     }, HEARTBEAT_TIMEOUT);
   };
 
-  // Connect WebSocket on component mount
+  // Connect WebSocket when active API server changes
   useEffect(() => {
-    // Auto-connect on mount
-    connectWebSocket();
-    
-    // Cleanup on unmount or re-run (React Strict Mode)
-    return () => {
+    // Skip disconnect on first mount (handles React StrictMode double mount)
+    if (!mountingRef.current && connectedWsUrlRef.current && connectedWsUrlRef.current !== wsUrl) {
+      console.log(`Switching WebSocket from ${connectedWsUrlRef.current} to ${wsUrl}`);
       try {
-        const wsUrl = apiUrl.replace("/api", "/ws/root.websocket").replace("http", "ws");
-        brokerManagerGet()?.disconnectWsByUrl(wsUrl);
-        if (heartbeatTimeoutRef.current) {
-          clearTimeout(heartbeatTimeoutRef.current);
-        }
+        brokerManagerGet().disconnectWsByUrl(connectedWsUrlRef.current);
       } catch (error) {
-        // Cleanup: brokerManager not available or already disconnected
+        console.error("Error disconnecting previous WebSocket:", error);
+      }
+      // Reset connection state
+      setWsConnected(false);
+      setLastHeartbeat(null);
+      if (heartbeatTimeoutRef.current) {
+        clearTimeout(heartbeatTimeoutRef.current);
+      }
+    }
+    
+    mountingRef.current = false;
+    
+    // Connect to new WebSocket
+    try {
+      brokerManagerGet().getBrokerByUrl(wsUrl, true);
+      connectedWsUrlRef.current = wsUrl;
+    } catch (error) {
+      console.error("Failed to connect WebSocket:", error);
+      setWsConnected(false);
+    }
+    
+    // Cleanup: disconnect when component unmounts
+    return () => {
+      if (connectedWsUrlRef.current) {
+        try {
+          brokerManagerGet()?.disconnectWsByUrl(connectedWsUrlRef.current);
+          if (heartbeatTimeoutRef.current) {
+            clearTimeout(heartbeatTimeoutRef.current);
+          }
+        } catch (error) {
+          // Cleanup: brokerManager not available or already disconnected
+        }
       }
     };
-  }, []);
+  }, [wsUrl]); // Re-run when wsUrl changes
 
   // Handle heartbeat updates from DataStreamViewer
   const handleHeartbeat = () => {
@@ -225,8 +261,12 @@ export function NdmspcNgntApp() {
     }
   }, [activeWorkspace, updateWorkspace]);
 
-  // Register WebSocket listener
-  useNdmspcWebsocket(handleWebsocketMessage);
+  // Register WebSocket listener with connection callbacks
+  useNdmspcWebsocket(handleWebsocketMessage, null, {
+    onConnectionEstablished: handleConnectionEstablished,
+    onConnectionFailed: handleConnectionFailed,
+    onConnectionClosed: handleConnectionClosed
+  });
 
   // --- HANDLERS ---
   const handleFormChange = (data: any) => {
@@ -737,7 +777,7 @@ export function NdmspcNgntApp() {
                 <Database size={12} /> <span className="hidden sm:inline">Registry</span>
               </Button>
             </div>
-            <TopHeader wsConnected={wsConnected} lastHeartbeat={lastHeartbeat} onConnectWs={connectWebSocket} onDisconnectWs={disconnectWebSocket} />
+            <TopHeader wsConnected={wsConnected} lastHeartbeat={lastHeartbeat} wsUrl={wsUrl} onConnectWs={connectWebSocket} onDisconnectWs={disconnectWebSocket} />
           </div>
           )}
 
