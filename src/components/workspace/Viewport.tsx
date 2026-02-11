@@ -11,6 +11,7 @@ import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMe
 import { attachClickHandler, attachDblClickHandler, attachHoverHandler } from "./userHandlers";
 
 interface ViewportProps {
+  workspaceId: string;
   gridRows: number;
   gridCols: number;
   totalPads: number;
@@ -20,8 +21,6 @@ interface ViewportProps {
   onColsIncrease: () => void;
   onColsDecrease: () => void;
 }
-
-const padObjectsCache: Record<string, { obj: any; opts: string; handlers?: { click?: any; dbclick?: any; dblclick?: any; hover?: any } }> = {};
 
 interface ViewportPadProps {
   padId: string;
@@ -234,6 +233,7 @@ function ViewportPad({ padId, entry }: ViewportPadProps) {
 }
 
 export function Viewport({
+  workspaceId,
   gridRows,
   gridCols,
   totalPads,
@@ -243,10 +243,12 @@ export function Viewport({
   onColsIncrease,
   onColsDecrease,
 }: ViewportProps) {
-  const padObjectsRef = useRef(padObjectsCache);
-  const [padEntries, setPadEntries] = useState<Record<string, { obj: any; opts: string; handlers?: { click?: any; dbclick?: any; dblclick?: any; hover?: any } }>>(() => ({
-    ...padObjectsRef.current,
-  }));
+  const [padEntries, setPadEntries] = useState<Record<string, { obj: any; opts: string; handlers?: { click?: any; dbclick?: any; dblclick?: any; hover?: any } }>>({});
+
+  // Clear pads when workspace changes
+  useEffect(() => {
+    setPadEntries({});
+  }, [workspaceId]);
   const [padMode, setPadMode] = useState<string>("fixed");
   const [fixedPad, setFixedPad] = useState<string>(padIds[0] || "pad1");
   const [selectedPads, setSelectedPads] = useState<string[]>(padIds);
@@ -316,7 +318,6 @@ export function Viewport({
   }, []);
 
   const updatePadEntry = (padId: string, obj: any, opts: string, handlers?: { click?: any; dbclick?: any; dblclick?: any; hover?: any }) => {
-    padObjectsRef.current[padId] = { obj, opts, handlers };
     setPadEntries((prev) => ({
       ...prev,
       [padId]: { obj, opts, handlers },
@@ -440,27 +441,9 @@ export function Viewport({
 
   useNdmspcWebsocket(handleWebsocketMessage, { source: "Viewport" });
 
-  useEffect(() => {
-    setPadEntries((prev) => {
-      const next: Record<string, { obj: any; opts: string; handlers?: { click?: any; dbclick?: any; dblclick?: any; hover?: any } }> = {};
-      padIds.forEach((padId) => {
-        if (padObjectsRef.current[padId]) {
-          next[padId] = padObjectsRef.current[padId];
-        }
-      });
-      return Object.keys(next).length ? next : prev;
-    });
-  }, [padIds]);
-
   const clearPads = () => {
     if (!window.confirm('Are you sure you want to clear all pads?')) return;
-    // Clear the cache
-    Object.keys(padObjectsRef.current).forEach(key => {
-      delete padObjectsRef.current[key];
-    });
-    // Clear the state
     setPadEntries({});
-    // Trigger a resize to force redraw
     setResizeKey(prev => prev + 1);
   };
 

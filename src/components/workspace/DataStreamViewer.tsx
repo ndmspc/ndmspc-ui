@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect } from "react";
+import { useState, useRef, useEffect, useCallback } from "react";
 import useNdmspcWebsocket from "../../hooks/useNdmspcWebsocket";
 import { Activity, Zap } from "lucide-react";
 import { parseWebsocketMessage } from "../../lib/utils";
@@ -47,11 +47,21 @@ export function DataStreamViewer({
   }, [maxMessages]);
 
   const handleWebsocketMessage = async (data: any) => {
+    const { payloadString, parsedJson } = parseWebsocketMessage(data);
+
+    // Handle heartbeat events first, regardless of isActive state
+    if (parsedJson?.event === "heartbeat") {
+      onHeartbeat?.();
+      // Only record the heartbeat message if active
+      if (!isActiveRef.current) {
+        return;
+      }
+    }
+
+    // For non-heartbeat messages, check if active
     if (!isActiveRef.current) {
       return;
     }
-
-    const { payloadString, parsedJson } = parseWebsocketMessage(data);
 
     // Try to parse as JSON
     let messageType = "raw";
@@ -59,16 +69,9 @@ export function DataStreamViewer({
     if (parsedJson) {
       messageType = parsedJson?.event || parsedJson?.type || "json";
       
-      // Handle connection events
-      if (parsedJson?.event === "welcome") {
-        messageType = "welcome";
-        onConnectionEstablished?.();
-      } else if (parsedJson?.event === "goodbye") {
-        messageType = "goodbye";
-        onConnectionClosed?.();
-      } else if (parsedJson?.event === "heartbeat") {
+      // Mark as heartbeat type for display
+      if (parsedJson?.event === "heartbeat") {
         messageType = "heartbeat";
-        onHeartbeat?.();
       }
     }
 
@@ -106,23 +109,22 @@ export function DataStreamViewer({
   };
 
   // Handle connection established
-  const handleConnectionEstablished = () => {
+  const handleConnectionEstablished = useCallback(() => {
     setIsActive(true);
     onConnectionEstablished?.();
-  };
+  }, [onConnectionEstablished]);
 
   // Handle connection failed
-  const handleConnectionFailed = (error: any) => {
-    console.error("WebSocket connection failed:", error);
+  const handleConnectionFailed = useCallback((error: any) => {
     setIsActive(false);
     onConnectionFailed?.(error);
-  };
+  }, [onConnectionFailed]);
 
   // Handle connection closed
-  const handleConnectionClosed = () => {
+  const handleConnectionClosed = useCallback(() => {
     setIsActive(false);
     onConnectionClosed?.();
-  };
+  }, [onConnectionClosed]);
 
   // Use the WebSocket hook with custom callback and connection handlers
   useNdmspcWebsocket(

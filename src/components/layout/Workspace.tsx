@@ -1,12 +1,14 @@
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { Layout, Code2, Radio } from "lucide-react";
 import { DataStreamViewer } from "../workspace/DataStreamViewer";
 import { Viewport } from "../workspace/Viewport";
+import { useStore } from "../../store/useStore";
 
 interface WorkspaceProps {
   liveJson: any;
   activeTitle: string;
+  workspaceId?: string;
   onHeartbeat?: () => void;
   onConnectionEstablished?: () => void;
   onConnectionFailed?: (error: any) => void;
@@ -15,22 +17,53 @@ interface WorkspaceProps {
 
 export function Workspace({ 
   liveJson, 
+  workspaceId = "default",
   onHeartbeat,
   onConnectionEstablished,
   onConnectionFailed,
   onConnectionClosed,
 }: WorkspaceProps) {
-  const [gridRows, setGridRows] = useState(1);
-  const [gridCols, setGridCols] = useState(1);
+  const workspaces = useStore((state: any) => state.workspaces);
+  const updateViewportLayout = useStore((state: any) => state.updateViewportLayout);
+
+  const workspace = workspaces.find((ws: any) => ws.id === workspaceId);
+  const layout = workspace?.metadata?.viewportLayout || { gridRows: 1, gridCols: 1 };
+  const [gridRows, setGridRows] = useState(layout.gridRows);
+  const [gridCols, setGridCols] = useState(layout.gridCols);
   const [activeTab, setActiveTab] = useState("viewport");
+
+  // Update local state when store layout changes
+  useEffect(() => {
+    setGridRows(layout.gridRows);
+    setGridCols(layout.gridCols);
+  }, [layout.gridRows, layout.gridCols]);
 
   const totalPads = gridRows * gridCols;
   const padIds = Array.from({ length: totalPads }, (_, i) => `pad${i + 1}`);
 
-  const handleRowsIncrease = () => setGridRows(prev => Math.min(prev + 1, 5));
-  const handleRowsDecrease = () => setGridRows(prev => Math.max(prev - 1, 1));
-  const handleColsIncrease = () => setGridCols(prev => Math.min(prev + 1, 5));
-  const handleColsDecrease = () => setGridCols(prev => Math.max(prev - 1, 1));
+  const handleRowsIncrease = () => {
+    const newValue = Math.min(gridRows + 1, 5);
+    setGridRows(newValue);
+    updateViewportLayout(workspaceId, newValue, gridCols);
+  };
+  
+  const handleRowsDecrease = () => {
+    const newValue = Math.max(gridRows - 1, 1);
+    setGridRows(newValue);
+    updateViewportLayout(workspaceId, newValue, gridCols);
+  };
+  
+  const handleColsIncrease = () => {
+    const newValue = Math.min(gridCols + 1, 5);
+    setGridCols(newValue);
+    updateViewportLayout(workspaceId, gridRows, newValue);
+  };
+  
+  const handleColsDecrease = () => {
+    const newValue = Math.max(gridCols - 1, 1);
+    setGridCols(newValue);
+    updateViewportLayout(workspaceId, gridRows, newValue);
+  };
 
   return (
     <div className="w-full h-full flex flex-col">
@@ -66,6 +99,8 @@ export function Workspace({
       {/* Render all content but hide inactive ones */}
       <div className={`flex-1 flex flex-col ${activeTab === "viewport" ? "" : "hidden"}`}>
         <Viewport
+          key={workspaceId}
+          workspaceId={workspaceId}
           gridRows={gridRows}
           gridCols={gridCols}
           totalPads={totalPads}
