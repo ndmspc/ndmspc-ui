@@ -78,6 +78,7 @@ export function Inspector({ activeWorkspace, onFormChange, onExport, initialValu
               onRun={onRun}
               wsConnected={wsConnected}
               onConnectWs={onConnectWs}
+              workspaceId={activeWorkspace.id}
             />
           )}
         </div>

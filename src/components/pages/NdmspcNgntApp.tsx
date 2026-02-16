@@ -294,6 +294,11 @@ export function NdmspcNgntApp() {
 
   // Progress tracking
   const [showProgress, setShowProgress] = useState(false);
+
+  // Hide Registry when dialog is open (do not restore)
+  useEffect(() => {
+    if (showProgress) setShowStateRegistry(false);
+  }, [showProgress]);
   const [progressItems, setProgressItems] = useState<Array<{ key: string; status: 'pending' | 'success' | 'error'; message?: string; inputData?: any }>>(
     []
   );
@@ -321,7 +326,6 @@ export function NdmspcNgntApp() {
   // Handle WebSocket messages for workspace schema updates
   const handleWebsocketMessage = useCallback((data: any) => {
     const { parsedJson } = parseWebsocketMessage(data);
-
     if (!parsedJson) return;
 
     const normalizeUsers = (users: any[]) => users
@@ -464,9 +468,47 @@ export function NdmspcNgntApp() {
     setProgressItems(initialItems);
     setIsExecuting(false); // Reset execution state
 
-    // Select only the last request by default
-    const lastKey = keys[keys.length - 1];
-    setSelectedRequestKeys(new Set(lastKey ? [lastKey] : []));
+
+    // --- Enhanced selection logic: fetch latest state.history and compare values ---
+    try {
+      const response = await fetch(apiUrl, { method: "GET" });
+      const data = await response.json();
+      let historyMap = new Map();
+      if (Array.isArray(data?.state?.history)) {
+        // Map name -> last entry with that name
+        for (let i = data.state.history.length - 1; i >= 0; i--) {
+          const h = data.state.history[i];
+          if (!historyMap.has(h.name)) {
+            historyMap.set(h.name, h);
+          }
+        }
+      }
+      const unselectIfInHistory = new Set(["open", "reshape"]);
+      const lastKey = keys[keys.length - 1];
+      const selected = new Set<string>();
+      keys.forEach((key) => {
+        if (key === lastKey) {
+          selected.add(key);
+        } else if (unselectIfInHistory.has(key) && historyMap.has(key)) {
+          // Compare input values
+          const histEntry = historyMap.get(key);
+          const histIn = histEntry?.payload?.in;
+          const currentIn = config[key];
+          // Simple deep equality check
+          const isEqual = JSON.stringify(histIn) === JSON.stringify(currentIn);
+          if (!isEqual) {
+            selected.add(key);
+          }
+        } else {
+          selected.add(key);
+        }
+      });
+      setSelectedRequestKeys(selected);
+    } catch (e) {
+      // fallback to previous logic if fetch fails
+      const lastKey = keys[keys.length - 1];
+      setSelectedRequestKeys(new Set(lastKey ? [lastKey] : []));
+    }
 
     setShowProgress(true); // Open dialog
   };
@@ -546,27 +588,54 @@ export function NdmspcNgntApp() {
       const data = await response.json();
 
       const history = data?.state?.history;
-      if (Array.isArray(history) && history.length === 0) {
-        const nameInput = window.prompt("Workspace name", "NGn_Workspace");
-        if (!nameInput) return;
+      const workspaceState = data?.state?.workspace;
 
-        const newWorkspace = {
-          id: `api-${Date.now()}`,
-          title: nameInput,
-          type: "object",
-          properties: {
-            open: {
-              type: "object",
-              properties: {
-                file: {
-                  type: "string",
-                  default: "NCustomization01Gaus.root",
+      if (Array.isArray(history)) {
+        let newWorkspace = null;
+        if (history.length === 0) {
+          // No history, create a new workspace as before
+          const nameInput = window.prompt("Workspace name", "NGn_Workspace");
+          if (!nameInput) return;
+          newWorkspace = {
+            id: `api-${Date.now()}`,
+            title: nameInput,
+            type: "object",
+            properties: {
+              open: {
+                type: "object",
+                properties: {
+                  file: {
+                    type: "string",
+                    default: "NCustomization01Gaus.root",
+                  },
                 },
               },
             },
-          },
-        };
-
+          };
+        } else {
+          // History exists, build workspace properties ordered by history
+          const nameInput = window.prompt("Workspace name", "NGn_Workspace");
+          if (!nameInput) return;
+          const orderedProperties: any = {};
+          history.forEach((entry: any) => {
+            const key = entry.name;
+            if (workspaceState && workspaceState[key]) {
+              orderedProperties[key] = workspaceState[key];
+            }
+          });
+          // Optionally add any remaining properties from workspaceState not in history
+          Object.keys(workspaceState || {}).forEach((key) => {
+            if (!(key in orderedProperties)) {
+              orderedProperties[key] = workspaceState[key];
+            }
+          });
+          newWorkspace = {
+            id: `api-${Date.now()}`,
+            title: nameInput,
+            type: "object",
+            properties: orderedProperties,
+          };
+        }
         addWorkspace(newWorkspace);
         setActiveWorkspace(newWorkspace);
       }
