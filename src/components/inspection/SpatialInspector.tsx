@@ -86,6 +86,7 @@ export function SpatialInspector({
                     onRun={onRun}
                     wsConnected={wsConnected}
                     onConnectWs={onConnectWs}
+                    workspaceId={activeWorkspace.id}
                   />
                 )}
               </div>

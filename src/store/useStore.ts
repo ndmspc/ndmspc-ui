@@ -8,6 +8,15 @@ const generateDefaults = (properties: any) => {
   Object.entries(properties).forEach(([key, prop]: [string, any]) => {
     if (prop.type === "object") {
       defaults[key] = generateDefaults(prop.properties || {});
+    } else if (prop.type === "array") {
+      if (prop.default !== undefined) {
+        defaults[key] = prop.default;
+      } else if (prop.items?.type === "array") {
+        // Array of arrays: initialize as empty array or with nested defaults if specified
+        defaults[key] = [];
+      } else {
+        defaults[key] = [];
+      }
     } else {
       if (prop.default !== undefined) defaults[key] = prop.default;
       else if (prop.type === "boolean") defaults[key] = false;
@@ -67,9 +76,55 @@ export const useStore = create<AppState>()(
         };
       }),
 
-      updateConfig: (id, data) => set((state) => ({
-        liveConfigs: { ...state.liveConfigs, [id]: data }
-      })),
+      updateConfig: (id, data) => set((state) => {
+        // Update liveConfigs as before
+        const newLiveConfigs = { ...state.liveConfigs, [id]: data };
+        // Also update levels in the workspace schema if present
+        const cleanLevels = (levels: any) =>
+          Array.isArray(levels)
+            ? levels
+                .map((arr) =>
+                  Array.isArray(arr)
+                    ? arr.filter((v) => v !== undefined && v !== null && v !== "")
+                    : arr
+                )
+                .filter((arr) => Array.isArray(arr) ? arr.length > 0 : !!arr)
+            : levels;
+
+        const newWorkspaces = state.workspaces.map((ws) => {
+          if (ws.id !== id) return ws;
+          if (
+            ws.properties &&
+            ws.properties.reshape &&
+            ws.properties.reshape.properties &&
+            ws.properties.reshape.properties.levels
+          ) {
+            const cleanedLevels = cleanLevels(data?.reshape?.levels) || ws.properties.reshape.properties.levels.default;
+            return {
+              ...ws,
+              properties: {
+                ...ws.properties,
+                reshape: {
+                  ...ws.properties.reshape,
+                  properties: {
+                    ...ws.properties.reshape.properties,
+                    levels: {
+                      ...ws.properties.reshape.properties.levels,
+                      default: cleanedLevels,
+                      value: cleanedLevels // Add or update the actual value as well
+                    }
+                  }
+                }
+              }
+            };
+          }
+          return ws;
+        });
+        return {
+          workspaces: newWorkspaces,
+          liveConfigs: newLiveConfigs
+        };
+      }),
 
       updateWorkspaceTitle: (id, title) => set((state) => ({
         workspaces: state.workspaces.map((ws) =>

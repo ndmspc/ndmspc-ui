@@ -1,8 +1,9 @@
 import { useMemo, useState, useEffect, useRef, useCallback } from "react";
+import { useStore } from "../../store/useStore";
 import { useForm, useFormContext } from "react-hook-form";
 import { Check, RotateCcw, DownloadCloud, Play, ChevronsUpDown, ChevronsDownUp, Plus, Trash2 } from "lucide-react";
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "../ui/accordion";
-import { Form, FormControl, FormField, FormItem, FormLabel } from "../ui/form";
+import { FormProvider, FormControl, FormField, FormItem, FormLabel } from "../ui/form";
 import { Input } from "../ui/input";
 import { Slider } from "../ui/slider";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select";
@@ -53,21 +54,63 @@ const RecursiveTreeFields = ({
   properties,
   path = "",
   expandedKeys,
-  onExpandedChange
+  onExpandedChange,
+  onChange,
+  workspaceId,
+  updateWorkspace,
 }: {
   properties: any;
   path?: string;
   expandedKeys: string[];
   onExpandedChange: (keys: string[]) => void;
+  onChange: (data: any) => void;
+  workspaceId?: string;
+  updateWorkspace?: (id: string, workspace: any) => void;
 }) => {
   const { control } = useFormContext();
   if (!properties) return null;
 
+  // Only show delete for top-level (no path)
+  const isTopLevel = !path;
+  const [propertiesState, setPropertiesState] = useState(properties);
+
+  useEffect(() => {
+    setPropertiesState(properties);
+  }, [properties]);
+
+  const handleDeleteTopLevel = (deleteKey: string) => {
+    // Delete the property and all properties after it (in insertion order)
+    const keys = Object.keys(propertiesState);
+    const idx = keys.indexOf(deleteKey);
+    if (idx === -1) return;
+    const keysToKeep = keys.slice(0, idx); // keep only properties before the deleted key
+    const newProperties: any = {};
+    keysToKeep.forEach(k => { newProperties[k] = propertiesState[k]; });
+    setPropertiesState(newProperties);
+    // Update parent form and global store
+    if (isTopLevel && typeof onChange === 'function') {
+      onChange({ ...newProperties });
+    }
+    // Update Schema_Definition in global store (workspace)
+    if (isTopLevel && typeof updateWorkspace === 'function' && workspaceId) {
+      const state = useStore.getState();
+      const ws = state.workspaces.find((w: any) => w.id === workspaceId);
+      if (ws) {
+        // If no properties left, delete the workspace
+        if (Object.keys(newProperties).length === 0) {
+          state.deleteWorkspace?.(workspaceId);
+        } else {
+          const newWs = { ...ws, properties: { ...newProperties } };
+          updateWorkspace(workspaceId, newWs);
+        }
+      }
+    }
+  };
+
   return (
     <div className="space-y-1">
-      {Object.entries(properties).map(([key, prop]: [string, any]) => {
+      {Object.entries(propertiesState).map(([key, prop]: [string, any]) => {
         const fieldName = path ? `${path}.${key}` : key;
-        
         // Handle array of arrays
         if (prop.type === "array" && prop.items?.type === "array") {
           return (
@@ -77,33 +120,52 @@ const RecursiveTreeFields = ({
               label={key}
               maxElements={prop.items?.items?.type === "integer" ? 3 : undefined}
               itemType={prop.items?.items?.type}
+              onChange={onChange}
             />
           );
         }
-        
         if (prop.type === "object") {
           return (
-            <Accordion
-              type="multiple"
-              value={expandedKeys}
-              onValueChange={onExpandedChange} // Allows manual toggle
-              key={fieldName}
-              className="w-full"
-            >
-              <AccordionItem value={fieldName} className="border-none">
-                <AccordionTrigger className="py-2 hover:no-underline text-[11px] font-bold uppercase tracking-tight text-zinc-500 hover:text-primary transition-colors">
-                  {key}
-                </AccordionTrigger>
-                <AccordionContent className="pl-3 border-l ml-1 space-y-3 pb-2 border-primary/10">
-                  <RecursiveTreeFields
-                    properties={prop.properties || {}}
-                    path={fieldName}
-                    expandedKeys={expandedKeys}
-                    onExpandedChange={onExpandedChange}
-                  />
-                </AccordionContent>
-              </AccordionItem>
-            </Accordion>
+            <div className="flex items-center">
+              <div className="flex-1">
+                <Accordion
+                  type="multiple"
+                  value={expandedKeys}
+                  onValueChange={onExpandedChange}
+                  key={fieldName}
+                  className="w-full"
+                >
+                  <AccordionItem value={fieldName} className="border-none">
+                    <AccordionTrigger className="py-2 hover:no-underline text-[11px] font-bold uppercase tracking-tight text-zinc-500 hover:text-primary transition-colors">
+                      {key}
+                    </AccordionTrigger>
+                    <AccordionContent className="pl-3 border-l ml-1 space-y-3 pb-2 border-primary/10">
+                      <RecursiveTreeFields
+                        properties={prop.properties || {}}
+                        path={fieldName}
+                        expandedKeys={expandedKeys}
+                        onExpandedChange={onExpandedChange}
+                        onChange={onChange}
+                        workspaceId={workspaceId}
+                        updateWorkspace={updateWorkspace}
+                      />
+                    </AccordionContent>
+                  </AccordionItem>
+                </Accordion>
+              </div>
+              {isTopLevel && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => handleDeleteTopLevel(key)}
+                  className="h-6 w-6 p-0 ml-1 hover:text-red-500"
+                  title="Delete this and all following entries"
+                >
+                  <Trash2 size={14} />
+                </Button>
+              )}
+            </div>
           );
         }
         return (
@@ -135,33 +197,72 @@ const RecursiveTreeFields = ({
   );
 };
 
-const ArrayOfArraysField = ({ fieldName, label, maxElements }: any) => {
-  const { control, watch, setValue } = useFormContext();
+const cleanLevelsArray = (levels: any[]): any[] => {
+  if (!Array.isArray(levels)) return levels;
+  return levels
+    .map((arr) =>
+      Array.isArray(arr)
+        ? arr.filter((v) => v !== undefined && v !== null)
+        : arr
+    )
+    .filter((arr) => Array.isArray(arr) ? arr.length > 0 : !!arr);
+};
+
+const ArrayOfArraysField = ({ fieldName, label, maxElements, onChange }: any) => {
+  const { control, watch, setValue, getValues, trigger } = useFormContext();
   const arrayValue = watch(fieldName) || [];
 
+  // Helper to remove all keys with a dot (flattened keys) from the form state
+  const removeDotKeys = (obj: any) => {
+    if (typeof obj !== 'object' || obj === null) return obj;
+    return Object.fromEntries(Object.entries(obj).filter(([k]) => !k.includes('.')).map(([k, v]) => [k, v]));
+  };
+
   const addLevel = () => {
-    const newArray = [...arrayValue, []];
-    setValue(fieldName, newArray);
+    let newArray = [...arrayValue, [0]];
+    newArray = cleanLevelsArray(newArray);
+    setValue(fieldName, newArray, { shouldDirty: true, shouldTouch: true, shouldValidate: true });
+    trigger(fieldName);
+    let values = getValues();
+    values[fieldName] = newArray;
+    values = removeDotKeys(values);
+    onChange(values);
   };
 
   const removeLevel = (levelIndex: number) => {
-    const newArray = arrayValue.filter((_: any, i: number) => i !== levelIndex);
-    setValue(fieldName, newArray);
+    let newArray = arrayValue.filter((_: any, i: number) => i !== levelIndex);
+    newArray = cleanLevelsArray(newArray);
+    setValue(fieldName, newArray, { shouldDirty: true, shouldTouch: true, shouldValidate: true });
+    let values = getValues();
+    values[fieldName] = newArray;
+    values = removeDotKeys(values);
+    onChange(values);
   };
 
   const addItemToLevel = (levelIndex: number) => {
-    const newArray = [...arrayValue];
-    if (!newArray[levelIndex]) newArray[levelIndex] = [];
+    // Deep clone the array to avoid mutation/merging
+    let newArray = arrayValue.map((arr: any) => Array.isArray(arr) ? [...arr] : []);
+    if (!Array.isArray(newArray[levelIndex])) newArray[levelIndex] = [];
     if (newArray[levelIndex].length < (maxElements || 10)) {
       newArray[levelIndex].push(0);
-      setValue(fieldName, newArray);
+      newArray = cleanLevelsArray(newArray);
+      setValue(fieldName, newArray, { shouldDirty: true, shouldTouch: true, shouldValidate: true });
+      let values = getValues();
+      values[fieldName] = newArray;
+      values = removeDotKeys(values);
+      onChange(values);
     }
   };
 
   const removeItemFromLevel = (levelIndex: number, itemIndex: number) => {
-    const newArray = [...arrayValue];
+    let newArray = [...arrayValue];
     newArray[levelIndex].splice(itemIndex, 1);
-    setValue(fieldName, newArray);
+    newArray = cleanLevelsArray(newArray);
+    setValue(fieldName, newArray, { shouldDirty: true, shouldTouch: true, shouldValidate: true });
+    let values = getValues();
+    values[fieldName] = newArray;
+    values = removeDotKeys(values);
+    onChange(values);
   };
 
   return (
@@ -180,79 +281,86 @@ const ArrayOfArraysField = ({ fieldName, label, maxElements }: any) => {
       </div>
       
       <div className="space-y-2">
-        {Array.isArray(arrayValue) && arrayValue.map((level: any, levelIndex: number) => (
-          <div key={levelIndex} className="space-y-1">
-            <div className="flex items-center gap-2 px-2 py-1 rounded bg-background/50 border border-border/30">
-              <span className="text-[9px] text-muted-foreground font-bold min-w-max">Level {levelIndex + 1}:</span>
-              <div className="flex-1 flex gap-1 flex-wrap items-center">
-                {Array.isArray(level) && level.map((_item: any, itemIndex: number) => (
-                  <div key={itemIndex} className="flex items-center gap-1">
-                    <FormField
-                      control={control}
-                      name={`${fieldName}.${levelIndex}.${itemIndex}`}
-                      render={({ field }) => (
-                        <FormControl>
-                          <Input
-                            {...field}
-                            type="number"
-                            onChange={(e) => field.onChange(parseInt(e.target.value) || 0)}
-                            className="h-5 w-12 text-[9px] px-1 bg-muted/50 border-border/50 rounded"
-                          />
-                        </FormControl>
+        {Array.isArray(arrayValue) && arrayValue.length > 0 ? (
+          arrayValue.map((level: any, levelIndex: number) => (
+            <div key={levelIndex} className="space-y-1">
+              <div className="flex items-center gap-2 px-2 py-1 rounded bg-background/50 border border-border/30">
+                <span className="text-[9px] text-muted-foreground font-bold min-w-max">Level {levelIndex + 1}:</span>
+                <div className="flex-1 flex gap-1 flex-wrap items-center">
+                  {Array.isArray(level) && level.map((_item: any, itemIndex: number) => (
+                    <div key={itemIndex} className="flex items-center gap-1">
+                      <FormField
+                        control={control}
+                        name={`${fieldName}.${levelIndex}.${itemIndex}`}
+                        render={({ field }) => (
+                          <FormControl>
+                            <Input
+                              {...field}
+                              type="number"
+                              onChange={(e) => field.onChange(parseInt(e.target.value) || 0)}
+                              className="h-5 w-12 text-[9px] px-1 bg-muted/50 border-border/50 rounded"
+                            />
+                          </FormControl>
+                        )}
+                      />
+                      {level.length > 1 && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => removeItemFromLevel(levelIndex, itemIndex)}
+                          className="h-4 w-4 p-0 hover:text-red-500"
+                        >
+                          <Trash2 size={10} />
+                        </Button>
                       )}
-                    />
-                    {level.length > 1 && (
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => removeItemFromLevel(levelIndex, itemIndex)}
-                        className="h-4 w-4 p-0 hover:text-red-500"
-                      >
-                        <Trash2 size={10} />
-                      </Button>
-                    )}
-                  </div>
-                ))}
-                {(!level || level.length < (maxElements || 10)) && (
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => addItemToLevel(levelIndex)}
-                    className="h-4 w-4 p-0 hover:bg-primary/10"
-                  >
-                    <Plus size={10} />
-                  </Button>
-                )}
+                    </div>
+                  ))}
+                  {(!level || level.length < (maxElements || 10)) && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => addItemToLevel(levelIndex)}
+                      className="h-4 w-4 p-0 hover:bg-primary/10"
+                    >
+                      <Plus size={10} />
+                    </Button>
+                  )}
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => removeLevel(levelIndex)}
+                  className="h-4 w-4 p-0 hover:text-red-500"
+                >
+                  <Trash2 size={10} />
+                </Button>
               </div>
-              <Button
-                type="button"
-                size="sm"
-                variant="ghost"
-                onClick={() => removeLevel(levelIndex)}
-                className="h-4 w-4 p-0 hover:text-red-500"
-              >
-                <Trash2 size={10} />
-              </Button>
             </div>
-          </div>
-        ))}
+          ))
+        ) : (
+          <div className="text-xs text-muted-foreground italic px-2 py-1">No levels defined in current state.</div>
+        )}
       </div>
     </div>
   );
 };
 
-export function SidebarForm({ schema, onChange, initialValues, onExport, onRun, wsConnected = true, onConnectWs }: any) {
+export function SidebarForm({ schema, onChange, initialValues, onExport, onRun, wsConnected = true, onConnectWs, workspaceId }: any) {
+  // Use Zustand hook to get updateWorkspace
+  const updateWorkspace = useStore((state: any) => state.updateWorkspace);
+
   const schemaDefaults = useMemo(() => generateDefaults(schema?.properties || {}), [schema]);
   const allAccordionKeys = useMemo(() => getAllKeys(schema?.properties || {}), [schema]);
 
   // 1. Initialize with all keys to start EXPANDED
   const [expandedKeys, setExpandedKeys] = useState<string[]>(allAccordionKeys);
-  
+
   // Track pending run when connecting
   const pendingRunSchemaIdRef = useRef<string | null>(null);
-  
+
   const handleRunClick = useCallback((schemaId: string) => {
     if (!wsConnected) {
       // Store the schema ID for when connection completes
@@ -264,7 +372,7 @@ export function SidebarForm({ schema, onChange, initialValues, onExport, onRun, 
       onRun?.(schemaId);
     }
   }, [wsConnected, onRun, onConnectWs]);
-  
+
   // When connection succeeds, run the pending operation
   useEffect(() => {
     if (wsConnected && pendingRunSchemaIdRef.current) {
@@ -277,6 +385,20 @@ export function SidebarForm({ schema, onChange, initialValues, onExport, onRun, 
     }
   }, [wsConnected, onRun]);
 
+  // --- Deep compare helper for levels array ---
+  function levelsDeepEqual(a: any, b: any): boolean {
+    if (!Array.isArray(a) || !Array.isArray(b)) return a === b;
+    if (a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) {
+      if (Array.isArray(a[i]) && Array.isArray(b[i])) {
+        if (a[i].length !== b[i].length) return false;
+      } else if (a[i] !== b[i]) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   // Use schema defaults if initialValues is empty or undefined
   const currentApplied = useMemo(() => {
     // If initialValues is provided AND not empty, use it
@@ -286,14 +408,23 @@ export function SidebarForm({ schema, onChange, initialValues, onExport, onRun, 
     // Otherwise use schema defaults
     return schemaDefaults;
   }, [initialValues, schemaDefaults]);
-  
+
   const form = useForm({ defaultValues: currentApplied, values: currentApplied });
   const { isDirty } = form.formState;
 
-  // Reset form when schema defaults change (e.g., after WebSocket schema update)
+  // --- Track previous levels for deep comparison ---
+  const prevLevelsRef = useRef<any>(null);
+
   useEffect(() => {
-    form.reset(currentApplied);
-  }, [schemaDefaults, form]);
+    // Only check for 'levels' if present in currentApplied
+    const newLevels = currentApplied?.levels;
+    const prevLevels = prevLevelsRef.current;
+    if (!levelsDeepEqual(prevLevels, newLevels)) {
+      form.reset(currentApplied);
+    }
+    prevLevelsRef.current = newLevels;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentApplied, form]);
 
   // Keep all sections expanded when schema updates (e.g., reshape added)
   useEffect(() => {
@@ -309,9 +440,8 @@ export function SidebarForm({ schema, onChange, initialValues, onExport, onRun, 
   };
 
   return (
-    <Form {...form}>
+    <FormProvider {...form}>
       <form onSubmit={form.handleSubmit((d) => { onChange(d); form.reset(d); })} className="space-y-4">
-
         {/* COLLAPSE/EXPAND ALL ACTION */}
         {allAccordionKeys.length > 0 && (
           <div className="flex justify-end border-b border-border/50 pb-2">
@@ -335,6 +465,9 @@ export function SidebarForm({ schema, onChange, initialValues, onExport, onRun, 
           properties={schema?.properties}
           expandedKeys={expandedKeys}
           onExpandedChange={setExpandedKeys}
+          onChange={onChange}
+          workspaceId={workspaceId}
+          updateWorkspace={updateWorkspace}
         />
 
         <div className="flex flex-col gap-2 pt-4">
@@ -356,7 +489,7 @@ export function SidebarForm({ schema, onChange, initialValues, onExport, onRun, 
           )}
         </div>
       </form>
-    </Form>
+    </FormProvider>
   );
 }
 
