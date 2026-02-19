@@ -7,6 +7,7 @@ import { Input } from "../ui/input";
 import { Slider } from "../ui/slider";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select";
 import { Button } from "../ui/button";
+import { InfoTooltip } from "../ui/info-tooltip";
 
 const RecursiveFields = ({ properties, path = "" }: { properties: any; path?: string }) => {
   const { control } = useFormContext();
@@ -38,7 +39,12 @@ const RecursiveFields = ({ properties, path = "" }: { properties: any; path?: st
             name={fieldName}
             render={({ field }) => (
               <FormItem className="space-y-1.5">
-                <FormLabel className="text-xs font-semibold">{key}</FormLabel>
+                <FormLabel className="text-xs font-semibold flex items-center gap-1">
+                  {key}
+                  {prop.description && (
+                    <InfoTooltip description={prop.description} />
+                  )}
+                </FormLabel>
                 <FormControl>
                   {prop.format === "slider" ? (
                     <Slider
@@ -48,6 +54,27 @@ const RecursiveFields = ({ properties, path = "" }: { properties: any; path?: st
                       value={[field.value ?? prop.default ?? 0]}
                       onValueChange={(val) => field.onChange(val[0])}
                     />
+                  ) : prop.format === "multiselect" && prop.type === "array" && prop.enum ? (
+                    <div className="flex flex-col gap-1">
+                      {prop.enum.map((v: string) => (
+                        <label key={v} className="flex items-center gap-2 text-xs">
+                          <input
+                            type="checkbox"
+                            checked={Array.isArray(field.value) ? field.value.includes(v) : false}
+                            onChange={e => {
+                              let next: string[] = Array.isArray(field.value) ? [...field.value] : [];
+                              if (e.target.checked) {
+                                if (!next.includes(v)) next.push(v);
+                              } else {
+                                next = next.filter(val => val !== v);
+                              }
+                              field.onChange(next);
+                            }}
+                          />
+                          {v}
+                        </label>
+                      ))}
+                    </div>
                   ) : prop.format === "select" ? (
                     <Select onValueChange={field.onChange} value={field.value || prop.default}>
                       <SelectTrigger className="w-full">

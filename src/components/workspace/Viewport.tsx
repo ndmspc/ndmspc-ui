@@ -16,10 +16,12 @@ interface ViewportProps {
   gridCols: number;
   totalPads: number;
   padIds: string[];
+  maxPads: number;
   onRowsIncrease: () => void;
   onRowsDecrease: () => void;
   onColsIncrease: () => void;
   onColsDecrease: () => void;
+  onMaxPadsChange: (value: number) => void;
 }
 
 interface ViewportPadProps {
@@ -133,15 +135,33 @@ function ViewportPad({ padId, entry, forceRemount }: ViewportPadProps) {
         id={padId}
         className="w-full h-full bg-background/50 border border-border/50 rounded-sm overflow-hidden relative flex flex-col"
       >
-        <Button
-          variant="ghost"
-          size="icon"
-          onClick={() => setIsMaximized(true)}
-          disabled={!entry}
-          className="absolute top-1 right-1 z-10 h-6 w-6 opacity-50 hover:opacity-100 disabled:opacity-20"
-        >
-          <Maximize2 className="h-3 w-3" />
-        </Button>
+        <div className="absolute top-1 right-1 z-10 flex gap-1">
+          <Button
+            variant="ghost"
+            size="icon"
+            onClick={() => setIsMaximized(true)}
+            disabled={!entry}
+            className="h-6 w-6 opacity-50 hover:opacity-100 disabled:opacity-20"
+            title="Maximize"
+          >
+            <Maximize2 className="h-3 w-3" />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            onClick={() => {
+              // Clear this pad
+              if (!entry) return;
+              const event = new CustomEvent('clearPad', { detail: { padId } });
+              window.dispatchEvent(event);
+            }}
+            disabled={!entry}
+            className="h-6 w-6 opacity-50 hover:opacity-100 disabled:opacity-20"
+            title="Clear"
+          >
+            <RotateCcw className="h-3 w-3" />
+          </Button>
+        </div>
         <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full h-full flex flex-col">
           <TabsList className="h-7 rounded-none border-b border-border/50 bg-background/70 px-1">
             {arrayItems.map((item: any, index: number) => (
@@ -213,7 +233,7 @@ function ViewportPad({ padId, entry, forceRemount }: ViewportPadProps) {
                 <TabsContent
                   key={`${padId}-max-content-${index}`}
                   value={`tab-${padId}-${index}`}
-                  className="flex-1 mt-0 outline-none"
+                  className="flex-1 mt-0 outline-none relative"
                 >
                   <div
                     ref={(node) => {
@@ -225,14 +245,14 @@ function ViewportPad({ padId, entry, forceRemount }: ViewportPadProps) {
                     }}
                     className="w-full h-full"
                   />
+                  {isLoading && (
+                    <div className="absolute inset-0 flex items-center justify-center bg-background/80 backdrop-blur-sm">
+                      <Loader2 className="h-8 w-8 animate-spin text-primary" />
+                    </div>
+                  )}
                 </TabsContent>
               ))}
             </Tabs>
-            {isLoading && (
-              <div className="absolute inset-0 flex items-center justify-center bg-background/80 backdrop-blur-sm">
-                <Loader2 className="h-8 w-8 animate-spin text-primary" />
-              </div>
-            )}
           </div>
         </DialogContent>
       </Dialog>
@@ -246,15 +266,32 @@ function ViewportPad({ padId, entry, forceRemount }: ViewportPadProps) {
       id={padId}
       className="w-full h-full bg-background/50 border border-border/50 rounded-sm overflow-hidden relative"
     >
-      <Button
-        variant="ghost"
-        size="icon"
-        onClick={() => setIsMaximized(true)}
-        disabled={!entry}
-        className="absolute top-1 right-1 z-10 h-6 w-6 opacity-50 hover:opacity-100 disabled:opacity-20"
-      >
-        <Maximize2 className="h-3 w-3" />
-      </Button>
+      <div className="absolute top-1 right-1 z-10 flex gap-1">
+        <Button
+          variant="ghost"
+          size="icon"
+          onClick={() => setIsMaximized(true)}
+          disabled={!entry}
+          className="h-6 w-6 opacity-50 hover:opacity-100 disabled:opacity-20"
+          title="Maximize"
+        >
+          <Maximize2 className="h-3 w-3" />
+        </Button>
+        <Button
+          variant="ghost"
+          size="icon"
+          onClick={() => {
+            if (!entry) return;
+            const event = new CustomEvent('clearPad', { detail: { padId } });
+            window.dispatchEvent(event);
+          }}
+          disabled={!entry}
+          className="h-6 w-6 opacity-50 hover:opacity-100 disabled:opacity-20"
+          title="Clear"
+        >
+          <RotateCcw className="h-3 w-3" />
+        </Button>
+      </div>
       <div ref={singleRef} className="w-full h-full" />
       {!entry && (
         <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
@@ -285,20 +322,18 @@ export function Viewport({
   workspaceId,
   gridRows,
   gridCols,
-  totalPads,
   padIds,
+  maxPads,
   onRowsIncrease,
   onRowsDecrease,
   onColsIncrease,
   onColsDecrease,
+  onMaxPadsChange,
 }: ViewportProps) {
+  const padsPerPage = gridRows * gridCols;
+  const [page, setPage] = useState(0);
   const [padEntries, setPadEntries] = useState<Record<string, { obj: any; opts: string; handlers?: { click?: any; dbclick?: any; dblclick?: any; hover?: any } }>>({});
-
-  // Clear pads when workspace changes
-  useEffect(() => {
-    setPadEntries({});
-  }, [workspaceId]);
-  const [padMode, setPadMode] = useState<string>("fixed");
+  const [padMode, setPadMode] = useState<'fixed' | 'rotate'>("fixed");
   const [fixedPad, setFixedPad] = useState<string>(padIds[0] || "pad1");
   const [selectedPads, setSelectedPads] = useState<string[]>(padIds);
   const [nextPad, setNextPad] = useState<string>(padIds[0] || "pad1");
@@ -307,33 +342,61 @@ export function Viewport({
   const nextPadIndexRef = useRef(0);
   const padModeRef = useRef(padMode);
   const fixedPadRef = useRef(fixedPad);
-  const selectedPadsRef = useRef(selectedPads);
-  const nextPadRef = useRef(nextPad);
-
+  const skipAutoMaxPadsRef = useRef(false);
+  const pagedPadIds = padIds.slice(page * padsPerPage, (page + 1) * padsPerPage);
+  const totalPages = Math.ceil(padIds.length / padsPerPage);
   useEffect(() => {
-    padModeRef.current = padMode;
-  }, [padMode]);
-
-  useEffect(() => {
-    fixedPadRef.current = fixedPad;
-  }, [fixedPad]);
-
-  useEffect(() => {
-    selectedPadsRef.current = selectedPads;
-  }, [selectedPads]);
-
-  useEffect(() => {
-    nextPadRef.current = nextPad;
-  }, [nextPad]);
-
-  useEffect(() => {
-    if (!padIds.includes(fixedPad)) {
-      setFixedPad(padIds[0] || "pad1");
+    // Auto-increase maxPads if a higher pad index is referenced
+    const padNumbers = [...Object.keys(padEntries), ...selectedPads]
+      .map(padId => parseInt(padId.replace('pad', ''), 10))
+      .filter(n => !isNaN(n));
+    if (padNumbers.length) {
+      const maxPadUsed = Math.max(...padNumbers);
+      if (maxPads < maxPadUsed) onMaxPadsChange(maxPadUsed);
     }
+  }, [padEntries, selectedPads, maxPads, onMaxPadsChange]);
+  useEffect(() => {
+    // Ensure maxPads is always at least (page+1) × rows × cols
+    if (skipAutoMaxPadsRef.current) {
+      skipAutoMaxPadsRef.current = false;
+      return;
+    }
+    const minPads = Math.max(padsPerPage, (page + 1) * padsPerPage);
+    if (maxPads < minPads) onMaxPadsChange(minPads);
+  }, [padsPerPage, maxPads, page, onMaxPadsChange]);
+  useEffect(() => {
+    // Ensure current page is valid if maxPads or grid changes
+    if (page > totalPages - 1) setPage(Math.max(0, totalPages - 1));
+  }, [totalPages, page]);
+  // Pads for current page
+
+  useEffect(() => {
+    // Listen for clearPad event to clear a specific pad
+    const handleClearPad = (e: any) => {
+      if (e.detail?.padId) {
+        setPadEntries(prev => {
+          const next = { ...prev };
+          delete next[e.detail.padId];
+          return next;
+        });
+      }
+    };
+    window.addEventListener('clearPad', handleClearPad);
+    return () => window.removeEventListener('clearPad', handleClearPad);
+  }, []);
+
+  useEffect(() => { setPadEntries({}); }, [workspaceId]);
+
+  useEffect(() => { padModeRef.current = padMode; }, [padMode]);
+  useEffect(() => { fixedPadRef.current = fixedPad; }, [fixedPad]);
+
+
+  useEffect(() => {
+    if (!padIds.includes(fixedPad)) setFixedPad(padIds[0] || "pad1");
   }, [padIds, fixedPad]);
 
   useEffect(() => {
-    // Update selected pads when padIds change
+    // Keep selectedPads in sync with padIds
     setSelectedPads(prev => {
       const validPads = prev.filter(p => padIds.includes(p));
       const newPads = padIds.filter(p => !prev.includes(p));
@@ -342,23 +405,18 @@ export function Viewport({
   }, [padIds]);
 
   useEffect(() => {
-    // Update next pad when selected pads change or padIds change
-    const activePads = selectedPads.length > 0 ? selectedPads : padIds;
-    if (activePads.length > 0 && !activePads.includes(nextPad)) {
-      setNextPad(activePads[0]);
-    }
+    // Keep nextPad valid
+    const activePads = selectedPads.length ? selectedPads : padIds;
+    if (activePads.length && !activePads.includes(nextPad)) setNextPad(activePads[0]);
   }, [selectedPads, padIds, nextPad]);
 
   useEffect(() => {
-    // Handle window resize to trigger redraws
+    // Redraw on window resize
     let resizeTimer: number;
     const handleResize = () => {
       clearTimeout(resizeTimer);
-      resizeTimer = window.setTimeout(() => {
-        setResizeKey(prev => prev + 1);
-      }, 150);
+      resizeTimer = window.setTimeout(() => setResizeKey(prev => prev + 1), 150);
     };
-    
     window.addEventListener('resize', handleResize);
     return () => {
       window.removeEventListener('resize', handleResize);
@@ -367,23 +425,21 @@ export function Viewport({
   }, []);
 
   const updatePadEntry = (padId: string, obj: any, opts: string, handlers?: { click?: any; dbclick?: any; dblclick?: any; hover?: any }) => {
-    setPadEntries((prev) => ({
-      ...prev,
-      [padId]: { obj, opts, handlers },
-    }));
+    setPadEntries(prev => ({ ...prev, [padId]: { obj, opts, handlers } }));
   };
 
   const handleWebsocketMessage = (data: any) => {
     // Only print the payload received by the Viewport
+
     const { parsedJson } = parseWebsocketMessage(data);
-    if (parsedJson && parsedJson.payload) {
-      // ...removed debug log...
-    }
+    // if (parsedJson) {
+    //   // Log the full parsed message for debugging
+    //   // eslint-disable-next-line no-console
+    //   console.log('[Viewport] WebSocket parsedJson:', parsedJson);
+    // }
     if (!parsedJson || parsedJson.event !== "ngnt") {
       return;
     }
-
-    // ...removed debug log...
 
     const dynamicPayload = parsedJson?.payload ?? parsedJson?.data ?? parsedJson?.message;
 
@@ -404,10 +460,22 @@ export function Viewport({
       return;
     }
 
-    // Extract mapping pad name from map data if available
-    let requestedPad = null;
-    if (dynamicPayload?.map?.mappingPad) {
-      requestedPad = dynamicPayload.map.mappingPad
+
+    // --- Handle mapPad for map object ---
+    let mapPad = null;
+    if (dynamicPayload?.map?.targetPad) {
+      mapPad = dynamicPayload.map.targetPad;
+    } else if (dynamicPayload?.mapPad) {
+      mapPad = dynamicPayload.mapPad;
+    } else if (dynamicPayload?.map?.pad) {
+      mapPad = dynamicPayload.map.pad;
+    } else {
+      mapPad = "pad1";
+    }
+
+    // If mapPad is not in padIds, fallback to pad1
+    if (!padIds.includes(mapPad)) {
+      mapPad = "pad1";
     }
 
     // Extract contentPad from map data
@@ -415,9 +483,85 @@ export function Viewport({
       setContentPad(dynamicPayload.map.contentPad)
     }
 
+    // Handle map object
+    if (dynamicPayload?.map?.obj) {
+      const objValue = dynamicPayload.map.obj;
+      const jsrootString = typeof objValue === "string" ? objValue : JSON.stringify(objValue);
+      if (jsrootString.trim().startsWith("{")) {
+        const parsed = jsrootParse(jsrootString);
+        const handlers = objValue?.handlers;
+        const normalizedHandlers = handlers
+          ? { ...handlers, dbclick: handlers.dbclick ?? handlers.dblclick }
+          : handlers;
+        let drawOpts = "";
+        if (typeof objValue.drawOpts === "string") {
+          drawOpts = objValue.drawOpts;
+        }
+        updatePadEntry(mapPad, parsed, drawOpts, normalizedHandlers);
+      }
+    }
+
+    // For backward compatibility, still set requestedPad for generic object handling
+    let requestedPad = mapPad;
+
+    // --- Handle spectraPad for spectra object ---
+    let spectraPad = null;
+    if (dynamicPayload?.spectra?.targetPad) {
+      spectraPad = dynamicPayload.spectra.targetPad;
+    } else if (dynamicPayload?.spectraPad) {
+      spectraPad = dynamicPayload.spectraPad;
+    } else if (dynamicPayload?.spectra?.pad) {
+      spectraPad = dynamicPayload.spectra.pad;
+    } else {
+      spectraPad = "pad2";
+    }
+
+    // If spectraPad is not in padIds, fallback to pad2
+    if (!padIds.includes(spectraPad)) {
+      spectraPad = "pad2";
+    }
+
+    // Handle multipad spectra object (array of objs)
+    if (dynamicPayload?.spectra?.multipad && Array.isArray(dynamicPayload.spectra.objs)) {
+      for (const objValue of dynamicPayload.spectra.objs) {
+        const pad = objValue.targetPad || objValue.pad;
+        if (!pad) continue;
+        const jsrootString = typeof objValue === "string" ? objValue : JSON.stringify(objValue);
+        if (jsrootString.trim().startsWith("{")) {
+          const parsed = jsrootParse(jsrootString);
+          const handlers = objValue?.handlers;
+          const normalizedHandlers = handlers
+            ? { ...handlers, dbclick: handlers.dbclick ?? handlers.dblclick }
+            : handlers;
+          let drawOpts = "";
+          if (typeof objValue.drawOpts === "string") {
+            drawOpts = objValue.drawOpts;
+          }
+          updatePadEntry(pad, parsed, drawOpts, normalizedHandlers);
+        }
+      }
+    } else if (dynamicPayload?.spectra?.obj) {
+      const objValue = dynamicPayload.spectra.obj;
+      const jsrootString = typeof objValue === "string" ? objValue : JSON.stringify(objValue);
+      if (jsrootString.trim().startsWith("{")) {
+        const parsed = jsrootParse(jsrootString);
+        const handlers = objValue?.handlers;
+        const normalizedHandlers = handlers
+          ? { ...handlers, dbclick: handlers.dbclick ?? handlers.dblclick }
+          : handlers;
+        let drawOpts = "";
+        if (typeof objValue.drawOpts === "string") {
+          drawOpts = objValue.drawOpts;
+        }
+        updatePadEntry(spectraPad, parsed, drawOpts, normalizedHandlers);
+      }
+    }
+
     const objects: Array<{ key: string; parsed: any; handlers?: { click?: any; dbclick?: any; dblclick?: any; hover?: any } }> = []
 
     Object.entries(dynamicPayload as Record<string, any>).forEach(([key, value]) => {
+      // Skip map and spectra, already handled above
+      if ((key === "map" || key === "spectra")) return;
       if (value && typeof value === "object" && "obj" in value) {
         const objValue = (value as { obj?: any }).obj
         if (!objValue) return
@@ -447,7 +591,7 @@ export function Viewport({
           targetPad = (requestedPad && padIds.includes(requestedPad)) ? requestedPad : fixedPadRef.current
         } else if (padModeRef.current === "rotate") {
           // Use nextPadRef or fallback to first pad
-          targetPad = nextPadRef.current || padIds[0]
+          targetPad = nextPad || padIds[0]
         } else {
           targetPad = padIds[0]
         }
@@ -499,10 +643,10 @@ export function Viewport({
     })
 
     if (padModeRef.current === "rotate") {
-      const activePads = selectedPadsRef.current.length > 0 ? selectedPadsRef.current : padIds
+      const activePads = selectedPads.length > 0 ? selectedPads : padIds
       objects.forEach(({ parsed, handlers }) => {
         // Find the index of nextPad in padIds or use the current nextPadIndexRef
-        let startIndex = padIds.indexOf(nextPadRef.current)
+        let startIndex = padIds.indexOf(nextPad)
         if (startIndex === -1) {
           startIndex = nextPadIndexRef.current
         }
@@ -560,63 +704,49 @@ export function Viewport({
   useNdmspcWebsocket(handleWebsocketMessage, { source: "Viewport" })
 
   const clearPads = () => {
-    if (!window.confirm('Are you sure you want to clear all pads?')) return
-    setPadEntries({})
-    setResizeKey(prev => prev + 1)
-  }
+    if (!window.confirm('Are you sure you want to clear all pads?')) return;
+    setPadEntries({});
+    setResizeKey(prev => prev + 1);
+  };
 
   return (
     <>
       <div className="p-3 md:p-4 border-b border-border/50 bg-muted/30 shrink-0">
         <div className="flex items-center justify-between gap-4">
+          {/* Grid controls */}
           <div className="flex items-center gap-4">
+            {/* Rows */}
             <div className="flex items-center gap-2">
               <div className="flex items-center gap-1">
                 <Rows className="h-3 w-3 text-primary" />
                 <span className="text-[9px] font-bold uppercase text-foreground">Rows:</span>
               </div>
-              <button
-                onClick={onRowsDecrease}
-                className="p-1 rounded hover:bg-muted/50 transition-colors"
-                disabled={gridRows === 1}
-              >
+              <button onClick={onRowsDecrease} className="p-1 rounded hover:bg-muted/50 transition-colors" disabled={gridRows === 1}>
                 <Minus className="h-3 w-3" />
               </button>
               <span className="text-[10px] font-bold text-foreground min-w-[20px] text-center">{gridRows}</span>
-              <button
-                onClick={onRowsIncrease}
-                className="p-1 rounded hover:bg-muted/50 transition-colors"
-                disabled={gridRows === 5}
-              >
+              <button onClick={onRowsIncrease} className="p-1 rounded hover:bg-muted/50 transition-colors" disabled={gridRows === 5}>
                 <Plus className="h-3 w-3" />
               </button>
             </div>
-
+            {/* Columns */}
             <div className="flex items-center gap-2">
               <div className="flex items-center gap-1">
                 <Columns className="h-3 w-3 text-primary" />
                 <span className="text-[9px] font-bold uppercase text-foreground">Cols:</span>
               </div>
-              <button
-                onClick={onColsDecrease}
-                className="p-1 rounded hover:bg-muted/50 transition-colors"
-                disabled={gridCols === 1}
-              >
+              <button onClick={onColsDecrease} className="p-1 rounded hover:bg-muted/50 transition-colors" disabled={gridCols === 1}>
                 <Minus className="h-3 w-3" />
               </button>
               <span className="text-[10px] font-bold text-foreground min-w-[20px] text-center">{gridCols}</span>
-              <button
-                onClick={onColsIncrease}
-                className="p-1 rounded hover:bg-muted/50 transition-colors"
-                disabled={gridCols === 5}
-              >
+              <button onClick={onColsIncrease} className="p-1 rounded hover:bg-muted/50 transition-colors" disabled={gridCols === 5}>
                 <Plus className="h-3 w-3" />
               </button>
             </div>
-
+            {/* Pad mode */}
             <div className="flex items-center gap-2">
               <span className="text-[9px] font-bold uppercase text-foreground">Mode:</span>
-              <Select value={padMode} onValueChange={setPadMode}>
+              <Select value={padMode} onValueChange={v => setPadMode(v as 'fixed' | 'rotate')}>
                 <SelectTrigger size="sm" className="h-6 text-[10px] px-2">
                   <SelectValue />
                 </SelectTrigger>
@@ -627,46 +757,40 @@ export function Viewport({
               </Select>
               {padMode === "rotate" && (
                 <>
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <Button variant="outline" size="sm" className="h-6 text-[10px] px-2">
-                      Pads ({selectedPads.length}/{padIds.length})
-                    </Button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="start" className="w-48">
-                    {padIds.map((padId) => (
-                      <DropdownMenuCheckboxItem
-                        key={padId}
-                        checked={selectedPads.includes(padId)}
-                        onCheckedChange={(checked) => {
-                          setSelectedPads(prev => 
-                            checked 
-                              ? [...prev, padId]
-                              : prev.filter(p => p !== padId)
-                          );
-                        }}
-                      >
-                        {padId}
-                      </DropdownMenuCheckboxItem>
-                    ))}
-                  </DropdownMenuContent>
-                </DropdownMenu>
-                <Select 
-                  value={nextPad} 
-                  onValueChange={(value) => {
-                    setNextPad(value)
-                    nextPadIndexRef.current = padIds.indexOf(value)
-                  }}
-                >
-                  <SelectTrigger size="sm" className="h-6 text-[10px] px-2 w-20">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {selectedPads.filter(pad => padIds.includes(pad)).map((padId) => (
-                      <SelectItem key={padId} value={padId}>{padId}</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <Button variant="outline" size="sm" className="h-6 text-[10px] px-2">
+                        Pads ({selectedPads.length}/{padIds.length})
+                      </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="start" className="w-48">
+                      {padIds.map((padId) => (
+                        <DropdownMenuCheckboxItem
+                          key={padId}
+                          checked={selectedPads.includes(padId)}
+                          onCheckedChange={checked => setSelectedPads(prev => checked ? [...prev, padId] : prev.filter(p => p !== padId))}
+                        >
+                          {padId}
+                        </DropdownMenuCheckboxItem>
+                      ))}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                  <Select 
+                    value={nextPad} 
+                    onValueChange={value => {
+                      setNextPad(value);
+                      nextPadIndexRef.current = padIds.indexOf(value);
+                    }}
+                  >
+                    <SelectTrigger size="sm" className="h-6 text-[10px] px-2 w-20">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {selectedPads.filter(pad => padIds.includes(pad)).map((padId) => (
+                        <SelectItem key={padId} value={padId}>{padId}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
                 </>
               )}
               {padMode === "fixed" && (
@@ -683,20 +807,50 @@ export function Viewport({
               )}
             </div>
           </div>
-
+          {/* Pagination and max pads */}
           <div className="flex items-center gap-2">
-            <span className="text-[9px] text-muted-foreground">Total pads: {totalPads}</span>
-            <button
-              onClick={clearPads}
-              className="p-1 rounded hover:bg-muted/50 transition-colors group"
-              title="Reset all pads"
-            >
+            {totalPages > 1 && <>
+              <button className="px-2 py-1 rounded border text-xs disabled:opacity-50" onClick={() => setPage(page - 1)} disabled={page === 0}>Prev</button>
+              <span className="text-xs">Page {page + 1} / {totalPages}</span>
+              <button className="px-2 py-1 rounded border text-xs disabled:opacity-50" onClick={() => setPage(page + 1)} disabled={page === totalPages - 1}>Next</button>
+            </>}
+            <div className="flex items-center gap-1">
+              <span className="text-[9px] font-bold uppercase text-foreground">Max pads:</span>
+              <input
+                type="number"
+                min={gridRows * gridCols}
+                value={maxPads}
+                onChange={e => onMaxPadsChange(Math.max(Number(e.target.value), gridRows * gridCols))}
+                className="w-12 text-xs px-1 py-0.5 border rounded bg-background text-foreground"
+                style={{height: 22}}
+              />
+              <button
+                type="button"
+                className="ml-1 px-2 py-0.5 rounded border text-xs bg-muted/30 hover:bg-muted/50 transition-colors"
+                title="Reset max pads to rows × cols"
+                onClick={() => {
+                  skipAutoMaxPadsRef.current = true;
+                  onMaxPadsChange(gridRows * gridCols);
+                  setPadEntries(prev => {
+                    const allowed = new Set(Array.from({ length: gridRows * gridCols }, (_, i) => `pad${i + 1}`));
+                    return Object.fromEntries(Object.entries(prev).filter(([k]) => allowed.has(k)));
+                  });
+                  setSelectedPads(prev => prev.filter(padId => {
+                    const idx = parseInt(padId.replace('pad', ''), 10);
+                    return idx >= 1 && idx <= gridRows * gridCols;
+                  }));
+                  setNextPad(padIds[0] || "pad1");
+                }}
+              >
+                Reset
+              </button>
+            </div>
+            <button onClick={clearPads} className="p-1 rounded hover:bg-muted/50 transition-colors group" title="Reset all pads">
               <RotateCcw className="h-3 w-3 text-muted-foreground group-hover:text-destructive" />
             </button>
           </div>
         </div>
       </div>
-
       <div
         className="flex-1 bg-card rounded-lg border border-border overflow-hidden"
         style={{
@@ -706,7 +860,7 @@ export function Viewport({
           gap: "2px",
         }}
       >
-        {padIds.map((padId) => (
+        {pagedPadIds.map((padId) => (
           <ViewportPad key={`${padId}-${gridRows}-${gridCols}-${resizeKey}`} padId={padId} entry={padEntries[padId]} forceRemount={`${gridRows}-${gridCols}-${resizeKey}`} />
         ))}
       </div>
