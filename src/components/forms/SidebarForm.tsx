@@ -1,4 +1,5 @@
 import { useMemo, useState, useEffect, useRef, useCallback } from "react";
+import { InfoTooltip } from "../ui/info-tooltip";
 import { useStore } from "../../store/useStore";
 import { useForm, useFormContext } from "react-hook-form";
 import { Check, RotateCcw, DownloadCloud, Play, ChevronsUpDown, ChevronsDownUp, Plus, Trash2 } from "lucide-react";
@@ -9,6 +10,12 @@ import { Slider } from "../ui/slider";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
 import { Button } from "../ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuTrigger,
+  DropdownMenuContent,
+  DropdownMenuCheckboxItem,
+} from "../ui/dropdown-menu";
 
 // Helper to generate all possible accordion keys
 const getAllKeys = (properties: any, path = ""): string[] => {
@@ -126,48 +133,143 @@ const RecursiveTreeFields = ({
         }
         if (prop.type === "object") {
           return (
-            <div className="flex items-center">
-              <div className="flex-1">
-                <Accordion
-                  type="multiple"
-                  value={expandedKeys}
-                  onValueChange={onExpandedChange}
-                  key={fieldName}
-                  className="w-full"
-                >
-                  <AccordionItem value={fieldName} className="border-none">
-                    <AccordionTrigger className="py-2 hover:no-underline text-[11px] font-bold uppercase tracking-tight text-zinc-500 hover:text-primary transition-colors">
+            <div className="flex items-center w-full">
+              <Accordion
+                type="multiple"
+                value={expandedKeys}
+                onValueChange={onExpandedChange}
+                key={fieldName}
+                className="w-full"
+              >
+                <AccordionItem value={fieldName} className="border-none">
+                  <div className="flex flex-row items-center w-full">
+                    <span className="flex flex-row items-center flex-1 min-w-0 uppercase text-[12px] font-semibold">
                       {key}
-                    </AccordionTrigger>
-                    <AccordionContent className="pl-3 border-l ml-1 space-y-3 pb-2 border-primary/10">
-                      <RecursiveTreeFields
-                        properties={prop.properties || {}}
-                        path={fieldName}
-                        expandedKeys={expandedKeys}
-                        onExpandedChange={onExpandedChange}
-                        onChange={onChange}
-                        workspaceId={workspaceId}
-                        updateWorkspace={updateWorkspace}
-                      />
-                    </AccordionContent>
-                  </AccordionItem>
-                </Accordion>
-              </div>
-              {isTopLevel && (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => handleDeleteTopLevel(key)}
-                  className="h-6 w-6 p-0 ml-1 hover:text-red-500"
-                  title="Delete this and all following entries"
-                >
-                  <Trash2 size={14} />
-                </Button>
-              )}
+                      {prop.description && <span className="ml-1 align-middle"><InfoTooltip description={prop.description} /></span>}
+                    </span>
+                    {isTopLevel && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => handleDeleteTopLevel(key)}
+                        className="h-6 w-6 p-0 ml-1 hover:text-red-500"
+                        title="Delete this and all following entries"
+                      >
+                        <Trash2 size={14} />
+                      </Button>
+                    )}
+                    <AccordionTrigger className="py-2 hover:no-underline text-[11px] font-bold uppercase tracking-tight text-zinc-500 hover:text-primary transition-colors flex flex-row items-center gap-1 ml-1" />
+                  </div>
+                  <AccordionContent className="pl-3 border-l ml-1 space-y-3 pb-2 border-primary/10">
+                    <RecursiveTreeFields
+                      properties={prop.properties || {}}
+                      path={fieldName}
+                      expandedKeys={expandedKeys}
+                      onExpandedChange={onExpandedChange}
+                      onChange={onChange}
+                      workspaceId={workspaceId}
+                      updateWorkspace={updateWorkspace}
+                    />
+                  </AccordionContent>
+                </AccordionItem>
+              </Accordion>
             </div>
           );
         }
+        // Multiselect array (dropdown with checkboxes)
+        if (prop.type === "array" && prop.format === "multiselect" && (prop.enum || prop.items?.enum)) {
+          const options = prop.enum || prop.items?.enum || [];
+          return (
+            <FormField
+              key={fieldName}
+              control={control}
+              name={fieldName}
+              render={({ field }) => (
+                <FormItem className="mb-2">
+                  <FormLabel className="text-[10px] font-medium text-zinc-400 uppercase tracking-tighter">{key}</FormLabel>
+                  <FormControl>
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <Button variant="outline" className="w-full justify-between" type="button">
+                          <span className="truncate text-xs">
+                            {Array.isArray(field.value) && field.value.length > 0
+                              ? (field.value.length > 2
+                                  ? `${field.value.length} selected`
+                                  : field.value.join(", "))
+                              : "Select..."}
+                          </span>
+                        </Button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent className="w-56 p-1">
+                        <div className="flex gap-2 mb-2 px-2">
+                          <Button size="xs" variant="ghost" className="text-xs px-2 py-1" type="button"
+                            onClick={() => field.onChange([...options])}
+                          >Select All</Button>
+                          <Button size="xs" variant="ghost" className="text-xs px-2 py-1" type="button"
+                            onClick={() => field.onChange([])}
+                          >Unselect All</Button>
+                        </div>
+                        {(() => {
+                          const selected = (Array.isArray(field.value) ? field.value : []).filter((v) => options.includes(v));
+                          const unselected = options.filter((opt: string) => !(Array.isArray(field.value) && field.value.includes(opt)));
+                          return (
+                            <>
+                              {selected.map((option) => (
+                                <DropdownMenuCheckboxItem
+                                  key={option}
+                                  checked={true}
+                                  onCheckedChange={(checked) => {
+                                    let newValue = Array.isArray(field.value) ? [...field.value] : [];
+                                    if (checked) {
+                                      newValue = newValue.filter((v) => v !== option);
+                                      newValue = [...newValue, option];
+                                    } else {
+                                      newValue = newValue.filter((v) => v !== option);
+                                    }
+                                    field.onChange(newValue);
+                                  }}
+                                  onSelect={e => e.preventDefault()}
+                                  className="text-xs"
+                                >
+                                  {option}
+                                </DropdownMenuCheckboxItem>
+                              ))}
+                              {selected.length > 0 && unselected.length > 0 && (
+                                <div className="my-1 border-t border-gray-200 dark:border-gray-700" />
+                              )}
+                              {unselected.map((option: string) => (
+                                <DropdownMenuCheckboxItem
+                                  key={option}
+                                  checked={false}
+                                  onCheckedChange={(checked) => {
+                                    let newValue = Array.isArray(field.value) ? [...field.value] : [];
+                                    if (checked) {
+                                      newValue = newValue.filter((v) => v !== option);
+                                      newValue = [...newValue, option];
+                                    } else {
+                                      newValue = newValue.filter((v) => v !== option);
+                                    }
+                                    field.onChange(newValue);
+                                  }}
+                                  onSelect={e => e.preventDefault()}
+                                  className="text-xs"
+                                >
+                                  {option}
+                                </DropdownMenuCheckboxItem>
+                              ))}
+                            </>
+                          );
+                        })()}
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  </FormControl>
+                </FormItem>
+              )}
+            />
+          );
+        }
+        // Default rendering
         return (
           <FormField
             key={fieldName}

@@ -31,6 +31,7 @@ export function Workspace({
   const [gridRows, setGridRows] = useState(layout.gridRows);
   const [gridCols, setGridCols] = useState(layout.gridCols);
   const [activeTab, setActiveTab] = useState("viewport");
+  const [maxPads, setMaxPads] = useState(layout.gridRows * layout.gridCols);
 
   // Update local state when store layout changes
   useEffect(() => {
@@ -39,7 +40,8 @@ export function Workspace({
   }, [layout.gridRows, layout.gridCols]);
 
   const totalPads = gridRows * gridCols;
-  const padIds = Array.from({ length: totalPads }, (_, i) => `pad${i + 1}`);
+  // Always reserve maxPads pads, regardless of grid size
+  const padIds = Array.from({ length: Math.max(1, maxPads) }, (_, i) => `pad${i + 1}`);
 
   const handleRowsIncrease = () => {
     const newValue = Math.min(gridRows + 1, 5);
@@ -105,10 +107,12 @@ export function Workspace({
           gridCols={gridCols}
           totalPads={totalPads}
           padIds={padIds}
+          maxPads={maxPads}
           onRowsIncrease={handleRowsIncrease}
           onRowsDecrease={handleRowsDecrease}
           onColsIncrease={handleColsIncrease}
           onColsDecrease={handleColsDecrease}
+          onMaxPadsChange={setMaxPads}
         />
       </div>
 

@@ -483,7 +483,8 @@ export function NdmspcNgntApp() {
           }
         }
       }
-      const unselectIfInHistory = new Set(["open", "reshape"]);
+      // Dynamically build set of keys from server history
+      const unselectIfInHistory = new Set(Array.isArray(data?.state?.history) ? data.state.history.map((h: any) => h.name) : []);
       const lastKey = keys[keys.length - 1];
       const selected = new Set<string>();
       keys.forEach((key) => {
@@ -603,6 +604,7 @@ export function NdmspcNgntApp() {
             properties: {
               open: {
                 type: "object",
+                description: "Open a file to get started. Example: NCustomization01Gaus.root",
                 properties: {
                   file: {
                     type: "string",
@@ -763,7 +765,7 @@ export function NdmspcNgntApp() {
         newSet.add(progressItems[i].key);
       }
     }
-
+    // (console logs removed)
     setSelectedRequestKeys(newSet);
   };
 
