@@ -15,11 +15,24 @@ const attachHandler = (painter: any, handler: any, configureMethod: string, dela
     // Dynamically get the current active API URL from the store
     const activeServer = useApiStore.getState().getActiveServer();
     const apiUrl = activeServer?.url || import.meta.env.VITE_NDMSPC_API_URL || "http://localhost:8080/api";
+
     
+    // check if obj is TH1 and then modify args.bin by incrementing it by 1, as ROOT is 1-indexed and JS is 0-indexed
+    if (args?.obj?.["_typename"]?.startsWith("TH1") && typeof args.bin === "number") {
+      args.bin += 1;
+    }
+
     const payload = {
       ...handler.payload,
       args,
     };
+
+    delete payload.args.obj;
+
+    // ...removed debug log...
+
+    // lets remove obj from payload if it exists, as it can be very large and is not needed for the request
+
     if (typeof args?.cont === "number") {
       payload.entry = args.cont - 1;
     }
