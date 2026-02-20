@@ -866,6 +866,8 @@ export function NdmspcNgntApp() {
           error={error}
           isSpatialMode={isSpatialMode}
           setIsSpatialMode={setIsSpatialMode}
+          handleResetHistory={handleResetHistory}
+          handleApiFetch={handleApiFetch}
         />
       ) : (
         <Mode2D

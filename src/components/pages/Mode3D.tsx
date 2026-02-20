@@ -56,6 +56,8 @@ interface Mode3DProps {
   handleToggleExpand: (key: string) => void;
   handleExecute: () => void;
   handleCloseProgress: () => void;
+  handleResetHistory: () => void;
+  handleApiFetch: (endpoint: string) => void;
 
   // State Registry
   showStateRegistry: boolean;
@@ -131,6 +133,8 @@ export default function Mode3D({
                                  error,
                                  isSpatialMode,
                                  setIsSpatialMode,
+                                 handleResetHistory,
+                                 handleApiFetch
                                }: Mode3DProps) {
   return (
     <>
@@ -300,6 +304,8 @@ export default function Mode3D({
                   error={error}
                   wsConnected={wsConnected}
                   onConnectWs={connectWebSocket}
+                  handleResetHistory={handleResetHistory}
+                  handleApiFetch={handleApiFetch}
                 />
               </Canvas>
             </div>

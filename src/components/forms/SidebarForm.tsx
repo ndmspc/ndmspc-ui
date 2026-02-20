@@ -381,7 +381,7 @@ const ArrayOfArraysField = ({ fieldName, label, maxElements, onChange }: any) =>
           <Plus size={12} />
         </Button>
       </div>
-      
+
       <div className="space-y-2">
         {Array.isArray(arrayValue) && arrayValue.length > 0 ? (
           arrayValue.map((level: any, levelIndex: number) => (
@@ -585,7 +585,7 @@ export function SidebarForm({ schema, onChange, initialValues, onExport, onRun, 
             <RotateCcw size={10} className="mr-2" /> Reset Defaults
           </Button>
           {onExport && (
-            <Button type="button" variant="outline" size="sm" onClick={() => onExport(schema.id)} className="w-full h-8 rounded-full text-[9px] uppercase font-bold border-dashed border-primary/20 hover:bg-primary/5">
+            <Button type="button" variant="ghost" size="sm" onClick={() => onExport(schema.id)} className="w-full h-8 rounded-full text-[9px] uppercase font-bold border-primary/20 hover:bg-primary/5">
               <DownloadCloud size={11} className="mr-2" /> Export Workspace
             </Button>
           )}
