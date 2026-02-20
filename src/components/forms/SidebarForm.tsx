@@ -543,7 +543,28 @@ export function SidebarForm({ schema, onChange, initialValues, onExport, onRun, 
 
   return (
     <FormProvider {...form}>
-      <form onSubmit={form.handleSubmit((d) => { onChange(d); form.reset(d); })} className="space-y-4">
+      <form onSubmit={form.handleSubmit((d) => {
+        // Recursively convert all properties defined as type 'number' from string to number
+        function convertNumbers(schemaProps: any, data: any) {
+          if (!schemaProps || typeof data !== 'object' || data === null) return;
+          Object.entries(schemaProps).forEach(([key, prop]: [string, any]) => {
+            if (prop.type === 'object' && data[key] && typeof data[key] === 'object') {
+              convertNumbers(prop.properties, data[key]);
+            } else if (prop.type === 'array' && Array.isArray(data[key])) {
+              // Optionally handle arrays of numbers
+              if (prop.items && prop.items.type === 'number') {
+                data[key] = data[key].map((v: any) => typeof v === 'string' ? Number(v) : v);
+              }
+            } else if (prop.type === 'number' && data[key] !== undefined && typeof data[key] === 'string') {
+              const parsed = Number(data[key]);
+              if (!isNaN(parsed)) data[key] = parsed;
+            }
+          });
+        }
+        convertNumbers(schema?.properties, d);
+        onChange(d);
+        form.reset(d);
+      })} className="space-y-4">
         {/* COLLAPSE/EXPAND ALL ACTION */}
         {allAccordionKeys.length > 0 && (
           <div className="flex justify-end border-b border-border/50 pb-2">

@@ -497,7 +497,47 @@ export function Viewport({
         if (typeof objValue.drawOpts === "string") {
           drawOpts = objValue.drawOpts;
         }
-        updatePadEntry(mapPad, parsed, drawOpts, normalizedHandlers);
+        // Fix: handle appendToTab for map
+        if (dynamicPayload.map.appendToTab) {
+          // If the parsed object is a TList, append all its arr items
+          const histArray = (parsed && parsed._typename === 'TList' && Array.isArray(parsed.arr)) ? parsed.arr : [parsed];
+          setPadEntries(prev => {
+            const prevEntry = prev[mapPad] || {};
+            const prevArr = prevEntry.obj?.arr || [];
+            let newArr = Array.isArray(prevArr) ? [...prevArr] : [];
+            let appended = false;
+            histArray.forEach((hist: any) => {
+              if (!newArr.length || newArr[newArr.length-1]?.fName !== hist?.fName) {
+                newArr = [...newArr, hist];
+                appended = true;
+              }
+            });
+            const tlist = {
+              _typename: 'TList',
+              arr: newArr,
+              name: 'TList',
+              opt: [null]
+            };
+            if (appended && typeof window !== 'undefined') {
+              setTimeout(() => {
+                const tabIndex = newArr.length - 1;
+                const tabId = `tab-${mapPad}-${tabIndex}`;
+                const evt = new CustomEvent('selectTab', { detail: { padId: mapPad, tabId } });
+                window.dispatchEvent(evt);
+              }, 0);
+            }
+            return {
+              ...prev,
+              [mapPad]: {
+                obj: tlist,
+                opts: drawOpts,
+                handlers: normalizedHandlers,
+              },
+            };
+          });
+        } else {
+          updatePadEntry(mapPad, parsed, drawOpts, normalizedHandlers);
+        }
       }
     }
 
@@ -559,6 +599,7 @@ export function Viewport({
 
     const objects: Array<{ key: string; parsed: any; handlers?: { click?: any; dbclick?: any; dblclick?: any; hover?: any } }> = []
 
+
     Object.entries(dynamicPayload as Record<string, any>).forEach(([key, value]) => {
       // Skip map and spectra, already handled above
       if ((key === "map" || key === "spectra")) return;
@@ -585,6 +626,8 @@ export function Viewport({
 
         // Special logic: if appendToTab flag is present, append to previous arr
         const appendToTab = value.appendToTab || objValue.appendToTab
+        // Debug output for appendToTab handling
+
         // Determine the correct pad key for appending
         let targetPad = null
         if (padModeRef.current === "fixed") {
