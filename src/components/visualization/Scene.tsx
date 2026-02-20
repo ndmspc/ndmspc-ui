@@ -40,6 +40,8 @@ export function Scene({
   setAutoCloseProgress,
   wsConnected = true,
   onConnectWs,
+  handleApiFetch,
+  handleResetHistory
 }: any) {
   const { gl, invalidate } = useThree();
   const keys = useKeyboard();
@@ -131,6 +133,8 @@ export function Scene({
                 liveJson={liveJson}
                 wsConnected={wsConnected}
                 onConnectWs={onConnectWs}
+                onResetHistory={handleResetHistory}
+                onApiFetch={handleApiFetch}
               />
             </group>
           )}

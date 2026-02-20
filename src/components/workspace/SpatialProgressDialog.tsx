@@ -47,7 +47,7 @@ export function SpatialProgressDialog({
               background: rgba(100, 100, 100, 0.7);
             }
           `}</style>
-          <div className="w-[400px] h-[600px] flex flex-col pointer-events-auto bg-card border-2 border-primary/20 rounded-[24px] shadow-2xl overflow-hidden">
+          <div className="w-[400px] h-[600px] flex flex-col pointer-events-auto bg-card border-primary/20 rounded-[24px] shadow-2xl overflow-hidden">
             <div className="p-4 border-b border-primary/10 bg-primary/5">
               <div className="flex items-center justify-between gap-2">
                 <h2 className="text-[10px] font-black uppercase tracking-widest text-primary/60">
@@ -58,7 +58,7 @@ export function SpatialProgressDialog({
                 {isExecuting ? 'Progress of API requests' : 'Review and execute HTTP requests'}
               </p>
             </div>
-            
+
             <div className="flex-1 overflow-y-auto overflow-x-hidden spatial-progress-scroll">
               <div className="p-4 space-y-2">
                 {progressItems.map((item, index) => {
@@ -66,7 +66,7 @@ export function SpatialProgressDialog({
                   const isSelected = selectedRequestKeys.has(item.key);
 
                   return (
-                    <div key={item.key} className={`rounded-md bg-muted/30 border overflow-hidden ${isSelected ? 'border-primary/50' : 'border-border/30'}`}>
+                    <div key={item.key} className={`rounded-md bg-gray-100 color overflow-hidden ${isSelected ? 'border-primary/50' : 'border-border/30'}`}>
                       <div className="w-full flex items-center gap-3 p-3">
                         <input
                           type="checkbox"
@@ -112,7 +112,7 @@ export function SpatialProgressDialog({
                         </button>
                       </div>
                       {isExpanded && item.inputData !== undefined && (
-                        <div className="border-t border-border/20 p-3 bg-background/50">
+                        <div className="border-t border-border/20 p-3 bg-gray-100">
                           <p className="text-xs text-muted-foreground mb-2 font-semibold">Input Config:</p>
                           <pre className="text-xs bg-muted/50 p-2 rounded border border-border/20 overflow-x-auto max-h-40 overflow-y-auto text-foreground/70">
                             {JSON.stringify(item.inputData, null, 2)}
