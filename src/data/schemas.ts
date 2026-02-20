@@ -33,7 +33,7 @@ export const DEFAULT_SCHEMAS = [
         type: "object",
         properties: {
           levels: {
-            type: "array",
+          type: "array",
             description: "A nested array of integers representing levels.",
             default: [[0, 1]],
             items: {
@@ -43,8 +43,7 @@ export const DEFAULT_SCHEMAS = [
               }
             }
           }
-        }
-      }
+        }      }
     },
     metadata: {
       viewportLayout: {
