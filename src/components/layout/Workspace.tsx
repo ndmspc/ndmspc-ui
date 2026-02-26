@@ -113,6 +113,8 @@ export function Workspace({
           onColsIncrease={handleColsIncrease}
           onColsDecrease={handleColsDecrease}
           onMaxPadsChange={setMaxPads}
+          // Pass workspaceConfig to child components
+          // TODO: Accept workspaceConfig as prop and propagate to children
         />
       </div>
 

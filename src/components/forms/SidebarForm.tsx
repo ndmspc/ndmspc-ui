@@ -178,8 +178,12 @@ const RecursiveTreeFields = ({
           );
         }
         // Multiselect array (dropdown with checkboxes)
-        if (prop.type === "array" && prop.format === "multiselect" && (prop.enum || prop.items?.enum)) {
-          const options = prop.enum || prop.items?.enum || [];
+        if (prop.type === "array" && prop.format === "multiselect") {
+          let options = prop.enum || (prop.items && prop.items.enum) || [];
+          // Fallback: if no enum, use default values as options
+          if ((!options || options.length === 0) && Array.isArray(prop.default) && prop.default.length > 0) {
+            options = prop.default;
+          }
           return (
             <FormField
               key={fieldName}
@@ -464,6 +468,7 @@ export function SidebarForm({ schema, onChange, initialValues, onExport, onRun, 
   const pendingRunSchemaIdRef = useRef<string | null>(null);
 
   const handleRunClick = useCallback((schemaId: string) => {
+      // ...existing code...
     if (!wsConnected) {
       // Store the schema ID for when connection completes
       pendingRunSchemaIdRef.current = schemaId;
@@ -598,7 +603,13 @@ export function SidebarForm({ schema, onChange, initialValues, onExport, onRun, 
             <Check size={12} className="mr-2" /> Apply
           </Button>
           {onRun && (
-            <Button type="button" variant="default" size="sm" onClick={() => handleRunClick(schema.id)} className={`w-full h-8 rounded-full text-[10px] uppercase font-black text-white ${wsConnected ? 'bg-green-600 hover:bg-green-700' : 'bg-amber-600 hover:bg-amber-700'}`}>
+            <Button
+              type="button"
+              variant="default"
+              size="sm"
+              onClick={() => handleRunClick(schema.id)}
+              className={`w-full h-8 rounded-full text-[10px] uppercase font-black text-white ${wsConnected ? 'bg-green-600 hover:bg-green-700' : 'bg-amber-600 hover:bg-amber-700'}`}
+            >
               <Play size={11} className="mr-2" /> {wsConnected ? 'Run' : 'Connect & Run'}
             </Button>
           )}
