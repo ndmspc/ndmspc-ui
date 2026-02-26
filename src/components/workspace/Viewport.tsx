@@ -1,3 +1,4 @@
+import { useStore } from '../../store/useStore';
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Minus, Plus, Maximize2, Loader2, Columns, Rows, RotateCcw } from "lucide-react";
 import { parse as jsrootParse, draw as jsrootDraw } from "jsroot";
@@ -339,6 +340,7 @@ export function Viewport({
   const [nextPad, setNextPad] = useState<string>(padIds[0] || "pad1");
   const [contentPad, setContentPad] = useState<string>("pad2");
   const [resizeKey, setResizeKey] = useState(0);
+  const [workspaceConfig, setWorkspaceConfig] = useState<any>({}); // <-- NEW STATE
   const nextPadIndexRef = useRef(0);
   const padModeRef = useRef(padMode);
   const fixedPadRef = useRef(fixedPad);
@@ -442,6 +444,16 @@ export function Viewport({
     }
 
     const dynamicPayload = parsedJson?.payload ?? parsedJson?.data ?? parsedJson?.message;
+    // Debug: Log full WebSocket message and workspace config
+    // eslint-disable-next-line no-console
+    console.log('[Viewport] WebSocket parsedJson:', parsedJson);
+    // eslint-disable-next-line no-console
+    console.log('[Viewport] dynamicPayload:', dynamicPayload);
+    if (dynamicPayload?.workspace && typeof dynamicPayload.workspace === "object") {
+      // eslint-disable-next-line no-console
+      console.log('[Viewport] Updating workspaceConfig:', dynamicPayload.workspace);
+      setWorkspaceConfig(dynamicPayload.workspace);
+    }
 
     if (!dynamicPayload || typeof dynamicPayload !== "object") {
       return;
@@ -745,6 +757,39 @@ export function Viewport({
   }
 
   useNdmspcWebsocket(handleWebsocketMessage, { source: "Viewport" })
+  // Example: workspaceConfig.spectra can now be used in UI
+  // Update workspace schema definition in store when workspaceConfig changes
+  const updateWorkspace = useStore((state: any) => state.updateWorkspace);
+  useEffect(() => {
+    if (workspaceConfig && workspaceId) {
+      const workspaces = useStore.getState().workspaces;
+      const ws = workspaces.find((w: any) => w.id === workspaceId);
+      if (ws) {
+        // Flatten 'schema' if present
+        let configToMerge = { ...workspaceConfig };
+        if (configToMerge.schema && typeof configToMerge.schema === 'object') {
+          configToMerge = {
+            ...configToMerge,
+            ...configToMerge.schema
+          };
+          delete configToMerge.schema;
+        }
+        // Replace top-level properties (open, reshape, map, spectra, etc.) if present
+        const newProperties = { ...ws.properties };
+        ["open", "reshape", "map", "spectra"].forEach((key) => {
+          if (configToMerge[key] && typeof configToMerge[key] === "object") {
+            // Deep clone to avoid reference issues
+            newProperties[key] = JSON.parse(JSON.stringify(configToMerge[key]));
+          }
+        });
+        const updatedWs = {
+          ...ws,
+          properties: newProperties
+        };
+        updateWorkspace(workspaceId, updatedWs);
+      }
+    }
+  }, [workspaceConfig, workspaceId]);
 
   const clearPads = () => {
     if (!window.confirm('Are you sure you want to clear all pads?')) return;

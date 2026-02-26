@@ -250,6 +250,14 @@ export function NdmspcNgntApp() {
 
   // --- STATE MANAGEMENT ---
   const [activeWorkspace, setActiveWorkspace] = useState<any>(workspaces[0] || LOADER_WORKSPACE);
+    // Ensure activeWorkspace is always the latest from the store after updates
+    useEffect(() => {
+      if (!activeWorkspace || !activeWorkspace.id) return;
+      const fresh = workspaces.find(ws => ws.id === activeWorkspace.id);
+      if (fresh && fresh !== activeWorkspace) {
+        setActiveWorkspace(fresh);
+      }
+    }, [workspaces, activeWorkspace?.id]);
   const [isExpanded, setIsExpanded] = useState(true);
   const [isSpatialMode, setIsSpatialMode] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -392,8 +400,9 @@ export function NdmspcNgntApp() {
         // Update in store and initialize liveConfigs with new schema defaults
         updateWorkspace(targetWorkspace.id, updatedWorkspace);
 
-        // Also update active workspace in UI
-        setActiveWorkspace(updatedWorkspace);
+        // Also update active workspace in UI with the latest from the store (to avoid stale reference)
+        const freshWorkspace = workspaces.find(ws => ws.id === targetWorkspace.id) || updatedWorkspace;
+        setActiveWorkspace({ ...freshWorkspace });
 
         // Clear the tracked workspace
         runWorkspaceRef.current = null;
@@ -485,25 +494,28 @@ export function NdmspcNgntApp() {
       }
       // Dynamically build set of keys from server history
       const unselectIfInHistory = new Set(Array.isArray(data?.state?.history) ? data.state.history.map((h: any) => h.name) : []);
-      const lastKey = keys[keys.length - 1];
       const selected = new Set<string>();
-      keys.forEach((key) => {
-        if (key === lastKey) {
-          selected.add(key);
-        } else if (unselectIfInHistory.has(key) && historyMap.has(key)) {
-          // Compare input values
-          const histEntry = historyMap.get(key);
-          const histIn = histEntry?.payload?.in;
-          const currentIn = config[key];
-          // Simple deep equality check
-          const isEqual = JSON.stringify(histIn) === JSON.stringify(currentIn);
-          if (!isEqual) {
-            selected.add(key);
+      let foundDifference = false;
+      for (let i = 0; i < keys.length; i++) {
+        const key = keys[i];
+        if (!foundDifference) {
+          if (unselectIfInHistory.has(key) && historyMap.has(key)) {
+            const histEntry = historyMap.get(key);
+            const histIn = histEntry?.payload?.in;
+            const currentIn = config[key];
+            const isEqual = JSON.stringify(histIn) === JSON.stringify(currentIn);
+            if (!isEqual) {
+              foundDifference = true;
+            }
+          } else {
+            foundDifference = true;
           }
-        } else {
+        }
+        if (foundDifference) {
           selected.add(key);
         }
-      });
+      }
+      // If no difference found, select nothing
       setSelectedRequestKeys(selected);
     } catch (e) {
       // fallback to previous logic if fetch fails
