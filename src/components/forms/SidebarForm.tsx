@@ -143,9 +143,17 @@ const RecursiveTreeFields = ({
               >
                 <AccordionItem value={fieldName} className="border-none">
                   <div className="flex flex-row items-center w-full">
-                    <span className="flex flex-row items-center flex-1 min-w-0 uppercase text-[12px] font-semibold">
-                      {key}
-                      {prop.description && <span className="ml-1 align-middle"><InfoTooltip description={prop.description} /></span>}
+                    <span className="flex flex-row items-center flex-1 min-w-0">
+                      {prop.description ? (
+                        <span className="text-[13px] font-medium text-zinc-400">{prop.description}</span>
+                      ) : (
+                        <span className="uppercase text-[12px] font-semibold">{key}</span>
+                      )}
+                      {prop.hint && (
+                        <span className="ml-1 align-middle">
+                          <InfoTooltip description={prop.hint} />
+                        </span>
+                      )}
                     </span>
                     {isTopLevel && (
                       <Button
@@ -267,6 +275,70 @@ const RecursiveTreeFields = ({
                         })()}
                       </DropdownMenuContent>
                     </DropdownMenu>
+                  </FormControl>
+                </FormItem>
+              )}
+            />
+          );
+        }
+        // Radio rendering
+        if (prop.format === "radio" && (prop.enum || prop.items?.enum)) {
+          const options = prop.enum || prop.items?.enum || [];
+          // Support orientation: 'vertical' (default) or 'horizontal'
+          const orientation = prop.orientation === "horizontal" ? "horizontal" : "vertical";
+          // Support textPosition: 'right' (default), 'left', 'top', 'bottom', 'hidden'
+          const textPosition = prop.textPosition || "right";
+          return (
+            <FormField
+              key={fieldName}
+              control={control}
+              name={fieldName}
+              render={({ field }) => (
+                <FormItem className="mb-2">
+                    {prop.description ? (
+                      <FormLabel className="text-[13px] font-medium text-zinc-400">{prop.description}</FormLabel>
+                    ) : (
+                      <FormLabel className="text-[10px] font-medium text-zinc-400 uppercase tracking-tighter">{key}</FormLabel>
+                    )}
+                  <FormControl>
+                    <div className={orientation === "horizontal" ? "flex flex-row items-center gap-4" : "flex flex-col gap-1"}>
+                      {prop.labelBefore && (
+                        <div className={orientation === "horizontal" ? "mr-2 text-xs text-muted-foreground font-medium" : "mb-1 text-xs text-muted-foreground font-medium"}>{prop.labelBefore}</div>
+                      )}
+                      <div className={orientation === "horizontal" ? "flex flex-row gap-4" : "flex flex-col gap-1"}>
+                        {options.map((v: string, idx: number) => {
+                          // Support per-element description: prop.enumDescriptions (array, same order as enum)
+                          const elementDescription = Array.isArray(prop.enumDescriptions) ? prop.enumDescriptions[idx] : undefined;
+                          const labelText = elementDescription || v;
+                          let labelContent;
+                          switch (textPosition) {
+                            case "left":
+                              labelContent = <><span>{labelText}</span><input type="radio" name={fieldName} value={v} checked={field.value === v} onChange={() => field.onChange(v)} /></>;
+                              break;
+                            case "top":
+                              labelContent = <><span className="block">{labelText}</span><input type="radio" name={fieldName} value={v} checked={field.value === v} onChange={() => field.onChange(v)} /></>;
+                              break;
+                            case "bottom":
+                              labelContent = <><input type="radio" name={fieldName} value={v} checked={field.value === v} onChange={() => field.onChange(v)} /><span className="block">{labelText}</span></>;
+                              break;
+                            case "hidden":
+                              labelContent = <><input type="radio" name={fieldName} value={v} checked={field.value === v} onChange={() => field.onChange(v)} /></>;
+                              break;
+                            case "right":
+                            default:
+                              labelContent = <><input type="radio" name={fieldName} value={v} checked={field.value === v} onChange={() => field.onChange(v)} /><span>{labelText}</span></>;
+                          }
+                          return (
+                            <label key={v} className={`flex items-center gap-2 text-xs ${["top","bottom"].includes(textPosition) ? "flex-col" : "flex-row"}`}>
+                              {labelContent}
+                            </label>
+                          );
+                        })}
+                      </div>
+                      {prop.labelAfter && (
+                        <div className={orientation === "horizontal" ? "ml-2 text-xs text-muted-foreground font-medium" : "mt-1 text-xs text-muted-foreground font-medium"}>{prop.labelAfter}</div>
+                      )}
+                    </div>
                   </FormControl>
                 </FormItem>
               )}
