@@ -1,6 +1,6 @@
 import { useStore } from '../../store/useStore';
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Minus, Plus, Maximize2, Loader2, Columns, Rows, RotateCcw } from "lucide-react";
+import { Minus, Plus, Maximize2, Loader2, Columns, Rows, Trash2 } from "lucide-react";
 import { parse as jsrootParse, draw as jsrootDraw } from "jsroot";
 import useNdmspcWebsocket from "../../hooks/useNdmspcWebsocket";
 import { parseWebsocketMessage } from "../../lib/utils";
@@ -46,6 +46,36 @@ function ViewportPad({ padId, entry, forceRemount, workspaceId }: ViewportPadPro
   const [activeTab, setActiveTab] = useState<string>(() => {
     return viewportPadTabs[padId] || `tab-${padId}-0`;
   });
+
+  // Use ResizeObserver to redraw JSROOT when tab content size changes
+  const resizeObservers = useRef<Map<number, ResizeObserver>>(new Map());
+
+  useEffect(() => {
+    if (!arrayItems?.length || !entry) return;
+    arrayItems.forEach((item: any, index: number) => {
+      const container = tabRefs.current.get(index);
+      if (!container) return;
+      // Clean up previous observer
+      if (resizeObservers.current.has(index)) {
+        resizeObservers.current.get(index)?.disconnect();
+        resizeObservers.current.delete(index);
+      }
+      const observer = new ResizeObserver((entries) => {
+        for (const entryObs of entries) {
+          if (entryObs.contentRect.width > 0 && entryObs.contentRect.height > 0) {
+            drawWithHandler(container, item, entry.opts, item?.handlers);
+          }
+        }
+      });
+      observer.observe(container);
+      resizeObservers.current.set(index, observer);
+    });
+    // Cleanup on unmount or arrayItems change
+    return () => {
+      resizeObservers.current.forEach((observer) => observer.disconnect());
+      resizeObservers.current.clear();
+    };
+  }, [arrayItems, entry, activeTab]);
 
   useEffect(() => {
     if (workspaceId) {
@@ -97,7 +127,7 @@ function ViewportPad({ padId, entry, forceRemount, workspaceId }: ViewportPadPro
         attachDblClickHandler(painter, handlers?.dbclick);
         attachHoverHandler(painter, handlers?.hover);
       })
-      .catch(() => {});
+      .catch(() => { });
   };
 
   useEffect(() => {
@@ -139,9 +169,140 @@ function ViewportPad({ padId, entry, forceRemount, workspaceId }: ViewportPadPro
   if (arrayItems?.length) {
     return (
       <>
+        <div
+          id={padId}
+          className="w-full h-full bg-background/50 border border-border/50 rounded-sm overflow-hidden relative flex flex-col"
+        >
+          <div className="absolute top-1 right-1 z-10 flex gap-1">
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={() => setIsMaximized(true)}
+              disabled={!entry}
+              className="h-6 w-6 opacity-50 hover:opacity-100 disabled:opacity-20"
+              title="Maximize"
+            >
+              <Maximize2 className="h-3 w-3" />
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={() => {
+                // Clear this pad
+                if (!entry) return;
+                const event = new CustomEvent('clearPad', { detail: { padId } });
+                window.dispatchEvent(event);
+              }}
+              disabled={!entry}
+              className="h-6 w-6 opacity-50 hover:opacity-100 disabled:opacity-20"
+              title="Clear"
+            >
+              <Trash2 className="h-3 w-3" />
+            </Button>
+          </div>
+          <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full h-full flex flex-col">
+            <TabsList className="h-7 rounded-none border-b border-border/50 bg-background/70 px-1">
+              {arrayItems.map((item: any, index: number) => (
+                <TabsTrigger
+                  key={`${padId}-trigger-${index}`}
+                  value={`tab-${padId}-${index}`}
+                  className="h-5 px-2 text-[9px] uppercase font-bold"
+                  onClick={() => handleTabClick(index)}
+                >
+                  {item && typeof item === 'object' && 'fName' in item && item.fName ? String(item.fName) : `Tab ${index + 1}`}
+                </TabsTrigger>
+              ))}
+            </TabsList>
+            {arrayItems.map((item: any, index: number) => (
+              <TabsContent
+                key={`${padId}-content-${index}`}
+                value={`tab-${padId}-${index}`}
+                className="flex-1 mt-0 outline-none relative"
+              >
+                <div
+                  ref={(node) => {
+                    const htmlNode = node as (HTMLDivElement & { __lastDrawnObj?: any }) | null;
+                    if (htmlNode) {
+                      tabRefs.current.set(index, htmlNode);
+                      if (!htmlNode.__lastDrawnObj || htmlNode.__lastDrawnObj !== item) {
+                        drawWithHandler(htmlNode, item, entry?.opts ?? "", item.handlers);
+                        htmlNode.__lastDrawnObj = item;
+                      }
+                    } else {
+                      tabRefs.current.delete(index);
+                    }
+                  }}
+                  className="w-full h-full"
+                />
+                {isLoading && (
+                  <div className="absolute inset-0 flex items-center justify-center bg-background/80 backdrop-blur-sm">
+                    <Loader2 className="h-6 w-6 animate-spin text-primary" />
+                  </div>
+                )}
+              </TabsContent>
+            ))}
+          </Tabs>
+          {!entry && (
+            <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+              <span className="text-xs font-bold text-muted-foreground/40">{padId}</span>
+            </div>
+          )}
+        </div>
+        <Dialog open={isMaximized} onOpenChange={setIsMaximized}>
+          <DialogContent className="!w-[90vw] h-[90vh] !max-w-[90vw] p-0 gap-0 flex flex-col">
+            <DialogHeader className="px-6 py-4">
+              <DialogTitle>{padId} - Maximized</DialogTitle>
+            </DialogHeader>
+            <div className="flex-1 px-6 pb-6 min-h-0 relative">
+              <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full h-full flex flex-col">
+                <TabsList className="h-8 rounded-md bg-background/70 mb-2">
+                  {arrayItems.map((item: any, index: number) => (
+                    <TabsTrigger
+                      key={`${padId}-max-trigger-${index}`}
+                      value={`tab-${padId}-${index}`}
+                      className="px-4 text-xs font-semibold"
+                      onClick={() => handleTabClick(index)}
+                    >
+                      {item && typeof item === 'object' && 'fName' in item && item.fName ? String(item.fName) : `Tab ${index + 1}`}
+                    </TabsTrigger>
+                  ))}
+                </TabsList>
+                {arrayItems.map((_: any, index: number) => (
+                  <TabsContent
+                    key={`${padId}-max-content-${index}`}
+                    value={`tab-${padId}-${index}`}
+                    className="flex-1 mt-0 outline-none relative"
+                  >
+                    <div
+                      ref={(node) => {
+                        if (isMaximized && node) {
+                          maximizedTabRefs.current.set(index, node);
+                        } else if (isMaximized) {
+                          maximizedTabRefs.current.delete(index);
+                        }
+                      }}
+                      className="w-full h-full"
+                    />
+                    {isLoading && (
+                      <div className="absolute inset-0 flex items-center justify-center bg-background/80 backdrop-blur-sm">
+                        <Loader2 className="h-8 w-8 animate-spin text-primary" />
+                      </div>
+                    )}
+                  </TabsContent>
+                ))}
+              </Tabs>
+            </div>
+          </DialogContent>
+        </Dialog>
+      </>
+    );
+  }
+
+  return (
+    <>
       <div
         id={padId}
-        className="w-full h-full bg-background/50 border border-border/50 rounded-sm overflow-hidden relative flex flex-col"
+        className="w-full h-full bg-background/50 border border-border/50 rounded-sm overflow-hidden relative"
       >
         <div className="absolute top-1 right-1 z-10 flex gap-1">
           <Button
@@ -158,7 +319,6 @@ function ViewportPad({ padId, entry, forceRemount, workspaceId }: ViewportPadPro
             variant="ghost"
             size="icon"
             onClick={() => {
-              // Clear this pad
               if (!entry) return;
               const event = new CustomEvent('clearPad', { detail: { padId } });
               window.dispatchEvent(event);
@@ -166,52 +326,11 @@ function ViewportPad({ padId, entry, forceRemount, workspaceId }: ViewportPadPro
             disabled={!entry}
             className="h-6 w-6 opacity-50 hover:opacity-100 disabled:opacity-20"
             title="Clear"
-          >
-            <RotateCcw className="h-3 w-3" />
+            >
+              <Trash2 className="h-3 w-3" />
           </Button>
         </div>
-        <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full h-full flex flex-col">
-          <TabsList className="h-7 rounded-none border-b border-border/50 bg-background/70 px-1">
-            {arrayItems.map((item: any, index: number) => (
-              <TabsTrigger
-                key={`${padId}-trigger-${index}`}
-                value={`tab-${padId}-${index}`}
-                className="h-5 px-2 text-[9px] uppercase font-bold"
-                onClick={() => handleTabClick(index)}
-              >
-                {item && typeof item === 'object' && 'fName' in item && item.fName ? String(item.fName) : `Tab ${index + 1}`}
-              </TabsTrigger>
-            ))}
-          </TabsList>
-          {arrayItems.map((item: any, index: number) => (
-            <TabsContent
-              key={`${padId}-content-${index}`}
-              value={`tab-${padId}-${index}`}
-              className="flex-1 mt-0 outline-none relative"
-            >
-              <div
-                ref={(node) => {
-                  const htmlNode = node as (HTMLDivElement & { __lastDrawnObj?: any }) | null;
-                  if (htmlNode) {
-                    tabRefs.current.set(index, htmlNode);
-                    if (!htmlNode.__lastDrawnObj || htmlNode.__lastDrawnObj !== item) {
-                      drawWithHandler(htmlNode, item, entry?.opts ?? "", item.handlers);
-                      htmlNode.__lastDrawnObj = item;
-                    }
-                  } else {
-                    tabRefs.current.delete(index);
-                  }
-                }}
-                className="w-full h-full"
-              />
-              {isLoading && (
-                <div className="absolute inset-0 flex items-center justify-center bg-background/80 backdrop-blur-sm">
-                  <Loader2 className="h-6 w-6 animate-spin text-primary" />
-                </div>
-              )}
-            </TabsContent>
-          ))}
-        </Tabs>
+        <div ref={singleRef} className="w-full h-full" />
         {!entry && (
           <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
             <span className="text-xs font-bold text-muted-foreground/40">{padId}</span>
@@ -220,108 +339,19 @@ function ViewportPad({ padId, entry, forceRemount, workspaceId }: ViewportPadPro
       </div>
       <Dialog open={isMaximized} onOpenChange={setIsMaximized}>
         <DialogContent className="!w-[90vw] h-[90vh] !max-w-[90vw] p-0 gap-0 flex flex-col">
-          <DialogHeader className="px-6 py-4">
+          <DialogHeader className="p-6 pb-4">
             <DialogTitle>{padId} - Maximized</DialogTitle>
           </DialogHeader>
           <div className="flex-1 px-6 pb-6 min-h-0 relative">
-            <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full h-full flex flex-col">
-              <TabsList className="h-8 rounded-md bg-background/70 mb-2">
-                {arrayItems.map((item: any, index: number) => (
-                  <TabsTrigger
-                    key={`${padId}-max-trigger-${index}`}
-                    value={`tab-${padId}-${index}`}
-                    className="px-4 text-xs font-semibold"
-                    onClick={() => handleTabClick(index)}
-                  >
-                    {item && typeof item === 'object' && 'fName' in item && item.fName ? String(item.fName) : `Tab ${index + 1}`}
-                  </TabsTrigger>
-                ))}
-              </TabsList>
-              {arrayItems.map((_: any, index: number) => (
-                <TabsContent
-                  key={`${padId}-max-content-${index}`}
-                  value={`tab-${padId}-${index}`}
-                  className="flex-1 mt-0 outline-none relative"
-                >
-                  <div
-                    ref={(node) => {
-                      if (isMaximized && node) {
-                        maximizedTabRefs.current.set(index, node);
-                      } else if (isMaximized) {
-                        maximizedTabRefs.current.delete(index);
-                      }
-                    }}
-                    className="w-full h-full"
-                  />
-                  {isLoading && (
-                    <div className="absolute inset-0 flex items-center justify-center bg-background/80 backdrop-blur-sm">
-                      <Loader2 className="h-8 w-8 animate-spin text-primary" />
-                    </div>
-                  )}
-                </TabsContent>
-              ))}
-            </Tabs>
+            <div ref={maximizedRef} className="w-full h-full" />
+            {isLoading && (
+              <div className="absolute inset-0 flex items-center justify-center bg-background/80 backdrop-blur-sm">
+                <Loader2 className="h-8 w-8 animate-spin text-primary" />
+              </div>
+            )}
           </div>
         </DialogContent>
       </Dialog>
-      </>
-    );
-  }
-
-  return (
-    <>
-    <div
-      id={padId}
-      className="w-full h-full bg-background/50 border border-border/50 rounded-sm overflow-hidden relative"
-    >
-      <div className="absolute top-1 right-1 z-10 flex gap-1">
-        <Button
-          variant="ghost"
-          size="icon"
-          onClick={() => setIsMaximized(true)}
-          disabled={!entry}
-          className="h-6 w-6 opacity-50 hover:opacity-100 disabled:opacity-20"
-          title="Maximize"
-        >
-          <Maximize2 className="h-3 w-3" />
-        </Button>
-        <Button
-          variant="ghost"
-          size="icon"
-          onClick={() => {
-            if (!entry) return;
-            const event = new CustomEvent('clearPad', { detail: { padId } });
-            window.dispatchEvent(event);
-          }}
-          disabled={!entry}
-          className="h-6 w-6 opacity-50 hover:opacity-100 disabled:opacity-20"
-          title="Clear"
-        >
-          <RotateCcw className="h-3 w-3" />
-        </Button>
-      </div>
-      <div ref={singleRef} className="w-full h-full" />
-      {!entry && (
-        <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-          <span className="text-xs font-bold text-muted-foreground/40">{padId}</span>
-        </div>
-      )}
-    </div>
-    <Dialog open={isMaximized} onOpenChange={setIsMaximized}>
-      <DialogContent className="!w-[90vw] h-[90vh] !max-w-[90vw] p-0 gap-0 flex flex-col">
-        <DialogHeader className="p-6 pb-4">
-          <DialogTitle>{padId} - Maximized</DialogTitle>
-        </DialogHeader>
-        <div className="flex-1 px-6 pb-6 min-h-0 relative">
-          <div ref={maximizedRef} className="w-full h-full" />
-          {isLoading && (
-            <div className="absolute inset-0 flex items-center justify-center bg-background/80 backdrop-blur-sm">
-              <Loader2 className="h-8 w-8 animate-spin text-primary" />
-            </div>
-          )}
-        </div>
-      </DialogContent>
-    </Dialog>
     </>
   );
 }
@@ -526,7 +556,7 @@ export function Viewport({
             let newArr = Array.isArray(prevArr) ? [...prevArr] : [];
             let appended = false;
             histArray.forEach((hist: any) => {
-              if (!newArr.length || newArr[newArr.length-1]?.fName !== hist?.fName) {
+              if (!newArr.length || newArr[newArr.length - 1]?.fName !== hist?.fName) {
                 newArr = [...newArr, hist];
                 appended = true;
               }
@@ -666,11 +696,11 @@ export function Viewport({
             let newArr = Array.isArray(prevArr) ? [...prevArr] : []
             let appended = false
             histArray.forEach((hist: any) => {
-              if (!newArr.length || newArr[newArr.length-1]?.fName !== hist?.fName) {
-                  // ...removed debug log...
+              if (!newArr.length || newArr[newArr.length - 1]?.fName !== hist?.fName) {
+                // ...removed debug log...
                 newArr = [...newArr, hist]
                 appended = true
-                  // ...removed debug log...
+                // ...removed debug log...
               }
             })
             // Use a TList-like wrapper for the array, preserving the original structure
@@ -712,7 +742,7 @@ export function Viewport({
         if (startIndex === -1) {
           startIndex = nextPadIndexRef.current
         }
-        
+
         // Find next valid pad in the selected pads list
         let attempts = 0
         let targetPad = null
@@ -726,13 +756,13 @@ export function Viewport({
           }
           attempts++
         }
-        
+
         if (!targetPad) return
 
         // const drawOpts = "colz text"
         const drawOpts = ""
         updatePadEntry(targetPad, parsed, drawOpts, handlers)
-        
+
         // Update next pad state for UI
         const nextIndex = nextPadIndexRef.current
         let nextAttempts = 0
@@ -802,6 +832,29 @@ export function Viewport({
     if (!window.confirm('Are you sure you want to clear all pads?')) return;
     setPadEntries({});
     setResizeKey(prev => prev + 1);
+    // Set all pad tabs to first entry and update workspace definition atomically
+    if (workspaceId && padIds && padIds.length > 0) {
+      const workspaces = useStore.getState().workspaces;
+      const ws = workspaces.find((w: any) => w.id === workspaceId);
+      if (ws) {
+        const newPadTabs: Record<string, string> = {};
+        padIds.forEach((padId) => {
+          newPadTabs[padId] = `tab-${padId}-0`;
+        });
+        // Update workspace definition in store, replacing padTabs
+        const updatedWorkspace = {
+          ...ws,
+          metadata: {
+            ...ws.metadata,
+            viewport: {
+              ...ws.metadata.viewport,
+              padTabs: newPadTabs
+            }
+          }
+        };
+        useStore.getState().updateWorkspace(workspaceId, updatedWorkspace);
+      }
+    }
   };
 
   return (
@@ -870,8 +923,8 @@ export function Viewport({
                       ))}
                     </DropdownMenuContent>
                   </DropdownMenu>
-                  <Select 
-                    value={nextPad} 
+                  <Select
+                    value={nextPad}
                     onValueChange={value => {
                       setNextPad(value);
                       nextPadIndexRef.current = padIds.indexOf(value);
@@ -917,7 +970,7 @@ export function Viewport({
                 value={maxPads}
                 onChange={e => onMaxPadsChange(Math.max(Number(e.target.value), gridRows * gridCols))}
                 className="w-12 text-xs px-1 py-0.5 border rounded bg-background text-foreground"
-                style={{height: 22}}
+                style={{ height: 22 }}
               />
               <button
                 type="button"
@@ -941,7 +994,7 @@ export function Viewport({
               </button>
             </div>
             <button onClick={clearPads} className="p-1 rounded hover:bg-muted/50 transition-colors group" title="Reset all pads">
-              <RotateCcw className="h-3 w-3 text-muted-foreground group-hover:text-destructive" />
+              <Trash2 className="h-3 w-3 text-muted-foreground group-hover:text-destructive" />
             </button>
           </div>
         </div>

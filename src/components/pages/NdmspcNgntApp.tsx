@@ -616,7 +616,7 @@ export function NdmspcNgntApp() {
             properties: {
               open: {
                 type: "object",
-                description: "Open a file to get started. Example: NCustomization01Gaus.root",
+                // description: "Open a file to get started. Example: NCustomization01Gaus.root",
                 properties: {
                   file: {
                     type: "string",
