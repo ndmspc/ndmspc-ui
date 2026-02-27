@@ -1,3 +1,17 @@
+// Utility to log/export current workspace schema from store
+import { useStore } from '../store/useStore';
+
+export function logCurrentWorkspaceSchema(workspaceId: string) {
+  const workspace = useStore.getState().workspaces.find(ws => ws.id === workspaceId);
+  if (workspace) {
+    // Log the full workspace schema including live metadata
+    console.log('Current Workspace Schema:', JSON.stringify(workspace, null, 2));
+    return workspace;
+  } else {
+    console.warn('Workspace not found:', workspaceId);
+    return null;
+  }
+}
 import { FileUp } from "lucide-react";
 // Add a special "Loader" workspace definition
 export const LOADER_WORKSPACE = {
@@ -7,9 +21,12 @@ export const LOADER_WORKSPACE = {
   type: "object",
   properties: {}, // Empty properties, we'll handle custom logic in App
   metadata: {
-    viewportLayout: {
-      gridRows: 1,
-      gridCols: 1
+    viewport: {
+      layout: {
+        gridRows: 1,
+        gridCols: 1
+      },
+      padTabs: {}
     }
   }
 };
@@ -46,9 +63,12 @@ export const DEFAULT_SCHEMAS = [
         }      }
     },
     metadata: {
-      viewportLayout: {
-        gridRows: 1,
-        gridCols: 1
+      viewport: {
+        layout: {
+          gridRows: 1,
+          gridCols: 1
+        },
+        padTabs: {}
       }
     }
   }

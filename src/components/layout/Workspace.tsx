@@ -27,7 +27,9 @@ export function Workspace({
   const updateViewportLayout = useStore((state: any) => state.updateViewportLayout);
 
   const workspace = workspaces.find((ws: any) => ws.id === workspaceId);
-  const layout = workspace?.metadata?.viewportLayout || { gridRows: 1, gridCols: 1 };
+  // Read layout and padTabs from metadata.viewport to match schema
+  const layout = workspace?.metadata?.viewport?.layout || { gridRows: 1, gridCols: 1 };
+  const padTabs = workspace?.metadata?.viewport?.padTabs || {};
   const [gridRows, setGridRows] = useState(layout.gridRows);
   const [gridCols, setGridCols] = useState(layout.gridCols);
   const [activeTab, setActiveTab] = useState("viewport");
@@ -37,6 +39,7 @@ export function Workspace({
   useEffect(() => {
     setGridRows(layout.gridRows);
     setGridCols(layout.gridCols);
+    setMaxPads(layout.gridRows * layout.gridCols);
   }, [layout.gridRows, layout.gridCols]);
 
   const totalPads = gridRows * gridCols;
@@ -108,13 +111,13 @@ export function Workspace({
           totalPads={totalPads}
           padIds={padIds}
           maxPads={maxPads}
+          padTabs={padTabs}
           onRowsIncrease={handleRowsIncrease}
           onRowsDecrease={handleRowsDecrease}
           onColsIncrease={handleColsIncrease}
           onColsDecrease={handleColsDecrease}
           onMaxPadsChange={setMaxPads}
           // Pass workspaceConfig to child components
-          // TODO: Accept workspaceConfig as prop and propagate to children
         />
       </div>
 

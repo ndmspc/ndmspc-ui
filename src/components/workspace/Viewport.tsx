@@ -23,33 +23,40 @@ interface ViewportProps {
   onColsIncrease: () => void;
   onColsDecrease: () => void;
   onMaxPadsChange: (value: number) => void;
+  padTabs: any;
 }
 
 interface ViewportPadProps {
   padId: string;
   entry?: { obj: any; opts: string; handlers?: { click?: any; dbclick?: any; dblclick?: any; hover?: any } };
   forceRemount?: string;
+  workspaceId?: string;
 }
 
 // Move this outside ViewportPad so it persists across remounts
-const lastActiveTabRef: { [padId: string]: string } = {};
 
-function ViewportPad({ padId, entry, forceRemount }: ViewportPadProps) {
+
+function ViewportPad({ padId, entry, forceRemount, workspaceId }: ViewportPadProps) {
+  const updateViewportPadTab = useStore((state) => state.updateViewportPadTab);
+  const workspace = useStore((state) => state.workspaces.find(ws => ws.id === workspaceId));
+  const viewportPadTabs = workspace?.metadata?.viewport?.padTabs || {};
   const singleRef = useRef<HTMLDivElement | null>(null);
   const tabRefs = useRef<Map<number, HTMLDivElement | null>>(new Map());
   const arrayItems = useMemo(() => entry?.obj?.arr ?? null, [entry]);
   const [activeTab, setActiveTab] = useState<string>(() => {
-    return lastActiveTabRef[padId] || `tab-${padId}-0`;
+    return viewportPadTabs[padId] || `tab-${padId}-0`;
   });
 
   useEffect(() => {
-    lastActiveTabRef[padId] = activeTab;
+    if (workspaceId) {
+      updateViewportPadTab(workspaceId, padId, activeTab);
+    }
   }, [activeTab, padId]);
 
   useEffect(() => {
     singleRef.current = null;
     tabRefs.current = new Map();
-    setActiveTab(lastActiveTabRef[padId] || `tab-${padId}-0`);
+    setActiveTab(viewportPadTabs[padId] || `tab-${padId}-0`);
   }, [forceRemount, padId]);
 
   // Listen for selectTab event to programmatically select a tab
@@ -949,7 +956,13 @@ export function Viewport({
         }}
       >
         {pagedPadIds.map((padId) => (
-          <ViewportPad key={`${padId}-${gridRows}-${gridCols}-${resizeKey}`} padId={padId} entry={padEntries[padId]} forceRemount={`${gridRows}-${gridCols}-${resizeKey}`} />
+          <ViewportPad
+            key={`${padId}-${gridRows}-${gridCols}-${resizeKey}`}
+            padId={padId}
+            entry={padEntries[padId]}
+            forceRemount={`${gridRows}-${gridCols}-${resizeKey}`}
+            workspaceId={workspaceId}
+          />
         ))}
       </div>
     </>

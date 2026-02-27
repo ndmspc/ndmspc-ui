@@ -38,6 +38,7 @@ interface AppState {
   clearAllWorkspaces: () => void;
   resetToDefaults: () => void;
   updateViewportLayout: (id: string, gridRows: number, gridCols: number) => void;
+  updateViewportPadTab: (id: string, padId: string, tabId: string) => void;
   exportWorkspace: (id: string) => string | null;
   importWorkspace: (jsonData: string) => void;
 }
@@ -56,7 +57,10 @@ export const useStore = create<AppState>()(
           ...schema,
           metadata: {
             ...schema.metadata,
-            viewportLayout: schema.metadata?.viewportLayout || { gridRows: 1, gridCols: 1 }
+            viewport: {
+              layout: schema.metadata?.viewport?.layout || { gridRows: 1, gridCols: 1 },
+              padTabs: schema.metadata?.viewport?.padTabs || {}
+            }
           }
         };
         const newWorkspaces = [workspaceWithMetadata, ...state.workspaces];
@@ -152,7 +156,10 @@ export const useStore = create<AppState>()(
             ...schema,
             metadata: {
               ...schema.metadata,
-              viewportLayout: { gridRows: 1, gridCols: 1 }
+              viewport: {
+                layout: { gridRows: 1, gridCols: 1 },
+                padTabs: {}
+              }
             }
           })),
           liveConfigs: DEFAULT_SCHEMAS.reduce((acc, ws) => {
@@ -169,11 +176,35 @@ export const useStore = create<AppState>()(
                 ...ws,
                 metadata: {
                   ...ws.metadata,
-                  viewportLayout: { gridRows, gridCols }
+                  viewport: {
+                    layout: { gridRows, gridCols },
+                    padTabs: ws.metadata?.viewport?.padTabs || {}
+                  }
                 }
               }
             : ws
         )
+      })),
+
+      updateViewportPadTab: (id, padId, tabId) => set((state) => ({
+        workspaces: state.workspaces.map((ws) => {
+          if (ws.id !== id) return ws;
+          // Update padTabs only
+          const updatedPadTabs = {
+            ...(ws.metadata?.viewport?.padTabs || {}),
+            [padId]: tabId
+          };
+          return {
+            ...ws,
+            metadata: {
+              ...ws.metadata,
+              viewport: {
+                layout: ws.metadata?.viewport?.layout || { gridRows: 1, gridCols: 1 },
+                padTabs: updatedPadTabs
+              }
+            }
+          };
+        })
       })),
 
       exportWorkspace: (id: string): string | null => {
@@ -181,26 +212,29 @@ export const useStore = create<AppState>()(
         const state: AppState = useStore.getState();
         const workspace = state.workspaces.find((ws: any) => ws.id === id);
         if (!workspace) return null;
-        
-        // Return workspace as JSON string with metadata included
+
+        // Remove legacy viewportLayout from metadata
+        const { viewportLayout, ...cleanedMetadata } = workspace.metadata || {};
+
         return JSON.stringify({
           ...workspace,
           exportedAt: new Date().toISOString(),
-          metadata: {
-            ...workspace.metadata,
-            viewportLayout: workspace.metadata?.viewportLayout || { gridRows: 1, gridCols: 1 }
-          }
+          metadata: cleanedMetadata
         }, null, 2);
       },
 
       importWorkspace: (jsonData: string) => set((state) => {
         try {
           const importedWorkspace = JSON.parse(jsonData);
-          
+
+          // Remove legacy viewportLayout from imported metadata
+          const { viewportLayout, ...cleanedMetadata } = importedWorkspace.metadata || {};
+
           // Find matching schema definition to get blueprint
           const schemaBlueprint = DEFAULT_SCHEMAS.find(ws => ws.id === importedWorkspace.id);
-          
+
           // Merge imported workspace with schema blueprint, preserving both metadata and properties
+          // Ensure padTabs from imported JSON are preserved
           const mergedWorkspace = {
             ...schemaBlueprint,
             ...importedWorkspace,
@@ -212,18 +246,20 @@ export const useStore = create<AppState>()(
               ...(importedWorkspace.properties || {})
             },
             metadata: {
-              ...schemaBlueprint?.metadata,
-              ...importedWorkspace.metadata,
-              viewportLayout: importedWorkspace.metadata?.viewportLayout || schemaBlueprint?.metadata?.viewportLayout || { gridRows: 1, gridCols: 1 }
+              ...cleanedMetadata,
+              viewport: {
+                layout: cleanedMetadata?.viewport?.layout || { gridRows: 1, gridCols: 1 },
+                padTabs: importedWorkspace.metadata?.viewport?.padTabs || {}
+              }
             }
           };
 
           // Check if workspace already exists, update or add
           const existingIndex = state.workspaces.findIndex(ws => ws.id === mergedWorkspace.id);
           let newWorkspaces: any[];
-          
+
           if (existingIndex >= 0) {
-            newWorkspaces = state.workspaces.map((ws, idx) => 
+            newWorkspaces = state.workspaces.map((ws, idx) =>
               idx === existingIndex ? mergedWorkspace : ws
             );
           } else {
