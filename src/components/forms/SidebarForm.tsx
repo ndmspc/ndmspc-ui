@@ -192,6 +192,147 @@ const RecursiveTreeFields = ({
           if ((!options || options.length === 0) && Array.isArray(prop.default) && prop.default.length > 0) {
             options = prop.default;
           }
+            // Render multiselect as dropdown or checkbox based on prop.render
+            if (prop.render && prop.render === "checkbox") {
+              // Support orientation: 'vertical' (default) or 'horizontal'
+              const orientation = prop.orientation === "horizontal" ? "horizontal" : "vertical";
+              return (
+                <FormField
+                  key={fieldName}
+                  control={control}
+                  name={fieldName}
+                  render={({ field }) => (
+                    <FormItem className="mb-2">
+                      <FormLabel className="text-[10px] font-medium text-zinc-400 uppercase tracking-tighter">{key}</FormLabel>
+                      <FormControl>
+                        <div className={orientation === "horizontal" ? "flex flex-row items-center gap-4" : "flex flex-col gap-2"}>
+                          {prop.labelBefore && (
+                            <div className={orientation === "horizontal" ? "mr-2 text-xs text-muted-foreground font-medium" : "mb-1 text-xs text-muted-foreground font-medium"}>{prop.labelBefore}</div>
+                          )}
+                          <div className={orientation === "horizontal" ? "flex flex-row gap-4" : "flex flex-col gap-2"}>
+                            {options.map((option: string, idx: number) => {
+                              const elementDescription = Array.isArray(prop.enumDescriptions) ? prop.enumDescriptions[idx] : undefined;
+                              const labelText = elementDescription || option;
+                              return (
+                                <label key={option} className="flex items-center gap-2 text-xs text-left">
+                                  <input
+                                    type="checkbox"
+                                    value={option}
+                                    checked={Array.isArray(field.value) && field.value.includes(option)}
+                                    onChange={e => {
+                                      let newValue = Array.isArray(field.value) ? [...field.value] : [];
+                                      if (e.target.checked) {
+                                        if (!newValue.includes(option)) newValue.push(option);
+                                      } else {
+                                        newValue = newValue.filter((v) => v !== option);
+                                      }
+                                      field.onChange(newValue);
+                                    }}
+                                  />
+                                  <span>{labelText}</span>
+                                </label>
+                              );
+                            })}
+                          </div>
+                          {prop.labelAfter && (
+                            <div className={orientation === "horizontal" ? "ml-2 text-xs text-muted-foreground font-medium" : "mt-1 text-xs text-muted-foreground font-medium"}>{prop.labelAfter}</div>
+                          )}
+                        </div>
+                      </FormControl>
+                    </FormItem>
+                  )}
+                />
+              );
+            } 
+            // Default: dropdown multiselect
+            return (
+              <FormField
+                key={fieldName}
+                control={control}
+                name={fieldName}
+                render={({ field }) => (
+                  <FormItem className="mb-2">
+                    <FormLabel className="text-[10px] font-medium text-zinc-400 uppercase tracking-tighter">{key}</FormLabel>
+                    <FormControl>
+                      <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                          <Button variant="outline" className="w-full justify-between" type="button">
+                            <span className="truncate text-xs">
+                              {Array.isArray(field.value) && field.value.length > 0
+                                ? (field.value.length > 2
+                                    ? `${field.value.length} selected`
+                                    : field.value.join(", "))
+                                : "Select..."}
+                            </span>
+                          </Button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent className="w-56 p-1">
+                          <div className="flex gap-2 mb-2 px-2">
+                            <Button size="xs" variant="ghost" className="text-xs px-2 py-1" type="button"
+                              onClick={() => field.onChange([...options])}
+                            >Select All</Button>
+                            <Button size="xs" variant="ghost" className="text-xs px-2 py-1" type="button"
+                              onClick={() => field.onChange([])}
+                            >Unselect All</Button>
+                          </div>
+                          {(() => {
+                            const selected = (Array.isArray(field.value) ? field.value : []).filter((v) => options.includes(v));
+                            const unselected = options.filter((opt: string) => !(Array.isArray(field.value) && field.value.includes(opt)));
+                            return (
+                              <>
+                                {selected.map((option) => (
+                                  <DropdownMenuCheckboxItem
+                                    key={option}
+                                    checked={true}
+                                    onCheckedChange={(checked) => {
+                                      let newValue = Array.isArray(field.value) ? [...field.value] : [];
+                                      if (checked) {
+                                        newValue = newValue.filter((v) => v !== option);
+                                        newValue = [...newValue, option];
+                                      } else {
+                                        newValue = newValue.filter((v) => v !== option);
+                                      }
+                                      field.onChange(newValue);
+                                    }}
+                                    onSelect={e => e.preventDefault()}
+                                    className="text-xs"
+                                  >
+                                    {option}
+                                  </DropdownMenuCheckboxItem>
+                                ))}
+                                {selected.length > 0 && unselected.length > 0 && (
+                                  <div className="my-1 border-t border-gray-200 dark:border-gray-700" />
+                                )}
+                                {unselected.map((option: string) => (
+                                  <DropdownMenuCheckboxItem
+                                    key={option}
+                                    checked={false}
+                                    onCheckedChange={(checked) => {
+                                      let newValue = Array.isArray(field.value) ? [...field.value] : [];
+                                      if (checked) {
+                                        newValue = newValue.filter((v) => v !== option);
+                                        newValue = [...newValue, option];
+                                      } else {
+                                        newValue = newValue.filter((v) => v !== option);
+                                      }
+                                      field.onChange(newValue);
+                                    }}
+                                    onSelect={e => e.preventDefault()}
+                                    className="text-xs"
+                                  >
+                                    {option}
+                                  </DropdownMenuCheckboxItem>
+                                ))}
+                              </>
+                            );
+                          })()}
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    </FormControl>
+                  </FormItem>
+                )}
+              />
+            );
           return (
             <FormField
               key={fieldName}
