@@ -230,19 +230,14 @@ export const useStore = create<AppState>()(
           // Remove legacy viewportLayout from imported metadata
           const { viewportLayout, ...cleanedMetadata } = importedWorkspace.metadata || {};
 
-          // Find matching schema definition to get blueprint
-          const schemaBlueprint = DEFAULT_SCHEMAS.find(ws => ws.id === importedWorkspace.id);
-
           // Merge imported workspace with schema blueprint, preserving both metadata and properties
           // Ensure padTabs from imported JSON are preserved
           const mergedWorkspace = {
-            ...schemaBlueprint,
             ...importedWorkspace,
             id: importedWorkspace.id,
-            title: importedWorkspace.title || schemaBlueprint?.title || 'Imported Workspace',
+            title: importedWorkspace.title || 'Imported Workspace',
             type: importedWorkspace.type || 'object',
             properties: {
-              ...(schemaBlueprint?.properties || {}),
               ...(importedWorkspace.properties || {})
             },
             metadata: {

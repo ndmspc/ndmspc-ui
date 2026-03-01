@@ -12,16 +12,6 @@ import { InfoTooltip } from "../ui/info-tooltip";
 const RecursiveFields = ({ properties, path = "" }: { properties: any; path?: string }) => {
   const { control } = useFormContext();
 
-  // Debug: log each property to inspect format/enum
-  // Log during render to ensure output
-  // eslint-disable-next-line no-console
-  console.log("DynamicForm properties at path", path, properties);
-  Object.entries(properties).forEach(([key, prop]: [string, any]) => {
-    if (!(prop.type === "object" && prop.properties)) {
-      // eslint-disable-next-line no-console
-      console.log("DynamicForm field:", { path, key, format: prop.format, enum: prop.enum, prop });
-    }
-  });
 
   return (
     <div className="space-y-4">
@@ -86,32 +76,34 @@ const RecursiveFields = ({ properties, path = "" }: { properties: any; path?: st
                         </label>
                       ))}
                     </div>
-                  ) : prop.format === "radio" && (prop.enum || prop.items?.enum) ? (
-                    <div className="flex flex-col gap-1">
-                      {(prop.enum || prop.items?.enum || []).map((v: string) => (
-                        <label key={v} className="flex items-center gap-2 text-xs">
-                          <input
-                            type="radio"
-                            name={fieldName}
-                            value={v}
-                            checked={field.value === v}
-                            onChange={() => field.onChange(v)}
-                          />
-                          {v}
-                        </label>
-                      ))}
-                    </div>
                   ) : prop.format === "select" && (prop.enum || prop.items?.enum) ? (
-                    <Select onValueChange={field.onChange} value={field.value || prop.default}>
-                      <SelectTrigger className="w-full">
-                        <SelectValue placeholder="Select..." />
-                      </SelectTrigger>
-                      <SelectContent>
+                    prop.render === "radio" ? (
+                      <div className="flex flex-col gap-1">
                         {(prop.enum || prop.items?.enum || []).map((v: string) => (
-                          <SelectItem key={v} value={v}>{v}</SelectItem>
+                          <label key={v} className="flex items-center gap-2 text-xs">
+                            <input
+                              type="radio"
+                              name={fieldName}
+                              value={v}
+                              checked={field.value === v}
+                              onChange={() => field.onChange(v)}
+                            />
+                            {v}
+                          </label>
                         ))}
-                      </SelectContent>
-                    </Select>
+                      </div>
+                    ) : (
+                      <Select onValueChange={field.onChange} value={field.value || prop.default}>
+                        <SelectTrigger className="w-full">
+                          <SelectValue placeholder="Select..." />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {(prop.enum || prop.items?.enum || []).map((v: string) => (
+                            <SelectItem key={v} value={v}>{v}</SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    )
                   ) : (
                     <Input {...field} value={field.value ?? ""} type={prop.type === "number" ? "number" : "text"} />
                   )}
