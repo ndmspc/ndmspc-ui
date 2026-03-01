@@ -738,15 +738,9 @@ export function NdmspcNgntApp() {
         const json = JSON.parse(event.target?.result as string);
         // Import the workspace (this will also clear pads automatically)
         importWorkspace(JSON.stringify(json));
-        // Set active workspace from imported data
-        const importedWorkspace = {
-          id: json.id,
-          title: json.title || "Imported Workspace",
-          type: json.type || "object",
-          properties: json.properties || {},
-          metadata: json.metadata || {}
-        };
-        setActiveWorkspace(importedWorkspace);
+        // Set active workspace from store to ensure latest schema
+        const freshWorkspace = useStore.getState().workspaces.find(ws => ws.id === json.id);
+        setActiveWorkspace(freshWorkspace);
       } catch (err) { alert("Invalid JSON"); }
     };
     reader.readAsText(file);
