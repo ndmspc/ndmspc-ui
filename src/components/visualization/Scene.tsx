@@ -9,7 +9,7 @@ import { useKeyboard } from "../../hooks/useKeyboard";
 import { SpatialInspector } from "../inspection/SpatialInspector";
 import { SpatialProgressDialog } from "../workspace/SpatialProgressDialog";
 import * as THREE from "three";
-import { configSubjectGet, NdmvrContent, store } from "@ndmspc/ndmvr";
+import { Menu, BinInfo, configSubjectGet, NdmvrContent, store } from "@ndmspc/ndmvr";
 import { XR } from "@react-three/xr";
 
 const SLOG = (tag: string, ...args: any[]) =>
@@ -117,7 +117,17 @@ export function Scene({
       <XR store={store}>
         {isSpatialMode && (
           <>
-            <NdmvrContent/>
+            <NdmvrContent> 
+              <Menu defaultOpen={false} scale={0.06} offset={{ x: 0, y: 0, z: -0.5 }}>
+                <BinInfo/>
+                {/* <Demo />
+                <HttpConnectionMenu />
+                <WsConnectionMenu />
+                <DrawOptions />
+                <SettingsPanel />
+                <HelperTips /> */}
+              </Menu>
+            </NdmvrContent>
 
             {isExpanded && (
               <group position={[2.5, 1.5, 0]}>
