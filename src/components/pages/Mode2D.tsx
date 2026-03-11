@@ -81,6 +81,12 @@ interface Mode2DProps {
   // Spatial mode toggle
   isSpatialMode: boolean;
   setIsSpatialMode: (value: boolean) => void;
+
+  // URL state
+  url: string;
+  setUrl: (url: string) => void;
+  isLoading: boolean;
+  error: string | null;
 }
 
 export default function Mode2D({
@@ -137,8 +143,10 @@ export default function Mode2D({
                                  handleConnectionEstablished,
                                  handleConnectionFailed,
                                  handleConnectionClosed,
-                                 isSpatialMode,
-                                 setIsSpatialMode,
+                                 url,
+                                 setUrl,
+                                 isLoading,
+                                 error,
                                }: Mode2DProps) {
   return (
     <>
@@ -296,8 +304,6 @@ export default function Mode2D({
               setActiveWorkspace={setActiveWorkspace}
               dynamicSchemas={workspaces}
               loaderWorkspace={LOADER_WORKSPACE}
-              isSpatialMode={isSpatialMode}
-              setIsSpatialMode={setIsSpatialMode}
             />
           </div>
 
@@ -440,6 +446,36 @@ export default function Mode2D({
                   onConnectionEstablished={handleConnectionEstablished}
                   onConnectionFailed={handleConnectionFailed}
                   onConnectionClosed={handleConnectionClosed}
+                  sceneProps={{
+                    activeWorkspace,
+                    liveJson: liveConfigs[activeWorkspace.id],
+                    isExpanded,
+                    onFormChange: handleFormChange,
+                    onFileUpload: handleFileUpload,
+                    onExport: handleExport,
+                    onRun: handleRun,
+                    onRenameWorkspace: handleRenameWorkspace,
+                    onDeleteWorkspace: handleDeleteWorkspace,
+                    showProgress,
+                    progressItems,
+                    isExecuting,
+                    autoCloseProgress,
+                    selectedRequestKeys,
+                    expandedRequestKeys,
+                    onExecute: handleExecute,
+                    onCloseProgress: handleCloseProgress,
+                    onToggleSelect: handleToggleSelect,
+                    onToggleExpand: handleToggleExpand,
+                    setAutoCloseProgress,
+                    url,
+                    setUrl,
+                    isLoading,
+                    error,
+                    wsConnected,
+                    onConnectWs: connectWebSocket,
+                    handleResetHistory,
+                    handleApiFetch,
+                  }}
                 />
               </div>
             </div>

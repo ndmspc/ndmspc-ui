@@ -74,6 +74,7 @@ export default defineConfig({
       'three',
       'zustand',
       'axios',
+      '@ndmspc/ndmvr',
     ],
   },
   ssr: {

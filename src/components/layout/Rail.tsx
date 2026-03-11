@@ -1,7 +1,7 @@
 
 import { Button } from "../ui/button";
 import { ScrollArea } from "../ui/scroll-area";
-import { PanelLeftClose, PanelLeftOpen, FileUp, LayoutDashboard, Box as LucideBox } from "lucide-react";
+import { PanelLeftClose, PanelLeftOpen, FileUp } from "lucide-react";
 
 interface RailProps {
   isExpanded: boolean;
@@ -20,9 +20,7 @@ export function Rail({
   activeWorkspaceId,
   setActiveWorkspace,
   dynamicSchemas,
-  loaderWorkspace,
-  isSpatialMode,
-  setIsSpatialMode
+  loaderWorkspace
 }: RailProps) {
   return (
     <div className="w-[72px] border-r border-border flex flex-col items-center bg-muted/5 shrink-0 h-full">
@@ -62,19 +60,6 @@ export function Rail({
           })}
         </div>
       </ScrollArea>
-
-      {setIsSpatialMode !== undefined && (
-        <div className="flex flex-col items-center py-4 gap-2 mt-auto">
-          <div className="h-[1px] w-8 bg-border" />
-          <Button 
-            variant="ghost" 
-            size="icon" 
-            onClick={() => setIsSpatialMode(!isSpatialMode)} 
-            className={`h-12 w-12 rounded-full transition-all ${isSpatialMode ? "bg-primary text-primary-foreground shadow-lg" : "opacity-50 hover:opacity-100"}`}
-          >
-            {isSpatialMode ? <LayoutDashboard size={18} /> : <LucideBox size={18} />}
-          </Button>
-        </div>
-      )}    </div>
+    </div>
   );
 }

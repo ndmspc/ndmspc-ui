@@ -76,9 +76,6 @@ interface Mode3DProps {
   isLoading: boolean;
   error: string | null;
 
-  // Spatial mode toggle
-  isSpatialMode: boolean;
-  setIsSpatialMode: (value: boolean) => void;
 }
 
 export default function Mode3D({
@@ -131,8 +128,6 @@ export default function Mode3D({
                                  setUrl,
                                  isLoading,
                                  error,
-                                 isSpatialMode,
-                                 setIsSpatialMode,
                                  handleResetHistory,
                                  handleApiFetch
                                }: Mode3DProps) {
@@ -164,8 +159,6 @@ export default function Mode3D({
               setActiveWorkspace={setActiveWorkspace}
               dynamicSchemas={workspaces}
               loaderWorkspace={LOADER_WORKSPACE}
-              isSpatialMode={isSpatialMode}
-              setIsSpatialMode={setIsSpatialMode}
             />
           </div>
         </aside>
