@@ -297,7 +297,7 @@ export function TopHeader({ wsConnected = false, lastHeartbeat = null, wsClientC
 
       {/* Overlay to close popover */}
       {showWsInfo && (
-        <div 
+        <div
           className="fixed inset-0 z-20"
           onClick={() => setShowWsInfo(false)}
         />

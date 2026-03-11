@@ -9,7 +9,8 @@ import { parseWebsocketMessage } from "../../lib/utils";
 // Components
 import Mode3D from "@/components/pages/Mode3D.tsx";
 import Mode2D from "@/components/pages/Mode2D.tsx";
-
+// @ts-ignore
+import { histogramSubjectGet, configSubjectGet } from "@ndmspc/ndmvr";
 
 import {
   Dialog,
@@ -25,7 +26,7 @@ import { LOADER_WORKSPACE } from "../../data/schemas";
 
 const CLIENT_HISTORY_WINDOW_MS = 5 * 60 * 1000;
 
-export function NdmspcNgntApp() {
+function NdmspcNgntApp() {
   // Get active API server from store (reactive)
   const { servers, activeServerId, setActiveServer, skipServerSelectorPrompt } = useApiStore();
   // Always get the latest active server (for correct connection after selection)
@@ -344,38 +345,66 @@ export function NdmspcNgntApp() {
       }))
       .filter((item: any) => Number.isFinite(item.wsId) && item.username.length > 0);
 
+    // ── Standard events ──────────────────────────────────────────────────────
     if (parsedJson?.event === "heartbeat") {
       const nextCount = parsedJson?.payload?.clients;
-      if (typeof nextCount === "number") {
-        pushClientCount(nextCount);
-      }
+      if (typeof nextCount === "number") pushClientCount(nextCount);
       const serverStartedAt = parsedJson?.payload?.serverStartedAt;
-      if (typeof serverStartedAt === "number") {
-        setWsServerStartedAt(serverStartedAt);
-      }
+      if (typeof serverStartedAt === "number") setWsServerStartedAt(serverStartedAt);
       const users = parsedJson?.payload?.users;
-      if (Array.isArray(users)) {
-        setWsClientList(normalizeUsers(users));
-      }
+      if (Array.isArray(users)) setWsClientList(normalizeUsers(users));
+
     } else if (parsedJson?.event === "welcome") {
       const nextId = parsedJson?.payload?.wsId;
-      if (typeof nextId === "number") {
-        setWsSelfId(nextId);
-      }
+      if (typeof nextId === "number") setWsSelfId(nextId);
+
     } else if (parsedJson?.event === "clients") {
       const nextCount = parsedJson?.payload?.count;
-      if (typeof nextCount === "number") {
-        pushClientCount(nextCount);
-      }
+      if (typeof nextCount === "number") pushClientCount(nextCount);
       const users = parsedJson?.payload?.users;
-      if (Array.isArray(users)) {
-        setWsClientList(normalizeUsers(users));
-      }
-    }
+      if (Array.isArray(users)) setWsClientList(normalizeUsers(users));
 
+    } 
+    // else if (parsedJson?.event === "ngnt") {
+
+    //   const payload = parsedJson.payload as Record<string, any>;
+    //   const pads = configSubjectGet().getValue()?.config?.environment?.histogramPads ?? [];
+
+    //   const payloadEntries = Object.entries(payload);
+
+    //   payloadEntries.forEach(([commandKey, value]: [string, any]) => {
+    //     const pad = pads.find((p: any) => p.id === commandKey) ?? pads[0];
+    //     if (!pad) return;
+
+    //     // ── KEY FIX: unwrap TList → single histogram object ──────────────────
+    //     // Server sends: { obj: { _typename: "TList", arr: [TH2D] } }
+    //     // HistogramJsrootClass expects the TH2D directly, not the TList wrapper.
+    //     let obj = value?.obj ?? value;
+    //     if (obj?._typename === "TList" && Array.isArray(obj.arr) && obj.arr.length > 0) {
+    //       console.log("%c[WS:ngnt]", "color:#a78bfa;font-weight:bold",
+    //         `unwrapping TList → ${obj.arr[0]?._typename}`);
+    //       obj = obj.arr[0];
+    //     }
+
+    //     const histoData = {
+    //       id: pad.id,
+    //       obj,
+    //       opts: value?.opts ?? { render: "jsroot" },
+    //     };
+
+    //     console.log("%c[WS:ngnt]", "color:#a78bfa;font-weight:bold",
+    //       `pushing id="${pad.id}" _typename="${obj?._typename}"`, histoData);
+
+    //     try {
+    //       histogramSubjectGet().next(histoData);
+    //     } catch (e) {
+    //       console.error("[WS:ngnt] histogramSubjectGet().next() failed:", e);
+    //     }
+    //   });
+    // }
+
+    // ── Workspace schema update ───────────────────────────────────────────────
     let newSchema = null;
-
-    // Try different schema paths
     if (parsedJson?.payload?.workspace?.schema) {
       newSchema = parsedJson.payload.workspace.schema;
     } else if (parsedJson?.workspace?.schema) {
@@ -385,9 +414,7 @@ export function NdmspcNgntApp() {
     }
 
     if (newSchema) {
-      // Prefer the workspace that was run; otherwise use the active workspace
       const targetWorkspace = runWorkspaceRef.current || activeWorkspace;
-
       if (targetWorkspace && targetWorkspace.id !== "loader") {
         const updatedWorkspace = {
           ...targetWorkspace,
@@ -396,19 +423,14 @@ export function NdmspcNgntApp() {
             ...newSchema.properties
           }
         };
-
-        // Update in store and initialize liveConfigs with new schema defaults
         updateWorkspace(targetWorkspace.id, updatedWorkspace);
-
-        // Also update active workspace in UI with the latest from the store (to avoid stale reference)
         const freshWorkspace = workspaces.find(ws => ws.id === targetWorkspace.id) || updatedWorkspace;
         setActiveWorkspace({ ...freshWorkspace });
-
-        // Clear the tracked workspace
         runWorkspaceRef.current = null;
       }
     }
-  }, [activeWorkspace, pushClientCount, updateWorkspace]);
+  }, [activeWorkspace, pushClientCount, updateWorkspace, workspaces]);
+
 
   // Register WebSocket listener with connection callbacks
   useNdmspcWebsocket(handleWebsocketMessage, null, {
@@ -870,8 +892,6 @@ export function NdmspcNgntApp() {
           setUrl={setUrl}
           isLoading={isLoading}
           error={error}
-          isSpatialMode={isSpatialMode}
-          setIsSpatialMode={setIsSpatialMode}
           handleResetHistory={handleResetHistory}
           handleApiFetch={handleApiFetch}
         />
@@ -932,8 +952,14 @@ export function NdmspcNgntApp() {
           handleConnectionClosed={handleConnectionClosed}
           isSpatialMode={isSpatialMode}
           setIsSpatialMode={setIsSpatialMode}
+          url={url}
+          setUrl={setUrl}
+          isLoading={isLoading}
+          error={error}
         />
       )}
     </div>
   );
 }
+
+export default NdmspcNgntApp

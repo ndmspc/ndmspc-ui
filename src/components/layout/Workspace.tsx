@@ -1,9 +1,11 @@
 
 import { useState, useEffect } from "react";
-import { Layout, Code2, Radio } from "lucide-react";
+import {Layout, Code2, Radio, LucideBox} from "lucide-react";
 import { DataStreamViewer } from "../workspace/DataStreamViewer";
 import { Viewport } from "../workspace/Viewport";
 import { useStore } from "../../store/useStore";
+import {Canvas} from "@react-three/fiber";
+import {Scene} from "@/components/visualization/Scene.tsx";
 
 interface WorkspaceProps {
   liveJson: any;
@@ -13,15 +15,17 @@ interface WorkspaceProps {
   onConnectionEstablished?: () => void;
   onConnectionFailed?: (error: any) => void;
   onConnectionClosed?: () => void;
+  sceneProps?: Record<string, any>;
 }
 
-export function Workspace({ 
-  liveJson, 
+export function Workspace({
+  liveJson,
   workspaceId = "default",
   onHeartbeat,
   onConnectionEstablished,
   onConnectionFailed,
   onConnectionClosed,
+  sceneProps,
 }: WorkspaceProps) {
   const workspaces = useStore((state: any) => state.workspaces);
   const updateViewportLayout = useStore((state: any) => state.updateViewportLayout);
@@ -51,19 +55,19 @@ export function Workspace({
     setGridRows(newValue);
     updateViewportLayout(workspaceId, newValue, gridCols);
   };
-  
+
   const handleRowsDecrease = () => {
     const newValue = Math.max(gridRows - 1, 1);
     setGridRows(newValue);
     updateViewportLayout(workspaceId, newValue, gridCols);
   };
-  
+
   const handleColsIncrease = () => {
     const newValue = Math.min(gridCols + 1, 5);
     setGridCols(newValue);
     updateViewportLayout(workspaceId, gridRows, newValue);
   };
-  
+
   const handleColsDecrease = () => {
     const newValue = Math.max(gridCols - 1, 1);
     setGridCols(newValue);
@@ -81,6 +85,15 @@ export function Workspace({
             }`}
           >
             <Layout className="h-3 w-3 md:h-3.5 md:w-3.5" /> <span className="hidden sm:inline">Viewport</span><span className="sm:hidden">View</span>
+          </button>
+          <button
+            onClick={() => setActiveTab("spatial")}
+            className={`inline-flex items-center justify-center whitespace-nowrap rounded-sm px-2 md:px-4 h-6 md:h-7 gap-1 md:gap-2 text-[10px] md:text-xs font-bold uppercase ring-offset-background transition-all ${
+              activeTab === "spatial" ? "bg-background text-foreground shadow-sm" : ""
+            }`}
+          >
+            <LucideBox className="h-3 w-3 md:h-3.5 md:w-3.5" />
+            <span className="hidden sm:inline">3D</span>
           </button>
           <button
             onClick={() => setActiveTab("stream")}
@@ -122,8 +135,8 @@ export function Workspace({
       </div>
 
       <div className={`flex-1 ${activeTab === "stream" ? "" : "hidden"}`}>
-        <DataStreamViewer 
-          onHeartbeat={onHeartbeat} 
+        <DataStreamViewer
+          onHeartbeat={onHeartbeat}
           onConnectionEstablished={onConnectionEstablished}
           onConnectionFailed={onConnectionFailed}
           onConnectionClosed={onConnectionClosed}
@@ -137,6 +150,28 @@ export function Workspace({
           </pre>
         </div>
       </div>
+      <div
+        className="flex-1 relative"
+        style={
+          activeTab !== "spatial"
+            ? { position: "absolute", width: 1, height: 1, overflow: "hidden", opacity: 0, pointerEvents: "none" }
+            : {}
+        }
+      >
+        <Canvas
+          frameloop="always"
+          gl={{ antialias: true, alpha: true }}
+          onCreated={({ gl }) => gl.setClearColor(0x000000, 0)}
+          camera={{ position: [5, 2, 5], fov: 45 }}
+          style={{ width: "100%", height: "100%" }}
+        >
+          <Scene
+            isSpatialMode={true}
+            {...sceneProps}
+          />
+        </Canvas>
+      </div>
+
     </div>
   );
 }

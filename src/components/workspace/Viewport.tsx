@@ -10,6 +10,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "../ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select";
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuTrigger } from "../ui/dropdown-menu";
 import { attachClickHandler, attachDblClickHandler, attachHoverHandler } from "./userHandlers";
+import { histogramSubjectGet } from '@ndmspc/ndmvr';
 
 interface ViewportProps {
   workspaceId: string;
@@ -535,6 +536,7 @@ export function Viewport({
     // Handle map object
     if (dynamicPayload?.map?.obj) {
       const objValue = dynamicPayload.map.obj;
+      console.log('[Viewport] Handling map object for pad:', mapPad, objValue);
       const jsrootString = typeof objValue === "string" ? objValue : JSON.stringify(objValue);
       if (jsrootString.trim().startsWith("{")) {
         const parsed = jsrootParse(jsrootString);
@@ -587,6 +589,12 @@ export function Viewport({
         } else {
           updatePadEntry(mapPad, parsed, drawOpts, normalizedHandlers);
         }
+        histogramSubjectGet().next({
+            id: 'pad1',
+            obj: parsed.arr[0],
+            opts: { render: "ndmvr" },
+        });
+        console.log('[Viewport] Histogram updated: ', parsed.arr[0]);
       }
     }
 

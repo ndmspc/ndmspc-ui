@@ -1,53 +1,70 @@
-import { useRef, useEffect } from "react";
+import { useRef, useEffect, useState } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
 import {
   PerspectiveCamera,
   Environment,
   ContactShadows,
-  Box,
 } from "@react-three/drei";
 import { useKeyboard } from "../../hooks/useKeyboard";
 import { SpatialInspector } from "../inspection/SpatialInspector";
 import { SpatialProgressDialog } from "../workspace/SpatialProgressDialog";
 import * as THREE from "three";
+import { configSubjectGet, NdmvrContent, store } from "@ndmspc/ndmvr";
+import { XR } from "@react-three/xr";
+
+const SLOG = (tag: string, ...args: any[]) =>
+  console.log(`%c[Scene:${tag}]`, "color:#f59e0b;font-weight:bold", ...args);
 
 export function Scene({
-  isSpatialMode,
-  isExpanded,
-  activeWorkspace,
-  liveJson,
-  onFormChange,
-  onFileUpload,
-  onUrlLoad,
-  url,
-  setUrl,
-  isLoading,
-  error,
-  onExport,
-  onRun,
-  onRenameWorkspace,
-  onDeleteWorkspace,
-  showProgress,
-  progressItems,
-  isExecuting,
-  autoCloseProgress,
-  selectedRequestKeys,
-  expandedRequestKeys,
-  onExecute,
-  onCloseProgress,
-  onToggleSelect,
-  onToggleExpand,
-  setAutoCloseProgress,
-  wsConnected = true,
-  onConnectWs,
-  handleApiFetch,
-  handleResetHistory
-}: any) {
+                        isSpatialMode,
+                        isExpanded,
+                        activeWorkspace,
+                        liveJson,
+                        onFormChange,
+                        onFileUpload,
+                        onUrlLoad,
+                        url,
+                        setUrl,
+                        isLoading,
+                        error,
+                        onExport,
+                        onRun,
+                        onRenameWorkspace,
+                        onDeleteWorkspace,
+                        showProgress,
+                        progressItems,
+                        isExecuting,
+                        autoCloseProgress,
+                        selectedRequestKeys,
+                        expandedRequestKeys,
+                        onExecute,
+                        onCloseProgress,
+                        onToggleSelect,
+                        onToggleExpand,
+                        setAutoCloseProgress,
+                        wsConnected = true,
+                        onConnectWs,
+                        handleApiFetch,
+                        handleResetHistory,
+                      }: any) {
   const { gl, invalidate } = useThree();
   const keys = useKeyboard();
-
   const rotation = useRef({ x: 0, y: 0 });
   const isDragging = useRef(false);
+
+  const [histogramIds, setHistogramIds] = useState<string[]>([]);
+
+  useEffect(() => {
+    const sub = configSubjectGet()
+      .getObservable()
+      .subscribe((c: any) => {
+        const pads = c?.config?.environment?.histogramPads ?? [];
+        const ids = pads.map((p: any) => p.id).filter(Boolean);
+        SLOG("config-pads", "raw pads:", pads, "→ ids:", ids);
+        setHistogramIds(ids);
+      });
+    return () => sub.unsubscribe();
+  }, []);
 
   useEffect(() => {
     invalidate();
@@ -60,12 +77,8 @@ export function Scene({
       if (!isDragging.current || !isSpatialMode) return;
       rotation.current.y -= e.movementX * 0.002;
       rotation.current.x -= e.movementY * 0.002;
-      rotation.current.x = Math.max(
-        -Math.PI / 2.1,
-        Math.min(Math.PI / 2.1, rotation.current.x)
-      );
+      rotation.current.x = Math.max(-Math.PI / 2.1, Math.min(Math.PI / 2.1, rotation.current.x));
     };
-
     gl.domElement.addEventListener("mousedown", handleMouseDown);
     window.addEventListener("mouseup", handleMouseUp);
     window.addEventListener("mousemove", handleMouseMove);
@@ -79,91 +92,78 @@ export function Scene({
   useFrame((state, delta) => {
     if (!isSpatialMode) return;
     state.camera.rotation.set(rotation.current.x, rotation.current.y, 0, "YXZ");
-
     const moveSpeed = 12 * delta;
     const { forward, backward, left, right, up, down } = keys;
-    const forwardVec = new THREE.Vector3(0, 0, -1).applyQuaternion(
-      state.camera.quaternion
-    );
-    const sideVec = new THREE.Vector3(1, 0, 0).applyQuaternion(
-      state.camera.quaternion
-    );
+    const forwardVec = new THREE.Vector3(0, 0, -1).applyQuaternion(state.camera.quaternion);
+    const sideVec = new THREE.Vector3(1, 0, 0).applyQuaternion(state.camera.quaternion);
     const worldUp = new THREE.Vector3(0, 1, 0);
-
-    if (forward) state.camera.position.addScaledVector(forwardVec, moveSpeed);
+    if (forward)  state.camera.position.addScaledVector(forwardVec, moveSpeed);
     if (backward) state.camera.position.addScaledVector(forwardVec, -moveSpeed);
-    if (left) state.camera.position.addScaledVector(sideVec, -moveSpeed);
-    if (right) state.camera.position.addScaledVector(sideVec, moveSpeed);
-    if (up) state.camera.position.addScaledVector(worldUp, moveSpeed);
-    if (down) state.camera.position.addScaledVector(worldUp, -moveSpeed);
+    if (left)     state.camera.position.addScaledVector(sideVec, -moveSpeed);
+    if (right)    state.camera.position.addScaledVector(sideVec, moveSpeed);
+    if (up)       state.camera.position.addScaledVector(worldUp, moveSpeed);
+    if (down)     state.camera.position.addScaledVector(worldUp, -moveSpeed);
   });
+
+  SLOG("render", `isSpatialMode=${isSpatialMode}  histogramIds=`, histogramIds);
 
   return (
     <>
-      {/* Move camera to be in front of the cube at [0, 0, 0] */}
       <PerspectiveCamera makeDefault position={[0, 2, 6]} lookAt={[0, 0, 0]} />
       <Environment preset="city" />
       <ambientLight intensity={0.5} />
       <pointLight position={[10, 10, 10]} intensity={1.5} />
-      {isSpatialMode && (
-        <>
-          {/* Center cube at [0, 0.75, 0] so it sits on the grid */}
-          <Box position={[0, 0.75, 0]} args={[1.5, 1.5, 1.5]}>
-            <meshStandardMaterial
-              color={liveJson?.renderer?.raytracing ? "#3b82f6" : "#71717a"}
-              metalness={0.6}
-              roughness={0.2}
-            />
-          </Box>
-          {isExpanded && (
-            <group position={[2.5, 1.5, 0]}>
-              <SpatialInspector
-                activeWorkspace={activeWorkspace}
-                onFormChange={onFormChange}
-                onFileUpload={onFileUpload}
-                onUrlLoad={onUrlLoad}
-                url={url}
-                setUrl={setUrl}
-                isLoading={isLoading}
-                error={error}
-                onExport={onExport}
-                onRun={onRun}
-                onRenameWorkspace={onRenameWorkspace}
-                onDeleteWorkspace={onDeleteWorkspace}
-                liveJson={liveJson}
-                wsConnected={wsConnected}
-                onConnectWs={onConnectWs}
-                onResetHistory={handleResetHistory}
-                onApiFetch={handleApiFetch}
+
+      <XR store={store}>
+        {isSpatialMode && (
+          <>
+            <NdmvrContent/>
+
+            {isExpanded && (
+              <group position={[2.5, 1.5, 0]}>
+                <SpatialInspector
+                  activeWorkspace={activeWorkspace}
+                  onFormChange={onFormChange}
+                  onFileUpload={onFileUpload}
+                  onUrlLoad={onUrlLoad}
+                  url={url}
+                  setUrl={setUrl}
+                  isLoading={isLoading}
+                  error={error}
+                  onExport={onExport}
+                  onRun={onRun}
+                  onRenameWorkspace={onRenameWorkspace}
+                  onDeleteWorkspace={onDeleteWorkspace}
+                  liveJson={liveJson}
+                  wsConnected={wsConnected}
+                  onConnectWs={onConnectWs}
+                  onResetHistory={handleResetHistory}
+                  onApiFetch={handleApiFetch}
+                />
+              </group>
+            )}
+
+            {showProgress && (
+              <SpatialProgressDialog
+                progressItems={progressItems}
+                isExecuting={isExecuting}
+                autoCloseProgress={autoCloseProgress}
+                selectedRequestKeys={selectedRequestKeys}
+                expandedRequestKeys={expandedRequestKeys}
+                onExecute={onExecute}
+                onClose={onCloseProgress}
+                onToggleSelect={onToggleSelect}
+                onToggleExpand={onToggleExpand}
+                setAutoCloseProgress={setAutoCloseProgress}
               />
-            </group>
-          )}
-          {showProgress && (
-            <SpatialProgressDialog
-              progressItems={progressItems}
-              isExecuting={isExecuting}
-              autoCloseProgress={autoCloseProgress}
-              selectedRequestKeys={selectedRequestKeys}
-              expandedRequestKeys={expandedRequestKeys}
-              onExecute={onExecute}
-              onClose={onCloseProgress}
-              onToggleSelect={onToggleSelect}
-              onToggleExpand={onToggleExpand}
-              setAutoCloseProgress={setAutoCloseProgress}
-            />
-          )}
-          <gridHelper
-            args={[40, 40, 0x888888, 0x444444]}
-            position={[0, 0, 0]}
-          />
-          <ContactShadows
-            position={[0, 0, 0]}
-            opacity={0.5}
-            scale={20}
-            blur={2.5}
-          />
-        </>
-      )}
+            )}
+
+            <gridHelper args={[40, 40, 0x888888, 0x444444]} position={[0, 0, 0]} />
+            <ContactShadows position={[0, 0, 0]} opacity={0.5} scale={20} blur={2.5} />
+          </>
+        )}
+      </XR>
     </>
   );
 }
+
