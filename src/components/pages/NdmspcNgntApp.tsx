@@ -638,11 +638,10 @@ function NdmspcNgntApp() {
             properties: {
               open: {
                 type: "object",
-                // description: "Open a file to get started. Example: NCustomization01Gaus.root",
                 properties: {
                   file: {
                     type: "string",
-                    default: "NCustomization01Gaus.root",
+                    default: "NNested01Gaus.root",
                   },
                 },
               },
