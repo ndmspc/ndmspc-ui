@@ -11,8 +11,9 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from ".
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuTrigger } from "../ui/dropdown-menu";
 import { attachClickHandler, attachDblClickHandler, attachHoverHandler } from "./userHandlers";
 import { Canvas } from '@react-three/fiber';
-import {Scene} from "@/components/visualization/Scene.tsx";
+import { Scene } from "@/components/visualization/Scene.tsx";
 import { histogramSubjectGet } from '@ndmspc/ndmvr';
+// import { histogramSubjectGet, configSubjectGet } from '@ndmspc/ndmvr';
 
 
 interface ViewportProps {
@@ -186,7 +187,7 @@ function ViewportPad({ padId, entry, forceRemount, workspaceId, sceneProps }: Vi
   function handle3D(index: number, item: any) {
     setTab3DMode(prev => {
       console.log(prev);
-      const newMode = {...prev, [index]: !prev[index]};
+      const newMode = { ...prev, [index]: !prev[index] };
 
       if (!newMode[index]) {
         const container = tabRefs.current.get(index) ?? null;
@@ -246,25 +247,25 @@ function ViewportPad({ padId, entry, forceRemount, workspaceId, sceneProps }: Vi
             {arrayItems.map((item: any, index: number) => {
               const is3D = item.obj3d !== undefined;
               return (
-              <TabsContent
-                key={`${padId}-content-${index}`}
-                value={`tab-${padId}-${index}`}
-                className="flex-1 mt-0 outline-none relative"
-              >
-                {is3D && (
-                   <Button
-                    variant="ghost"
-                    size="icon"
-                    onClick={() => {
-                      handle3D(index, item);
-                    }}
-                    disabled={!entry}
-                    className="absolute top-[0px] right-[5px] z-[1000] h-6 w-6 opacity-50 hover:opacity-100 disabled:opacity-20"
-                    title="Change mode"
+                <TabsContent
+                  key={`${padId}-content-${index}`}
+                  value={`tab-${padId}-${index}`}
+                  className="flex-1 mt-0 outline-none relative"
+                >
+                  {is3D && (
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      onClick={() => {
+                        handle3D(index, item);
+                      }}
+                      disabled={!entry}
+                      className="absolute top-[0px] right-[5px] z-[1000] h-6 w-6 opacity-50 hover:opacity-100 disabled:opacity-20"
+                      title="Change mode"
                     >
                       {tab3DMode[index] ? '2D' : '3D'}
                     </Button>
-                )}
+                  )}
 
                   {tab3DMode[index]
                     ? (
@@ -284,20 +285,20 @@ function ViewportPad({ padId, entry, forceRemount, workspaceId, sceneProps }: Vi
                     )
                     : (
                       <div
-                    ref={(node) => {
-                      const htmlNode = node as (HTMLDivElement & { __lastDrawnObj?: any }) | null;
-                      if (htmlNode) {
-                        tabRefs.current.set(index, htmlNode);
-                        if (!htmlNode.__lastDrawnObj || htmlNode.__lastDrawnObj !== item) {
-                          drawWithHandler(htmlNode, item, entry?.opts ?? "", item.handlers);
-                          htmlNode.__lastDrawnObj = item;
-                        }
-                      } else {
-                        tabRefs.current.delete(index);
-                      }
-                    }}
-                    className="w-full h-full"
-                  />
+                        ref={(node) => {
+                          const htmlNode = node as (HTMLDivElement & { __lastDrawnObj?: any }) | null;
+                          if (htmlNode) {
+                            tabRefs.current.set(index, htmlNode);
+                            if (!htmlNode.__lastDrawnObj || htmlNode.__lastDrawnObj !== item) {
+                              drawWithHandler(htmlNode, item, entry?.opts ?? "", item.handlers);
+                              htmlNode.__lastDrawnObj = item;
+                            }
+                          } else {
+                            tabRefs.current.delete(index);
+                          }
+                        }}
+                        className="w-full h-full"
+                      />
                     )
                   }
 
@@ -338,59 +339,60 @@ function ViewportPad({ padId, entry, forceRemount, workspaceId, sceneProps }: Vi
                 {arrayItems.map((item: any, index: number) => {
                   const is3D = item.obj3d !== undefined;
                   return (
-                  <TabsContent
-                    key={`${padId}-max-content-${index}`}
-                    value={`tab-${padId}-${index}`}
-                    className="flex-1 mt-0 outline-none relative"
-                  >
-                    {is3D && (
-                     <Button
-                      variant="ghost"
-                      size="icon"
-                      onClick={() => {
-                        handle3D(index, item);
-                      }}
-                      disabled={!entry}
-                      className="absolute top-[0px] right-[5px] z-[1000] h-6 w-6 opacity-50 hover:opacity-100 disabled:opacity-20"
-                      title="Change mode"
-                      >
-                        {tab3DMode[index] ? '2D' : '3D'}
-                      </Button>
-                )}
-                    {tab3DMode[index]
-                      ? (
-                        // <Canvas
-                        //   frameloop="always"
-                        //   gl={{ antialias: true, alpha: true }}
-                        //   onCreated={({ gl }) => gl.setClearColor(0x000000, 0)}
-                        //   camera={{ position: [5, 2, 5], fov: 45 }}
-                        //   style={{ width: "100%", height: "100%" }}
-                        // >
-                        //   <Scene
-                        //     isSpatialMode={true}
-                        //     {...sceneProps}
-                        //   />
-                        // </Canvas>
-                        <></>
-                      )
-                      : (
-                    <div
-                      ref={(node) => {
-                        if (isMaximized && node) {
-                          maximizedTabRefs.current.set(index, node);
-                        } else if (isMaximized) {
-                          maximizedTabRefs.current.delete(index);
-                        }
-                      }}
-                      className="w-full h-full"
-                    />)}
-                    {isLoading && (
-                      <div className="absolute inset-0 flex items-center justify-center bg-background/80 backdrop-blur-sm">
-                        <Loader2 className="h-8 w-8 animate-spin text-primary" />
-                      </div>
-                    )}
-                  </TabsContent>
-                )})}
+                    <TabsContent
+                      key={`${padId}-max-content-${index}`}
+                      value={`tab-${padId}-${index}`}
+                      className="flex-1 mt-0 outline-none relative"
+                    >
+                      {is3D && (
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          onClick={() => {
+                            handle3D(index, item);
+                          }}
+                          disabled={!entry}
+                          className="absolute top-[0px] right-[5px] z-[1000] h-6 w-6 opacity-50 hover:opacity-100 disabled:opacity-20"
+                          title="Change mode"
+                        >
+                          {tab3DMode[index] ? '2D' : '3D'}
+                        </Button>
+                      )}
+                      {tab3DMode[index]
+                        ? (
+                          // <Canvas
+                          //   frameloop="always"
+                          //   gl={{ antialias: true, alpha: true }}
+                          //   onCreated={({ gl }) => gl.setClearColor(0x000000, 0)}
+                          //   camera={{ position: [5, 2, 5], fov: 45 }}
+                          //   style={{ width: "100%", height: "100%" }}
+                          // >
+                          //   <Scene
+                          //     isSpatialMode={true}
+                          //     {...sceneProps}
+                          //   />
+                          // </Canvas>
+                          <></>
+                        )
+                        : (
+                          <div
+                            ref={(node) => {
+                              if (isMaximized && node) {
+                                maximizedTabRefs.current.set(index, node);
+                              } else if (isMaximized) {
+                                maximizedTabRefs.current.delete(index);
+                              }
+                            }}
+                            className="w-full h-full"
+                          />)}
+                      {isLoading && (
+                        <div className="absolute inset-0 flex items-center justify-center bg-background/80 backdrop-blur-sm">
+                          <Loader2 className="h-8 w-8 animate-spin text-primary" />
+                        </div>
+                      )}
+                    </TabsContent>
+                  )
+                })}
               </Tabs>
             </div>
           </DialogContent>
@@ -427,8 +429,8 @@ function ViewportPad({ padId, entry, forceRemount, workspaceId, sceneProps }: Vi
             disabled={!entry}
             className="h-6 w-6 opacity-50 hover:opacity-100 disabled:opacity-20"
             title="Clear"
-            >
-              <Trash2 className="h-3 w-3" />
+          >
+            <Trash2 className="h-3 w-3" />
           </Button>
         </div>
         <div ref={singleRef} className="w-full h-full" />
@@ -649,6 +651,30 @@ export function Viewport({
         if (typeof objValue.drawOpts === "string") {
           drawOpts = objValue.drawOpts;
         }
+
+        if (parsed?.nested) {
+          console.log('[Viewport] Sending nexted to ndmvr histogramSubjectGet(): ', parsed?.nested);
+          histogramSubjectGet().next({
+            id: 'pad1',
+            obj: parsed?.nested,
+            opts: { render: "ndmvr" },
+          });
+          // config subject : https://ndmspc.gitlab.io/ndmvr-core/docs/components/communication/config-subject/
+          // configSubjectGet().next({
+          //   config: {
+          //     histogram: {
+          //       scale: {
+          //         default: [{
+          //           min: 0.9,
+          //           max: 1
+          //         }]
+          //       }
+          //     }
+          //   }
+          // });
+        }
+
+
         // Fix: handle appendToTab for map
         if (dynamicPayload.map.appendToTab) {
           // If the parsed object is a TList, append all its arr items
@@ -690,14 +716,7 @@ export function Viewport({
         } else {
           updatePadEntry(mapPad, parsed, drawOpts, normalizedHandlers);
         }
-        if(parsed?.nested) {
-          histogramSubjectGet().next({
-              id: 'pad1',
-              obj: parsed?.nested,
-              opts: { render: "ndmvr" },
-          });
-          console.log('[Viewport] Histogram updated: ', parsed.arr[0].obj3d);
-        }
+
       }
     }
 
