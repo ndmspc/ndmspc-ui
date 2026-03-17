@@ -1,4 +1,4 @@
-import { useRef, useEffect, useState } from "react";
+import { useRef, useEffect } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
 import {
   PerspectiveCamera,
@@ -53,7 +53,7 @@ export function Scene({
   const isDragging = useRef(false);
   const xrStore = createXRStore();
 
-  const [histogramIds, setHistogramIds] = useState<string[]>([]);
+  // const [histogramIds, setHistogramIds] = useState<string[]>([]);
 
   useEffect(() => {
     const sub = configSubjectGet()
@@ -62,7 +62,7 @@ export function Scene({
         const pads = c?.config?.environment?.histogramPads ?? [];
         const ids = pads.map((p: any) => p.id).filter(Boolean);
         SLOG("config-pads", "raw pads:", pads, "→ ids:", ids);
-        setHistogramIds(ids);
+        // setHistogramIds(ids);
       });
     return () => sub.unsubscribe();
   }, []);
@@ -113,7 +113,7 @@ export function Scene({
     if (down)     camera.position.addScaledVector(worldUp, -moveSpeed);
   });
 
-  SLOG("render", `isSpatialMode=${isSpatialMode}  histogramIds=`, histogramIds);
+  // SLOG("render", `isSpatialMode=${isSpatialMode}  histogramIds=`, histogramIds);
 
   return (
     <>

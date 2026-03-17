@@ -110,10 +110,15 @@ export default function HistogramViewer({ id, position = [0, 0, 0] }: HistogramV
               if (nestedHistogram.current) {
                 nestedHistogram.current.updateHistogram(histo);
               } else {
-                const painter = new THnPainter(histo, id, histo?.opts);
-                nestedHistogram.current = painter;
-                setNestedMesh(() => painter.mesh);
-                setWireframeObj(() => painter.wireframe?.wireframe ?? null);
+                // Defensive: only construct if histo and histo.obj are defined
+                if (histo && histo.obj) {
+                  const painter = new THnPainter(histo, id, histo?.opts);
+                  nestedHistogram.current = painter;
+                  setNestedMesh(() => painter.mesh);
+                  setWireframeObj(() => painter.wireframe?.wireframe ?? null);
+                } else {
+                  console.warn("THnPainter: histo or histo.obj is undefined", histo);
+                }
               }
             }
           } catch (e) { /* empty */ }
