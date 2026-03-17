@@ -9,8 +9,8 @@ import { useKeyboard } from "../../hooks/useKeyboard";
 import { SpatialInspector } from "../inspection/SpatialInspector";
 import { SpatialProgressDialog } from "../workspace/SpatialProgressDialog";
 import * as THREE from "three";
-import { Menu, BinInfo, configSubjectGet, NdmvrContent, store } from "@ndmspc/ndmvr";
-import { XR } from "@react-three/xr";
+import { Menu, BinInfo, configSubjectGet, NdmvrContent, DrawOptions } from "@ndmspc/ndmvr";
+import { createXRStore, XR } from "@react-three/xr";
 
 const SLOG = (tag: string, ...args: any[]) =>
   console.log(`%c[Scene:${tag}]`, "color:#f59e0b;font-weight:bold", ...args);
@@ -51,6 +51,7 @@ export function Scene({
   const keys = useKeyboard();
   const rotation = useRef({ x: 0, y: 0 });
   const isDragging = useRef(false);
+  const xrStore = createXRStore();
 
   const [histogramIds, setHistogramIds] = useState<string[]>([]);
 
@@ -88,43 +89,50 @@ export function Scene({
       window.removeEventListener("mousemove", handleMouseMove);
     };
   }, [gl, isSpatialMode]);
+  const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
 
-  useFrame((state, delta) => {
-    if (!isSpatialMode) return;
-    state.camera.rotation.set(rotation.current.x, rotation.current.y, 0, "YXZ");
+  useFrame((_, delta) => {
+    if (!isSpatialMode || !cameraRef.current) return;
+
+    const camera = cameraRef.current;
+
+    camera.rotation.set(rotation.current.x, rotation.current.y, 0, "YXZ");
+
     const moveSpeed = 12 * delta;
     const { forward, backward, left, right, up, down } = keys;
-    const forwardVec = new THREE.Vector3(0, 0, -1).applyQuaternion(state.camera.quaternion);
-    const sideVec = new THREE.Vector3(1, 0, 0).applyQuaternion(state.camera.quaternion);
+
+    const forwardVec = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
+    const sideVec = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion);
     const worldUp = new THREE.Vector3(0, 1, 0);
-    if (forward)  state.camera.position.addScaledVector(forwardVec, moveSpeed);
-    if (backward) state.camera.position.addScaledVector(forwardVec, -moveSpeed);
-    if (left)     state.camera.position.addScaledVector(sideVec, -moveSpeed);
-    if (right)    state.camera.position.addScaledVector(sideVec, moveSpeed);
-    if (up)       state.camera.position.addScaledVector(worldUp, moveSpeed);
-    if (down)     state.camera.position.addScaledVector(worldUp, -moveSpeed);
+
+    if (forward)  camera.position.addScaledVector(forwardVec, moveSpeed);
+    if (backward) camera.position.addScaledVector(forwardVec, -moveSpeed);
+    if (left)     camera.position.addScaledVector(sideVec, -moveSpeed);
+    if (right)    camera.position.addScaledVector(sideVec, moveSpeed);
+    if (up)       camera.position.addScaledVector(worldUp, moveSpeed);
+    if (down)     camera.position.addScaledVector(worldUp, -moveSpeed);
   });
 
   SLOG("render", `isSpatialMode=${isSpatialMode}  histogramIds=`, histogramIds);
 
   return (
     <>
-      <PerspectiveCamera makeDefault position={[0, 2, 6]} lookAt={[0, 0, 0]} />
+      <PerspectiveCamera ref={cameraRef} makeDefault position={[0, 2, 6]} lookAt={[0, 0, 0]} />
       <Environment preset="city" />
       <ambientLight intensity={0.5} />
       <pointLight position={[10, 10, 10]} intensity={1.5} />
 
-      <XR store={store}>
+      <XR store={xrStore}>
         {isSpatialMode && (
           <>
-            <NdmvrContent> 
+            <NdmvrContent>
               <Menu defaultOpen={false} scale={0.06} offset={{ x: 0, y: 0, z: -0.5 }}>
                 <BinInfo/>
                 {/* <Demo />
                 <HttpConnectionMenu />
-                <WsConnectionMenu />
+                <WsConnectionMenu /> */}
                 <DrawOptions />
-                <SettingsPanel />
+                {/* <SettingsPanel />
                 <HelperTips /> */}
               </Menu>
             </NdmvrContent>

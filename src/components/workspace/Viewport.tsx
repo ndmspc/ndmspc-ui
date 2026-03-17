@@ -10,7 +10,10 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "../ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select";
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuTrigger } from "../ui/dropdown-menu";
 import { attachClickHandler, attachDblClickHandler, attachHoverHandler } from "./userHandlers";
+import { Canvas } from '@react-three/fiber';
+import {Scene} from "@/components/visualization/Scene.tsx";
 import { histogramSubjectGet } from '@ndmspc/ndmvr';
+
 
 interface ViewportProps {
   workspaceId: string;
@@ -25,6 +28,7 @@ interface ViewportProps {
   onColsDecrease: () => void;
   onMaxPadsChange: (value: number) => void;
   padTabs: any;
+  sceneProps?: Record<string, any>;
 }
 
 interface ViewportPadProps {
@@ -32,21 +36,33 @@ interface ViewportPadProps {
   entry?: { obj: any; opts: string; handlers?: { click?: any; dbclick?: any; dblclick?: any; hover?: any } };
   forceRemount?: string;
   workspaceId?: string;
+  sceneProps?: Record<string, any>;
 }
 
 // Move this outside ViewportPad so it persists across remounts
 
 
-function ViewportPad({ padId, entry, forceRemount, workspaceId }: ViewportPadProps) {
+function ViewportPad({ padId, entry, forceRemount, workspaceId, sceneProps }: ViewportPadProps) {
   const updateViewportPadTab = useStore((state) => state.updateViewportPadTab);
   const workspace = useStore((state) => state.workspaces.find(ws => ws.id === workspaceId));
   const viewportPadTabs = workspace?.metadata?.viewport?.padTabs || {};
   const singleRef = useRef<HTMLDivElement | null>(null);
   const tabRefs = useRef<Map<number, HTMLDivElement | null>>(new Map());
-  const arrayItems = useMemo(() => entry?.obj?.arr ?? null, [entry]);
+  const arrayItems = useMemo(() => {
+    const obj = entry?.obj;
+    if (!obj?.arr) return [];
+
+    if (obj.nested !== undefined && obj.arr[0]) {
+      const arr = [...obj.arr];
+      arr[0] = { ...arr[0], obj3d: obj.nested };
+      return arr;
+    }
+    return obj.arr;
+  }, [entry]);
   const [activeTab, setActiveTab] = useState<string>(() => {
     return viewportPadTabs[padId] || `tab-${padId}-0`;
   });
+  const [tab3DMode, setTab3DMode] = useState<Record<number, boolean>>({});
 
   // Use ResizeObserver to redraw JSROOT when tab content size changes
   const resizeObservers = useRef<Map<number, ResizeObserver>>(new Map());
@@ -63,7 +79,7 @@ function ViewportPad({ padId, entry, forceRemount, workspaceId }: ViewportPadPro
       }
       const observer = new ResizeObserver((entries) => {
         for (const entryObs of entries) {
-          if (entryObs.contentRect.width > 0 && entryObs.contentRect.height > 0) {
+          if (entryObs.contentRect.width > 0 && entryObs.contentRect.height > 0 && !tab3DMode[index]) {
             drawWithHandler(container, item, entry.opts, item?.handlers);
           }
         }
@@ -167,6 +183,19 @@ function ViewportPad({ padId, entry, forceRemount, workspaceId }: ViewportPadPro
 
   // ...existing code...
 
+  function handle3D(index: number, item: any) {
+    setTab3DMode(prev => {
+      console.log(prev);
+      const newMode = {...prev, [index]: !prev[index]};
+
+      if (!newMode[index]) {
+        const container = tabRefs.current.get(index) ?? null;
+        drawWithHandler(container, item, entry?.opts ?? "", item.handlers);
+      }
+      return newMode;
+    });
+  }
+
   if (arrayItems?.length) {
     return (
       <>
@@ -214,34 +243,72 @@ function ViewportPad({ padId, entry, forceRemount, workspaceId }: ViewportPadPro
                 </TabsTrigger>
               ))}
             </TabsList>
-            {arrayItems.map((item: any, index: number) => (
+            {arrayItems.map((item: any, index: number) => {
+              const is3D = item.obj3d !== undefined;
+              return (
               <TabsContent
                 key={`${padId}-content-${index}`}
                 value={`tab-${padId}-${index}`}
                 className="flex-1 mt-0 outline-none relative"
               >
-                <div
-                  ref={(node) => {
-                    const htmlNode = node as (HTMLDivElement & { __lastDrawnObj?: any }) | null;
-                    if (htmlNode) {
-                      tabRefs.current.set(index, htmlNode);
-                      if (!htmlNode.__lastDrawnObj || htmlNode.__lastDrawnObj !== item) {
-                        drawWithHandler(htmlNode, item, entry?.opts ?? "", item.handlers);
-                        htmlNode.__lastDrawnObj = item;
-                      }
-                    } else {
-                      tabRefs.current.delete(index);
-                    }
-                  }}
-                  className="w-full h-full"
-                />
-                {isLoading && (
-                  <div className="absolute inset-0 flex items-center justify-center bg-background/80 backdrop-blur-sm">
-                    <Loader2 className="h-6 w-6 animate-spin text-primary" />
-                  </div>
+                {is3D && (
+                   <Button
+                    variant="ghost"
+                    size="icon"
+                    onClick={() => {
+                      handle3D(index, item);
+                    }}
+                    disabled={!entry}
+                    className="absolute top-[0px] right-[5px] z-[1000] h-6 w-6 opacity-50 hover:opacity-100 disabled:opacity-20"
+                    title="Change mode"
+                    >
+                      {tab3DMode[index] ? '2D' : '3D'}
+                    </Button>
                 )}
-              </TabsContent>
-            ))}
+
+                  {tab3DMode[index]
+                    ? (
+                      <Canvas
+                        frameloop="always"
+                        gl={{ antialias: true, alpha: true }}
+                        onCreated={({ gl }) => gl.setClearColor(0x000000, 0)}
+                        camera={{ position: [5, 2, 5], fov: 45 }}
+                        style={{ width: "100%", height: "100%" }}
+                      >
+                        <Scene
+                          isSpatialMode={true}
+                          {...sceneProps}
+                        />
+                      </Canvas>
+
+                    )
+                    : (
+                      <div
+                    ref={(node) => {
+                      const htmlNode = node as (HTMLDivElement & { __lastDrawnObj?: any }) | null;
+                      if (htmlNode) {
+                        tabRefs.current.set(index, htmlNode);
+                        if (!htmlNode.__lastDrawnObj || htmlNode.__lastDrawnObj !== item) {
+                          drawWithHandler(htmlNode, item, entry?.opts ?? "", item.handlers);
+                          htmlNode.__lastDrawnObj = item;
+                        }
+                      } else {
+                        tabRefs.current.delete(index);
+                      }
+                    }}
+                    className="w-full h-full"
+                  />
+                    )
+                  }
+
+                  {isLoading && (
+                    <div className="absolute inset-0 flex items-center justify-center bg-background/80 backdrop-blur-sm">
+                      <Loader2 className="h-6 w-6 animate-spin text-primary" />
+                    </div>
+                  )}
+                </TabsContent>
+              )
+            })}
           </Tabs>
           {!entry && (
             <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
@@ -268,12 +335,45 @@ function ViewportPad({ padId, entry, forceRemount, workspaceId }: ViewportPadPro
                     </TabsTrigger>
                   ))}
                 </TabsList>
-                {arrayItems.map((_: any, index: number) => (
+                {arrayItems.map((item: any, index: number) => {
+                  const is3D = item.obj3d !== undefined;
+                  return (
                   <TabsContent
                     key={`${padId}-max-content-${index}`}
                     value={`tab-${padId}-${index}`}
                     className="flex-1 mt-0 outline-none relative"
                   >
+                    {is3D && (
+                     <Button
+                      variant="ghost"
+                      size="icon"
+                      onClick={() => {
+                        handle3D(index, item);
+                      }}
+                      disabled={!entry}
+                      className="absolute top-[0px] right-[5px] z-[1000] h-6 w-6 opacity-50 hover:opacity-100 disabled:opacity-20"
+                      title="Change mode"
+                      >
+                        {tab3DMode[index] ? '2D' : '3D'}
+                      </Button>
+                )}
+                    {tab3DMode[index]
+                      ? (
+                        // <Canvas
+                        //   frameloop="always"
+                        //   gl={{ antialias: true, alpha: true }}
+                        //   onCreated={({ gl }) => gl.setClearColor(0x000000, 0)}
+                        //   camera={{ position: [5, 2, 5], fov: 45 }}
+                        //   style={{ width: "100%", height: "100%" }}
+                        // >
+                        //   <Scene
+                        //     isSpatialMode={true}
+                        //     {...sceneProps}
+                        //   />
+                        // </Canvas>
+                        <></>
+                      )
+                      : (
                     <div
                       ref={(node) => {
                         if (isMaximized && node) {
@@ -283,14 +383,14 @@ function ViewportPad({ padId, entry, forceRemount, workspaceId }: ViewportPadPro
                         }
                       }}
                       className="w-full h-full"
-                    />
+                    />)}
                     {isLoading && (
                       <div className="absolute inset-0 flex items-center justify-center bg-background/80 backdrop-blur-sm">
                         <Loader2 className="h-8 w-8 animate-spin text-primary" />
                       </div>
                     )}
                   </TabsContent>
-                ))}
+                )})}
               </Tabs>
             </div>
           </DialogContent>
@@ -368,6 +468,7 @@ export function Viewport({
   onColsIncrease,
   onColsDecrease,
   onMaxPadsChange,
+  sceneProps
 }: ViewportProps) {
   const padsPerPage = gridRows * gridCols;
   const [page, setPage] = useState(0);
@@ -589,12 +690,14 @@ export function Viewport({
         } else {
           updatePadEntry(mapPad, parsed, drawOpts, normalizedHandlers);
         }
-        histogramSubjectGet().next({
-            id: 'pad1',
-            obj: parsed.arr[0],
-            opts: { render: "ndmvr" },
-        });
-        console.log('[Viewport] Histogram updated: ', parsed.arr[0]);
+        if(parsed?.nested) {
+          histogramSubjectGet().next({
+              id: 'pad1',
+              obj: parsed?.nested,
+              opts: { render: "ndmvr" },
+          });
+          console.log('[Viewport] Histogram updated: ', parsed.arr[0].obj3d);
+        }
       }
     }
 
@@ -1023,6 +1126,7 @@ export function Viewport({
             entry={padEntries[padId]}
             forceRemount={`${gridRows}-${gridCols}-${resizeKey}`}
             workspaceId={workspaceId}
+            sceneProps={sceneProps}
           />
         ))}
       </div>
