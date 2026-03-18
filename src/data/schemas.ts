@@ -36,31 +36,34 @@ export const DEFAULT_SCHEMAS = [
     id: "ngnt_default",
     title: "NGn_Workspace",
     type: "object",
-    properties: {
-      open: {
-        type: "object",
-        properties: {
-          file: {
-            type: "string",
-            default: "NCustomization01Gaus.root"
-          }
-        }
-      },
-      reshape: {
-        type: "object",
-        properties: {
-          levels: {
-          type: "array",
-            description: "A nested array of integers representing levels.",
-            default: [[0, 1]],
-            items: {
-              type: "array",
-              items: {
-                type: "integer"
-              }
+    inspector: {
+      group: "ngnt",
+      properties: {
+        open: {
+          type: "object",
+          properties: {
+            file: {
+              type: "string",
+              default: "NCustomization01Gaus.root"
             }
           }
-        }      }
+        },
+        reshape: {
+          type: "object",
+          properties: {
+            levels: {
+            type: "array",
+              description: "A nested array of integers representing levels.",
+              default: [[0, 1]],
+              items: {
+                type: "array",
+                items: {
+                  type: "integer"
+                }
+              }
+            }
+          }      }
+      },
     },
     metadata: {
       viewport: {

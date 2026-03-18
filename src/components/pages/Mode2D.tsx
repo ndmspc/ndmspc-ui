@@ -211,7 +211,7 @@ export default function Mode2D({
                         )}
                       </div>
                       <div className="flex-1 min-w-0">
-                        <p className="text-sm text-foreground">/api/{item.key}</p>
+                        <p className="text-sm text-foreground">/api/{activeWorkspace?.inspector?.group ? `${activeWorkspace.inspector.group}/` : ''}{item.key}</p>
                         {item.message && (
                           <p className="text-xs text-muted-foreground">{item.message}</p>
                         )}

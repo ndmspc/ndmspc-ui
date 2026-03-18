@@ -418,9 +418,13 @@ function NdmspcNgntApp() {
       if (targetWorkspace && targetWorkspace.id !== "loader") {
         const updatedWorkspace = {
           ...targetWorkspace,
-          properties: {
-            ...targetWorkspace.properties,
-            ...newSchema.properties
+          inspector: {
+            ...targetWorkspace.inspector,
+            ...(newSchema.group ? { group: newSchema.group } : {}),
+            properties: {
+              ...targetWorkspace.inspector?.properties,
+              ...newSchema.properties
+            }
           }
         };
         updateWorkspace(targetWorkspace.id, updatedWorkspace);
@@ -461,12 +465,15 @@ function NdmspcNgntApp() {
   };
 
   const handleDeleteProperty = async (key: string) => {
-    console.log(`[DELETE] ${apiUrl}/${key}`);
+    const group = activeWorkspace?.inspector?.group || "";
+    const prefix = group ? `${group}/` : "";
+    const fullPath = `${prefix}${key}`;
+    console.log(`[DELETE] ${apiUrl}/${fullPath}`);
     try {
-      const response = await fetch(`${apiUrl}/${key}`, { method: "DELETE" });
-      console.log(`[DELETE] ${apiUrl}/${key} → ${response.status} ${response.statusText}`);
+      const response = await fetch(`${apiUrl}/${fullPath}`, { method: "DELETE" });
+      console.log(`[DELETE] ${apiUrl}/${fullPath} → ${response.status} ${response.statusText}`);
     } catch (err) {
-      console.error(`[DELETE] ${apiUrl}/${key} failed:`, err);
+      console.error(`[DELETE] ${apiUrl}/${fullPath} failed:`, err);
     }
   };
 
@@ -493,7 +500,7 @@ function NdmspcNgntApp() {
   const handleRun = async (workspaceId: string) => {
     // Track which workspace is being run by storing the entire workspace object
     const workspace = workspaces.find(w => w.id === workspaceId);
-    const config = liveConfigs[workspaceId] || (workspace ? generateDefaults(workspace.properties) : null);
+    const config = liveConfigs[workspaceId] || (workspace ? generateDefaults(workspace.inspector?.properties) : null);
     if (!config) return;
 
     runWorkspaceRef.current = workspace;
@@ -514,6 +521,8 @@ function NdmspcNgntApp() {
     try {
       const response = await fetch(apiUrl, { method: "GET" });
       const data = await response.json();
+      const group = workspace?.inspector?.group || "";
+      const histPrefix = group ? `${group}/` : "";
       let historyMap = new Map();
       if (Array.isArray(data?.state?.history)) {
         // Map name -> last entry with that name
@@ -530,9 +539,10 @@ function NdmspcNgntApp() {
       let foundDifference = false;
       for (let i = 0; i < keys.length; i++) {
         const key = keys[i];
+        const fullKey = `${histPrefix}${key}`;
         if (!foundDifference) {
-          if (unselectIfInHistory.has(key) && historyMap.has(key)) {
-            const histEntry = historyMap.get(key);
+          if (unselectIfInHistory.has(fullKey) && historyMap.has(fullKey)) {
+            const histEntry = historyMap.get(fullKey);
             const histIn = histEntry?.payload?.in;
             const currentIn = config[key];
             const isEqual = JSON.stringify(histIn) === JSON.stringify(currentIn);
@@ -561,9 +571,12 @@ function NdmspcNgntApp() {
   const handleExecute = async () => {
     setIsExecuting(true); // Mark as executing
 
-    const config = liveConfigs[runWorkspaceRef.current?.id];
+    const ws = runWorkspaceRef.current || activeWorkspace;
+    const config = liveConfigs[ws?.id];
     if (!config) return;
 
+    const group = ws?.inspector?.group || "";
+    const prefix = group ? `${group}/` : "";
     const keys = Object.keys(config);
 
     // Start making requests (only for selected items)
@@ -578,7 +591,7 @@ function NdmspcNgntApp() {
       const value = config[key];
 
       try {
-        const response = await fetch(`${apiUrl}/${key}`, {
+        const response = await fetch(`${apiUrl}/${prefix}${key}`, {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
@@ -594,7 +607,7 @@ function NdmspcNgntApp() {
           ...prev.slice(i + 1)
         ]);
       } catch (error) {
-        console.error(`Failed to POST to /api/${key}:`, error);
+        console.error(`Failed to POST to /api/${prefix}${key}:`, error);
 
         // Update progress item to error
         const errorMsg = error instanceof Error ? error.message : 'Unknown error';
@@ -634,6 +647,12 @@ function NdmspcNgntApp() {
 
       const history = data?.state?.history;
       const workspaceState = data?.state?.workspace;
+      const group = data?.state?.group || "";
+      const groupPrefix = group ? `${group}/` : "";
+
+      // Helper: strip group prefix from a key
+      const stripGroup = (key: string) =>
+        groupPrefix && key.startsWith(groupPrefix) ? key.slice(groupPrefix.length) : key;
 
       if (Array.isArray(history)) {
         let newWorkspace = null;
@@ -645,13 +664,16 @@ function NdmspcNgntApp() {
             id: `api-${Date.now()}`,
             title: nameInput,
             type: "object",
-            properties: {
-              open: {
-                type: "object",
-                properties: {
-                  file: {
-                    type: "string",
-                    default: "NNested01Gaus.root",
+            inspector: {
+              ...(group ? { group } : {}),
+              properties: {
+                open: {
+                  type: "object",
+                  properties: {
+                    file: {
+                      type: "string",
+                      default: "NNested01Gaus.root",
+                    },
                   },
                 },
               },
@@ -664,21 +686,26 @@ function NdmspcNgntApp() {
           const orderedProperties: any = {};
           history.forEach((entry: any) => {
             const key = entry.name;
+            const shortKey = stripGroup(key);
             if (workspaceState && workspaceState[key]) {
-              orderedProperties[key] = workspaceState[key];
+              orderedProperties[shortKey] = workspaceState[key];
             }
           });
           // Optionally add any remaining properties from workspaceState not in history
           Object.keys(workspaceState || {}).forEach((key) => {
-            if (!(key in orderedProperties)) {
-              orderedProperties[key] = workspaceState[key];
+            const shortKey = stripGroup(key);
+            if (!(shortKey in orderedProperties)) {
+              orderedProperties[shortKey] = workspaceState[key];
             }
           });
           newWorkspace = {
             id: `api-${Date.now()}`,
             title: nameInput,
             type: "object",
-            properties: orderedProperties,
+            inspector: {
+              ...(group ? { group } : {}),
+              properties: orderedProperties,
+            },
           };
         }
         addWorkspace(newWorkspace);
@@ -701,7 +728,7 @@ function NdmspcNgntApp() {
         else props[k].default = values[k];
       });
     };
-    inject(exportData.properties, config);
+    inject(exportData.inspector?.properties || exportData.properties, config);
 
     const blob = new Blob([JSON.stringify(exportData, null, 2)], { type: "application/json" });
     const fileName = `${ws.title.replace(/\s+/g, '_').toLowerCase()}.json`;

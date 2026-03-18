@@ -21,6 +21,7 @@ import {
 const getAllKeys = (properties: any, path = ""): string[] => {
   let keys: string[] = [];
   Object.entries(properties || {}).forEach(([key, prop]: [string, any]) => {
+    if (!prop) return;
     const fieldName = path ? `${path}.${key}` : key;
     if (prop.type === "object") {
       keys.push(fieldName);
@@ -34,6 +35,7 @@ const generateDefaults = (properties: any) => {
   if (!properties || typeof properties !== "object") return {};
   const defaults: any = {};
   Object.entries(properties).forEach(([key, prop]: [string, any]) => {
+    if (!prop) return;
     if (prop.type === "object") {
       defaults[key] = generateDefaults(prop.properties || {});
     }
@@ -116,7 +118,7 @@ const RecursiveTreeFields = ({
         if (Object.keys(newProperties).length === 0) {
           state.deleteWorkspace?.(workspaceId);
         } else {
-          const newWs = { ...ws, properties: { ...newProperties } };
+          const newWs = { ...ws, inspector: { ...ws.inspector, properties: { ...newProperties } } };
           updateWorkspace(workspaceId, newWs);
         }
       }
@@ -126,6 +128,7 @@ const RecursiveTreeFields = ({
   return (
     <div className="space-y-1">
       {Object.entries(propertiesState).map(([key, prop]: [string, any]) => {
+        if (!prop) return null;
         const fieldName = path ? `${path}.${key}` : key;
         // Handle array of arrays
         if (prop.type === "array" && prop.items?.type === "array") {
@@ -700,8 +703,8 @@ export function SidebarForm({ schema, onChange, initialValues, onExport, onRun, 
   // Use Zustand hook to get updateWorkspace
   const updateWorkspace = useStore((state: any) => state.updateWorkspace);
 
-  const schemaDefaults = useMemo(() => generateDefaults(schema?.properties || {}), [schema]);
-  const allAccordionKeys = useMemo(() => getAllKeys(schema?.properties || {}), [schema]);
+  const schemaDefaults = useMemo(() => generateDefaults(schema?.inspector?.properties || {}), [schema]);
+  const allAccordionKeys = useMemo(() => getAllKeys(schema?.inspector?.properties || {}), [schema]);
 
   // 1. Initialize with all keys to start EXPANDED
   const [expandedKeys, setExpandedKeys] = useState<string[]>(allAccordionKeys);
@@ -808,7 +811,7 @@ export function SidebarForm({ schema, onChange, initialValues, onExport, onRun, 
             }
           });
         }
-        convertNumbers(schema?.properties, d);
+        convertNumbers(schema?.inspector?.properties, d);
         onChange(d);
         form.reset(d);
       })} className="space-y-4">
@@ -832,7 +835,7 @@ export function SidebarForm({ schema, onChange, initialValues, onExport, onRun, 
         )}
 
         <RecursiveTreeFields
-          properties={schema?.properties}
+          properties={schema?.inspector?.properties}
           expandedKeys={expandedKeys}
           onExpandedChange={setExpandedKeys}
           onChange={onChange}
