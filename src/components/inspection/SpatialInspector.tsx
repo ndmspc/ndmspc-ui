@@ -15,7 +15,8 @@ export function SpatialInspector({
   wsConnected = true,
   onConnectWs,
   onResetHistory,
-  onApiFetch
+  onApiFetch,
+  onDeleteProperty
 }: any) {
   return (
     <Billboard follow={true} position={[2.5, 0, -1.5]}>
@@ -134,6 +135,7 @@ export function SpatialInspector({
                     wsConnected={wsConnected}
                     onConnectWs={onConnectWs}
                     workspaceId={activeWorkspace.id}
+                    onDeleteProperty={onDeleteProperty}
                   />
                 )}
               </div>

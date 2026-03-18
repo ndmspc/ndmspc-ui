@@ -27,6 +27,7 @@ interface Mode3DProps {
   handleRun: (workspaceId: string) => Promise<void>;
   handleRenameWorkspace: (id: string, newTitle: string) => void;
   handleDeleteWorkspace: (id: string) => void;
+  handleDeleteProperty: (key: string) => Promise<void>;
 
   // WebSocket props
   wsConnected: boolean;
@@ -95,6 +96,7 @@ export default function Mode3D({
                                  handleRun,
                                  handleRenameWorkspace,
                                  handleDeleteWorkspace,
+                                 handleDeleteProperty,
                                  wsConnected,
                                  wsConnectSuccess,
                                  wsConnectFailed,
@@ -280,6 +282,7 @@ export default function Mode3D({
                   onRun={handleRun}
                   onRenameWorkspace={handleRenameWorkspace}
                   onDeleteWorkspace={handleDeleteWorkspace}
+                  onDeleteProperty={handleDeleteProperty}
                   showProgress={showProgress}
                   progressItems={progressItems}
                   isExecuting={isExecuting}

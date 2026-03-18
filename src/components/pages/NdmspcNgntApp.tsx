@@ -460,6 +460,16 @@ function NdmspcNgntApp() {
     }
   };
 
+  const handleDeleteProperty = async (key: string) => {
+    console.log(`[DELETE] ${apiUrl}/${key}`);
+    try {
+      const response = await fetch(`${apiUrl}/${key}`, { method: "DELETE" });
+      console.log(`[DELETE] ${apiUrl}/${key} → ${response.status} ${response.statusText}`);
+    } catch (err) {
+      console.error(`[DELETE] ${apiUrl}/${key} failed:`, err);
+    }
+  };
+
   const generateDefaults = (properties: any) => {
     if (!properties || typeof properties !== "object") return {};
     const defaults: any = {};
@@ -857,6 +867,7 @@ function NdmspcNgntApp() {
           handleRun={handleRun}
           handleRenameWorkspace={handleRenameWorkspace}
           handleDeleteWorkspace={handleDeleteWorkspace}
+          handleDeleteProperty={handleDeleteProperty}
           wsConnected={wsConnected}
           wsConnectSuccess={wsConnectSuccess}
           wsConnectFailed={wsConnectFailed}
@@ -913,6 +924,7 @@ function NdmspcNgntApp() {
           handleApiFetch={handleApiFetch}
           handleRenameWorkspace={handleRenameWorkspace}
           handleDeleteWorkspace={handleDeleteWorkspace}
+          handleDeleteProperty={handleDeleteProperty}
           handleRun={handleRun}
           handleResetHistory={handleResetHistory}
           wsConnected={wsConnected}

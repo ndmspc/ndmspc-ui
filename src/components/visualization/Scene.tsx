@@ -46,6 +46,7 @@ export function Scene({
                         onConnectWs,
                         handleApiFetch,
                         handleResetHistory,
+                        onDeleteProperty,
                       }: any) {
   const { gl, invalidate } = useThree();
   const keys = useKeyboard();
@@ -152,6 +153,7 @@ export function Scene({
                   onRun={onRun}
                   onRenameWorkspace={onRenameWorkspace}
                   onDeleteWorkspace={onDeleteWorkspace}
+                  onDeleteProperty={onDeleteProperty}
                   liveJson={liveJson}
                   wsConnected={wsConnected}
                   onConnectWs={onConnectWs}

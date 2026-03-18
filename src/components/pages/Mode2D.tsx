@@ -29,6 +29,7 @@ interface Mode2DProps {
   handleApiFetch: (endpoint: string) => void;
   handleRenameWorkspace: (id: string, newTitle: string) => void;
   handleDeleteWorkspace: (id: string) => void;
+  handleDeleteProperty: (key: string) => Promise<void>;
   handleRun: (workspaceId: string) => Promise<void>;
   handleResetHistory: () => void;
 
@@ -107,6 +108,7 @@ export default function Mode2D({
                                  handleApiFetch,
                                  handleRenameWorkspace,
                                  handleDeleteWorkspace,
+                                 handleDeleteProperty,
                                  handleRun,
                                  handleResetHistory,
                                  wsConnected,
@@ -322,6 +324,7 @@ export default function Mode2D({
                 onApiFetch={handleApiFetch}
                 onRenameWorkspace={handleRenameWorkspace}
                 onDeleteWorkspace={handleDeleteWorkspace}
+                onDeleteProperty={handleDeleteProperty}
                 onRun={handleRun}
                 onResetHistory={handleResetHistory}
                 wsConnected={wsConnected}
