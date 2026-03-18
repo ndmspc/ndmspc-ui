@@ -65,6 +65,8 @@ const RecursiveTreeFields = ({
   onChange,
   workspaceId,
   updateWorkspace,
+  onDeleteProperty,
+  wsConnected,
 }: {
   properties: any;
   path?: string;
@@ -73,6 +75,8 @@ const RecursiveTreeFields = ({
   onChange: (data: any) => void;
   workspaceId?: string;
   updateWorkspace?: (id: string, workspace: any) => void;
+  onDeleteProperty?: (key: string) => void;
+  wsConnected?: boolean;
 }) => {
   const { control } = useFormContext();
   if (!properties) return null;
@@ -86,10 +90,15 @@ const RecursiveTreeFields = ({
   }, [properties]);
 
   const handleDeleteTopLevel = (deleteKey: string) => {
-    // Delete the property and all properties after it (in insertion order)
+    // Send DELETE HTTP request for the property before the deleted one
     const keys = Object.keys(propertiesState);
     const idx = keys.indexOf(deleteKey);
     if (idx === -1) return;
+    const prevKey = idx > 0 ? keys[idx - 1] : null;
+    if (prevKey && wsConnected) {
+      onDeleteProperty?.(prevKey);
+    }
+    // Delete the property and all properties after it (in insertion order)
     const keysToKeep = keys.slice(0, idx); // keep only properties before the deleted key
     const newProperties: any = {};
     keysToKeep.forEach(k => { newProperties[k] = propertiesState[k]; });
@@ -178,6 +187,8 @@ const RecursiveTreeFields = ({
                       onChange={onChange}
                       workspaceId={workspaceId}
                       updateWorkspace={updateWorkspace}
+                      onDeleteProperty={onDeleteProperty}
+                      wsConnected={wsConnected}
                     />
                   </AccordionContent>
                 </AccordionItem>
@@ -685,7 +696,7 @@ const ArrayOfArraysField = ({ fieldName, label, maxElements, onChange }: any) =>
   );
 };
 
-export function SidebarForm({ schema, onChange, initialValues, onExport, onRun, wsConnected = true, onConnectWs, workspaceId }: any) {
+export function SidebarForm({ schema, onChange, initialValues, onExport, onRun, wsConnected = true, onConnectWs, workspaceId, onDeleteProperty }: any) {
   // Use Zustand hook to get updateWorkspace
   const updateWorkspace = useStore((state: any) => state.updateWorkspace);
 
@@ -827,6 +838,8 @@ export function SidebarForm({ schema, onChange, initialValues, onExport, onRun, 
           onChange={onChange}
           workspaceId={workspaceId}
           updateWorkspace={updateWorkspace}
+          onDeleteProperty={onDeleteProperty}
+          wsConnected={wsConnected}
         />
 
         <div className="flex flex-col gap-2 pt-4">
