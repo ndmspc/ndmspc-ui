@@ -170,6 +170,7 @@ export function Scene({
                 autoCloseProgress={autoCloseProgress}
                 selectedRequestKeys={selectedRequestKeys}
                 expandedRequestKeys={expandedRequestKeys}
+                group={activeWorkspace?.inspector?.group}
                 onExecute={onExecute}
                 onClose={onCloseProgress}
                 onToggleSelect={onToggleSelect}

@@ -68,6 +68,15 @@ function ViewportPad({ padId, entry, forceRemount, workspaceId, sceneProps }: Vi
   // Use ResizeObserver to redraw JSROOT when tab content size changes
   const resizeObservers = useRef<Map<number, ResizeObserver>>(new Map());
 
+  // Debounced redraw for ResizeObserver
+  function debounce(fn: (...args: any[]) => void, delay: number) {
+    let timer: any;
+    return (...args: any[]) => {
+      clearTimeout(timer);
+      timer = setTimeout(() => fn(...args), delay);
+    };
+  }
+
   useEffect(() => {
     if (!arrayItems?.length || !entry) return;
     arrayItems.forEach((item: any, index: number) => {
@@ -78,18 +87,40 @@ function ViewportPad({ padId, entry, forceRemount, workspaceId, sceneProps }: Vi
         resizeObservers.current.get(index)?.disconnect();
         resizeObservers.current.delete(index);
       }
+      // Debounced redraw function for this tab
+      const debouncedRedraw = debounce(() => {
+        if (container.clientWidth > 0 && container.clientHeight > 0 && !tab3DMode[index]) {
+          container.innerHTML = '';
+          drawWithHandler(container, item, entry.opts, item?.handlers);
+        }
+      }, 200);
       const observer = new ResizeObserver((entries) => {
         for (const entryObs of entries) {
           if (entryObs.contentRect.width > 0 && entryObs.contentRect.height > 0 && !tab3DMode[index]) {
-            drawWithHandler(container, item, entry.opts, item?.handlers);
+            debouncedRedraw();
           }
         }
       });
       observer.observe(container);
       resizeObservers.current.set(index, observer);
     });
+    // Explicitly draw the active tab after switching — the ResizeObserver may not
+    // fire if the container already has its final size when it becomes visible.
+    const activeIndex = parseInt(activeTab.split('-').pop() || '0', 10);
+    const activeItem = arrayItems[activeIndex];
+    const activeContainer = tabRefs.current.get(activeIndex);
+    let frame = null;
+    if (activeContainer && activeItem && !tab3DMode[activeIndex]) {
+      frame = requestAnimationFrame(() => {
+        if (activeContainer.clientWidth > 0 && activeContainer.clientHeight > 0) {
+          activeContainer.innerHTML = '';
+          drawWithHandler(activeContainer, activeItem, entry.opts, activeItem?.handlers);
+        }
+      });
+    }
     // Cleanup on unmount or arrayItems change
     return () => {
+      if (frame !== null) cancelAnimationFrame(frame);
       resizeObservers.current.forEach((observer) => observer.disconnect());
       resizeObservers.current.clear();
     };
@@ -150,10 +181,23 @@ function ViewportPad({ padId, entry, forceRemount, workspaceId, sceneProps }: Vi
 
   useEffect(() => {
     if (!entry || !singleRef.current || arrayItems?.length) return;
-    const frame = requestAnimationFrame(() => {
-      drawWithHandler(singleRef.current, entry.obj, entry.opts, entry?.handlers);
+    const container = singleRef.current;
+    // Always draw immediately if possible
+    if (container.clientWidth > 0 && container.clientHeight > 0) {
+      container.innerHTML = '';
+      drawWithHandler(container, entry.obj, entry.opts, entry?.handlers);
+    }
+    // Also use ResizeObserver to catch late layout
+    const observer = new ResizeObserver((entries) => {
+      for (const entryObs of entries) {
+        if (entryObs.contentRect.width > 0 && entryObs.contentRect.height > 0) {
+          container.innerHTML = '';
+          drawWithHandler(container, entry.obj, entry.opts, entry?.handlers);
+        }
+      }
     });
-    return () => cancelAnimationFrame(frame);
+    observer.observe(container);
+    return () => observer.disconnect();
   }, [entry, arrayItems]);
 
   // Removed redundant drawWithHandler call for arrayItems to avoid double drawing
@@ -231,6 +275,7 @@ function ViewportPad({ padId, entry, forceRemount, workspaceId, sceneProps }: Vi
               <Trash2 className="h-3 w-3" />
             </Button>
           </div>
+          {/* Debug log removed */}
           <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full h-full flex flex-col">
             <TabsList className="h-7 rounded-none border-b border-border/50 bg-background/70 px-1">
               {arrayItems.map((item: any, index: number) => (
@@ -286,12 +331,18 @@ function ViewportPad({ padId, entry, forceRemount, workspaceId, sceneProps }: Vi
                     : (
                       <div
                         ref={(node) => {
-                          const htmlNode = node as (HTMLDivElement & { __lastDrawnObj?: any }) | null;
-                          if (htmlNode) {
-                            tabRefs.current.set(index, htmlNode);
-                            if (!htmlNode.__lastDrawnObj || htmlNode.__lastDrawnObj !== item) {
-                              drawWithHandler(htmlNode, item, entry?.opts ?? "", item.handlers);
-                              htmlNode.__lastDrawnObj = item;
+                          if (node) {
+                            tabRefs.current.set(index, node);
+                            // Only redraw if the object to be drawn has changed
+                            const activeTabValue = `tab-${padId}-${index}`;
+                            if (activeTab === activeTabValue && !tab3DMode[index]) {
+                              // Use a property on the node to track last drawn object
+                              const nodeAny = node as any;
+                              if (!nodeAny.__lastDrawnObj || nodeAny.__lastDrawnObj !== item) {
+                                node.innerHTML = '';
+                                drawWithHandler(node, item, entry?.opts ?? "", item.handlers);
+                                nodeAny.__lastDrawnObj = item;
+                              }
                             }
                           } else {
                             tabRefs.current.delete(index);
@@ -572,27 +623,14 @@ export function Viewport({
   };
 
   const handleWebsocketMessage = (data: any) => {
-    // Only print the payload received by the Viewport
 
     const { parsedJson } = parseWebsocketMessage(data);
-    // if (parsedJson) {
-    //   // Log the full parsed message for debugging
-    //   // eslint-disable-next-line no-console
-    //   console.log('[Viewport] WebSocket parsedJson:', parsedJson);
-    // }
     if (!parsedJson || parsedJson.event !== "ngnt") {
       return;
     }
 
     const dynamicPayload = parsedJson?.payload ?? parsedJson?.data ?? parsedJson?.message;
-    // Debug: Log full WebSocket message and workspace config
-    // eslint-disable-next-line no-console
-    console.log('[Viewport] WebSocket parsedJson:', parsedJson);
-    // eslint-disable-next-line no-console
-    console.log('[Viewport] dynamicPayload:', dynamicPayload);
     if (dynamicPayload?.workspace && typeof dynamicPayload.workspace === "object") {
-      // eslint-disable-next-line no-console
-      console.log('[Viewport] Updating workspaceConfig:', dynamicPayload.workspace);
       setWorkspaceConfig(dynamicPayload.workspace);
     }
 
@@ -941,17 +979,49 @@ export function Viewport({
           };
           delete configToMerge.schema;
         }
-        // Replace top-level properties (open, reshape, map, spectra, etc.) if present
-        const newProperties = { ...ws.properties };
-        ["open", "reshape", "map", "spectra"].forEach((key) => {
-          if (configToMerge[key] && typeof configToMerge[key] === "object") {
-            // Deep clone to avoid reference issues
-            newProperties[key] = JSON.parse(JSON.stringify(configToMerge[key]));
-          }
-        });
+        // Preserve property order from state.history if available
+        let newProperties: Record<string, any> = {};
+        const propsSource = (configToMerge.properties && typeof configToMerge.properties === "object")
+          ? configToMerge.properties
+          : configToMerge;
+        // Try to get order from workspaceConfig.__history or workspaceConfig.history
+        const historyArr = configToMerge.__history || configToMerge.history;
+        if (Array.isArray(historyArr)) {
+          // If history is available, use its order
+          historyArr.forEach((entry: any) => {
+            const key = typeof entry === 'string' ? entry : entry.name;
+            if (propsSource[key]) {
+              newProperties[key] = JSON.parse(JSON.stringify(propsSource[key]));
+            }
+          });
+          // Add any remaining properties not in history
+          Object.keys(propsSource).forEach((key) => {
+            if (key === "group") return;
+            if (!(key in newProperties) && propsSource[key] && typeof propsSource[key] === "object") {
+              newProperties[key] = JSON.parse(JSON.stringify(propsSource[key]));
+            } else if (propsSource[key] === null) {
+              delete newProperties[key];
+            }
+          });
+        } else {
+          // Fallback: preserve previous logic (unordered)
+          newProperties = { ...(ws.inspector?.properties || {}) };
+          Object.keys(propsSource).forEach((key) => {
+            if (key === "group") return;
+            if (propsSource[key] && typeof propsSource[key] === "object") {
+              newProperties[key] = JSON.parse(JSON.stringify(propsSource[key]));
+            } else if (propsSource[key] === null) {
+              delete newProperties[key];
+            }
+          });
+        }
         const updatedWs = {
           ...ws,
-          properties: newProperties
+          inspector: {
+            ...ws.inspector,
+            ...(configToMerge.group ? { group: configToMerge.group } : {}),
+            properties: newProperties
+          }
         };
         updateWorkspace(workspaceId, updatedWs);
       }

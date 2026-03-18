@@ -68,7 +68,7 @@ export function StateManager({ onExport }: { onExport: (id: string) => void }) {
                   </div>
                   <div className="flex-1 overflow-auto">
                     <pre className="p-3 sm:p-4 text-[9px] sm:text-[10px] text-primary/60">
-                      {JSON.stringify({ title: selectedWorkspace.title, properties: selectedWorkspace.properties, metadata: selectedWorkspace.metadata }, null, 2)}
+                      {JSON.stringify({ title: selectedWorkspace.title, inspector: selectedWorkspace.inspector, metadata: selectedWorkspace.metadata }, null, 2)}
                     </pre>
                   </div>
                 </div>

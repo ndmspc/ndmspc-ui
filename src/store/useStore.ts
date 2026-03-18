@@ -6,6 +6,7 @@ const generateDefaults = (properties: any) => {
   if (!properties || typeof properties !== "object") return {};
   const defaults: any = {};
   Object.entries(properties).forEach(([key, prop]: [string, any]) => {
+    if (!prop) return;
     if (prop.type === "object") {
       defaults[key] = generateDefaults(prop.properties || {});
     } else if (prop.type === "array") {
@@ -48,7 +49,7 @@ export const useStore = create<AppState>()(
     (set) => ({
       workspaces: DEFAULT_SCHEMAS,
       liveConfigs: DEFAULT_SCHEMAS.reduce((acc, ws) => {
-        acc[ws.id] = generateDefaults(ws.properties);
+        acc[ws.id] = generateDefaults(ws.inspector?.properties);
         return acc;
       }, {} as Record<string, any>),
 
@@ -64,7 +65,7 @@ export const useStore = create<AppState>()(
           }
         };
         const newWorkspaces = [workspaceWithMetadata, ...state.workspaces];
-        const newLiveConfigs = { ...state.liveConfigs, [schema.id]: generateDefaults(schema.properties) };
+        const newLiveConfigs = { ...state.liveConfigs, [schema.id]: generateDefaults(schema.inspector?.properties) };
         return {
           workspaces: newWorkspaces,
           liveConfigs: newLiveConfigs
@@ -97,25 +98,29 @@ export const useStore = create<AppState>()(
 
         const newWorkspaces = state.workspaces.map((ws) => {
           if (ws.id !== id) return ws;
+          const props = ws.inspector?.properties;
           if (
-            ws.properties &&
-            ws.properties.reshape &&
-            ws.properties.reshape.properties &&
-            ws.properties.reshape.properties.levels
+            props &&
+            props.reshape &&
+            props.reshape.properties &&
+            props.reshape.properties.levels
           ) {
-            const cleanedLevels = cleanLevels(data?.reshape?.levels) || ws.properties.reshape.properties.levels.default;
+            const cleanedLevels = cleanLevels(data?.reshape?.levels) || props.reshape.properties.levels.default;
             return {
               ...ws,
-              properties: {
-                ...ws.properties,
-                reshape: {
-                  ...ws.properties.reshape,
-                  properties: {
-                    ...ws.properties.reshape.properties,
-                    levels: {
-                      ...ws.properties.reshape.properties.levels,
-                      default: cleanedLevels,
-                      value: cleanedLevels // Add or update the actual value as well
+              inspector: {
+                ...ws.inspector,
+                properties: {
+                  ...props,
+                  reshape: {
+                    ...props.reshape,
+                    properties: {
+                      ...props.reshape.properties,
+                      levels: {
+                        ...props.reshape.properties.levels,
+                        default: cleanedLevels,
+                        value: cleanedLevels // Add or update the actual value as well
+                      }
                     }
                   }
                 }
@@ -140,7 +145,7 @@ export const useStore = create<AppState>()(
         workspaces: state.workspaces.map((ws) =>
           ws.id === id ? workspace : ws
         ),
-        liveConfigs: { ...state.liveConfigs, [id]: generateDefaults(workspace.properties) }
+        liveConfigs: { ...state.liveConfigs, [id]: generateDefaults(workspace.inspector?.properties) }
       })),
 
       clearAllWorkspaces: () => set(() => {
@@ -163,7 +168,7 @@ export const useStore = create<AppState>()(
             }
           })),
           liveConfigs: DEFAULT_SCHEMAS.reduce((acc, ws) => {
-            acc[ws.id] = generateDefaults(ws.properties);
+            acc[ws.id] = generateDefaults(ws.inspector?.properties);
             return acc;
           }, {} as Record<string, any>)
         };
@@ -237,8 +242,11 @@ export const useStore = create<AppState>()(
             id: importedWorkspace.id,
             title: importedWorkspace.title || 'Imported Workspace',
             type: importedWorkspace.type || 'object',
-            properties: {
-              ...(importedWorkspace.properties || {})
+            inspector: {
+              ...(importedWorkspace.inspector || {}),
+              properties: {
+                ...(importedWorkspace.inspector?.properties || importedWorkspace.properties || {})
+              }
             },
             metadata: {
               ...cleanedMetadata,
@@ -264,7 +272,7 @@ export const useStore = create<AppState>()(
           // Update live configs
           const newLiveConfigs = {
             ...state.liveConfigs,
-            [mergedWorkspace.id]: generateDefaults(mergedWorkspace.properties)
+            [mergedWorkspace.id]: generateDefaults(mergedWorkspace.inspector?.properties)
           };
 
           return {

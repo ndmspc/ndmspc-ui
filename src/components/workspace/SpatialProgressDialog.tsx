@@ -8,6 +8,7 @@ interface SpatialProgressDialogProps {
   autoCloseProgress: boolean;
   selectedRequestKeys: Set<string>;
   expandedRequestKeys: Set<string>;
+  group?: string;
   onExecute: () => void;
   onClose: () => void;
   onToggleSelect: (index: number) => void;
@@ -21,6 +22,7 @@ export function SpatialProgressDialog({
   autoCloseProgress,
   selectedRequestKeys,
   expandedRequestKeys,
+  group,
   onExecute,
   onClose,
   onToggleSelect,
@@ -100,7 +102,7 @@ export function SpatialProgressDialog({
                             )}
                           </div>
                           <div className="flex-1 min-w-0">
-                            <p className="text-sm text-foreground">/api/{item.key}</p>
+                            <p className="text-sm text-foreground">/api/{group ? `${group}/` : ''}{item.key}</p>
                             {item.message && (
                               <p className="text-xs text-muted-foreground">{item.message}</p>
                             )}
