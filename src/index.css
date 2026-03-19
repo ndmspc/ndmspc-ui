@@ -222,5 +222,5 @@
 }
 
 :fullscreen, ::backdrop {
-  background-color: hsl(var(--background)) !important;
+  background-color: var(--background) !important;
 }
