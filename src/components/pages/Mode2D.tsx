@@ -356,7 +356,7 @@ export default function Mode2D({
           className={`w-full h-full relative overflow-hidden transition-all duration-500 shadow-inner flex flex-col bg-background ${isFullscreen ? "rounded-none p-0" : "md:rounded-xl md:border border-border"}`}
         >
           {!isFullscreen && (
-            <div className="flex items-center justify-between p-2 md:p-3 border-b border-border/40 bg-background/80 backdrop-blur-md z-[200] w-full shrink-0 relative">
+            <div className="flex items-center justify-between p-2 md:p-3 border-b border-border/40 bg-background/80 backdrop-blur-md z-[1] w-full shrink-0 relative">
               <div className="flex items-center gap-2 md:gap-3 pl-1 md:pl-2">
                 {/* Mobile Menu Button */}
                 <Button
