@@ -27,9 +27,41 @@ export const LOADER_WORKSPACE = {
         gridCols: 1
       },
       padTabs: {}
-    }
+    },
+    state: undefined
   }
 };
+
+export const DEFAULT_SCHEMA =
+{
+  id: "ngnt_default",
+  title: "NGn_Workspace",
+  type: "object",
+  inspector: {
+    group: "ngnt",
+    properties: {
+      open: {
+        type: "object",
+        properties: {
+          file: {
+            type: "string",
+            default: "NNested01Gaus.root"
+          }
+        }
+      }
+    },
+  },
+  metadata: {
+    viewport: {
+      layout: {
+        gridRows: 1,
+        gridCols: 1
+      },
+      padTabs: {}
+    },
+    state: undefined
+  }
+}
 
 export const DEFAULT_SCHEMAS = [
   {
@@ -44,25 +76,10 @@ export const DEFAULT_SCHEMAS = [
           properties: {
             file: {
               type: "string",
-              default: "NCustomization01Gaus.root"
+              default: "NNested01Gaus.root"
             }
           }
-        },
-        reshape: {
-          type: "object",
-          properties: {
-            levels: {
-            type: "array",
-              description: "A nested array of integers representing levels.",
-              default: [[0, 1]],
-              items: {
-                type: "array",
-                items: {
-                  type: "integer"
-                }
-              }
-            }
-          }      }
+        }
       },
     },
     metadata: {
@@ -72,7 +89,8 @@ export const DEFAULT_SCHEMAS = [
           gridCols: 1
         },
         padTabs: {}
-      }
+      },
+      state: undefined
     }
   }
 ];

@@ -703,8 +703,20 @@ export function SidebarForm({ schema, onChange, initialValues, onExport, onRun, 
   // Use Zustand hook to get updateWorkspace
   const updateWorkspace = useStore((state: any) => state.updateWorkspace);
 
-  const schemaDefaults = useMemo(() => generateDefaults(schema?.inspector?.properties || {}), [schema]);
-  const allAccordionKeys = useMemo(() => getAllKeys(schema?.inspector?.properties || {}), [schema]);
+  // Order properties according to inspector.history (if present) then append any missing keys
+  const orderedProperties = useMemo(() => {
+    const props = schema?.inspector?.properties || {};
+    const history = Array.isArray(schema?.inspector?.history) ? schema!.inspector.history : [];
+    const orderedKeys: string[] = [];
+    history.forEach((k: string) => { if (k in props) orderedKeys.push(k); });
+    Object.keys(props).forEach(k => { if (!orderedKeys.includes(k)) orderedKeys.push(k); });
+    const out: any = {};
+    orderedKeys.forEach(k => { out[k] = props[k]; });
+    return out;
+  }, [schema]);
+
+  const schemaDefaults = useMemo(() => generateDefaults(orderedProperties || {}), [orderedProperties]);
+  const allAccordionKeys = useMemo(() => getAllKeys(orderedProperties || {}), [orderedProperties]);
 
   // 1. Initialize with all keys to start EXPANDED
   const [expandedKeys, setExpandedKeys] = useState<string[]>(allAccordionKeys);
@@ -835,7 +847,7 @@ export function SidebarForm({ schema, onChange, initialValues, onExport, onRun, 
         )}
 
         <RecursiveTreeFields
-          properties={schema?.inspector?.properties}
+          properties={orderedProperties}
           expandedKeys={expandedKeys}
           onExpandedChange={setExpandedKeys}
           onChange={onChange}

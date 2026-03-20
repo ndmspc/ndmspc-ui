@@ -2,7 +2,7 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { DEFAULT_SCHEMAS } from '../data/schemas';
 
-const generateDefaults = (properties: any) => {
+export const generateDefaults = (properties: any) => {
   if (!properties || typeof properties !== "object") return {};
   const defaults: any = {};
   Object.entries(properties).forEach(([key, prop]: [string, any]) => {
