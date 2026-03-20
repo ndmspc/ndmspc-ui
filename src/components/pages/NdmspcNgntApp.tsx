@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect, useCallback } from "react";
-import { useStore } from "../../store/useStore";
+import { useStore, generateDefaults } from "../../store/useStore";
 import { useApiStore } from "../../store/useApiStore";
 import { brokerManagerGet } from "@ndmspc/ndmvr";
 import useNdmspcWebsocket from "../../hooks/useNdmspcWebsocket";
@@ -21,7 +21,7 @@ import {
 } from "../ui/dialog";
 
 // Data
-import { LOADER_WORKSPACE } from "../../data/schemas";
+import { DEFAULT_SCHEMA, LOADER_WORKSPACE } from "../../data/schemas";
 
 
 const CLIENT_HISTORY_WINDOW_MS = 5 * 60 * 1000;
@@ -251,14 +251,14 @@ function NdmspcNgntApp() {
 
   // --- STATE MANAGEMENT ---
   const [activeWorkspace, setActiveWorkspace] = useState<any>(workspaces[0] || LOADER_WORKSPACE);
-    // Ensure activeWorkspace is always the latest from the store after updates
-    useEffect(() => {
-      if (!activeWorkspace || !activeWorkspace.id) return;
-      const fresh = workspaces.find(ws => ws.id === activeWorkspace.id);
-      if (fresh && fresh !== activeWorkspace) {
-        setActiveWorkspace(fresh);
-      }
-    }, [workspaces, activeWorkspace?.id]);
+  // Ensure activeWorkspace is always the latest from the store after updates
+  useEffect(() => {
+    if (!activeWorkspace || !activeWorkspace.id) return;
+    const fresh = workspaces.find(ws => ws.id === activeWorkspace.id);
+    if (fresh && fresh !== activeWorkspace) {
+      setActiveWorkspace(fresh);
+    }
+  }, [workspaces, activeWorkspace?.id]);
   const [isExpanded, setIsExpanded] = useState(true);
   const [isSpatialMode, setIsSpatialMode] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -364,7 +364,7 @@ function NdmspcNgntApp() {
       const users = parsedJson?.payload?.users;
       if (Array.isArray(users)) setWsClientList(normalizeUsers(users));
 
-    } 
+    }
     // else if (parsedJson?.event === "ngnt") {
 
     //   const payload = parsedJson.payload as Record<string, any>;
@@ -403,6 +403,8 @@ function NdmspcNgntApp() {
     //   });
     // }
 
+    console.log("%c[WS:message]", "color:#a78bfa;font-weight:bold", parsedJson);
+
     // ── Workspace schema update ───────────────────────────────────────────────
     let newSchema = null;
     if (parsedJson?.payload?.workspace?.schema) {
@@ -411,21 +413,118 @@ function NdmspcNgntApp() {
       newSchema = parsedJson.workspace.schema;
     } else if (parsedJson?.schema) {
       newSchema = parsedJson.schema;
+    } else if (parsedJson?.payload?.inspector) {
+      // Some server handlers (e.g. /api/state) send inspector under payload.inspector
+      const insp = parsedJson.payload.inspector;
+      newSchema = {
+        group: insp?.group || undefined,
+        properties: insp?.properties || {}
+      };
     }
 
     if (newSchema) {
       const targetWorkspace = runWorkspaceRef.current || activeWorkspace;
-      if (targetWorkspace && targetWorkspace.id !== "loader") {
+      // Prepare metadata to merge
+      const payloadMetadata = (parsedJson?.payload?.metadata && typeof parsedJson.payload.metadata === 'object') ? parsedJson.payload.metadata : {};
+      const payloadState = parsedJson?.payload?.state;
+
+      if (!targetWorkspace || targetWorkspace.id === "loader") {
+        // Create a new workspace from inspector schema
+        const nameInput = `api-${Date.now()}`;
+        const title = (newSchema.group ? `${newSchema.group} workspace` : "API Workspace");
+        // Order properties according to inspector.history if present
+        const rawProps = newSchema.properties || {};
+        const groupPrefix = newSchema.group ? `${newSchema.group}/` : '';
+        let orderedProperties: any = {};
+        const historyArr = parsedJson?.payload?.inspector?.history || newSchema.history || null;
+        if (Array.isArray(historyArr)) {
+          historyArr.forEach((entry: any) => {
+            const name = typeof entry === 'string' ? entry : entry?.name || entry;
+            if (rawProps[name] !== undefined) {
+              orderedProperties[name] = rawProps[name];
+            } else if (rawProps[groupPrefix + name] !== undefined) {
+              orderedProperties[name] = rawProps[groupPrefix + name];
+            } else {
+              const matchKey = Object.keys(rawProps).find(k => k.endsWith('/' + name));
+              if (matchKey) orderedProperties[name] = rawProps[matchKey];
+            }
+          });
+          // append remaining keys
+          Object.keys(rawProps).forEach((k) => {
+            const short = k.startsWith(groupPrefix) ? k.slice(groupPrefix.length) : k;
+            if (!(short in orderedProperties)) orderedProperties[short] = rawProps[k];
+          });
+        } else {
+          orderedProperties = rawProps;
+        }
+
+        const newWorkspace = {
+          id: nameInput,
+          title,
+          type: "object",
+          inspector: {
+            ...(newSchema.group ? { group: newSchema.group } : {}),
+            properties: orderedProperties
+          },
+          metadata: {
+            ...(payloadMetadata || {}),
+            ...(payloadState ? { state: payloadState } : {})
+          }
+        };
+        addWorkspace(newWorkspace);
+        setActiveWorkspace(newWorkspace);
+        runWorkspaceRef.current = null;
+      } else {
+        // Update existing workspace
+        let updatedMetadata = { ...(targetWorkspace.metadata || {}) };
+        if (payloadMetadata) updatedMetadata = { ...updatedMetadata, ...payloadMetadata };
+        if (payloadState) updatedMetadata.state = payloadState;
+        // Merge existing properties then reorder according to history if present
+        const mergedRaw = { ...(targetWorkspace.inspector?.properties || {}), ...(newSchema.properties || {}) };
+        const historyArrUpd = parsedJson?.payload?.inspector?.history || newSchema.history || null;
+        let mergedOrdered: any = {};
+        const groupPrefixUpd = newSchema.group ? `${newSchema.group}/` : '';
+        if (Array.isArray(historyArrUpd)) {
+          historyArrUpd.forEach((entry: any) => {
+            const name = typeof entry === 'string' ? entry : entry?.name || entry;
+            if (mergedRaw[name] !== undefined) mergedOrdered[name] = mergedRaw[name];
+            else if (mergedRaw[groupPrefixUpd + name] !== undefined) mergedOrdered[name] = mergedRaw[groupPrefixUpd + name];
+            else {
+              const matchKey = Object.keys(mergedRaw).find(k => k.endsWith('/' + name));
+              if (matchKey) mergedOrdered[name] = mergedRaw[matchKey];
+            }
+          });
+          Object.keys(mergedRaw).forEach((k) => {
+            const short = k.startsWith(groupPrefixUpd) ? k.slice(groupPrefixUpd.length) : k;
+            if (!(short in mergedOrdered)) mergedOrdered[short] = mergedRaw[k];
+          });
+        } else {
+          mergedOrdered = mergedRaw;
+        }
+
         const updatedWorkspace = {
           ...targetWorkspace,
           inspector: {
             ...targetWorkspace.inspector,
             ...(newSchema.group ? { group: newSchema.group } : {}),
-            properties: {
-              ...targetWorkspace.inspector?.properties,
-              ...newSchema.properties
-            }
-          }
+            properties: mergedOrdered
+          },
+          metadata: updatedMetadata
+        };
+        updateWorkspace(targetWorkspace.id, updatedWorkspace);
+        const freshWorkspace = workspaces.find(ws => ws.id === targetWorkspace.id) || updatedWorkspace;
+        setActiveWorkspace({ ...freshWorkspace });
+        runWorkspaceRef.current = null;
+      }
+    } else if (parsedJson?.payload?.state) {
+      // If state is present but no newSchema, update only metadata.state for the active workspace
+      const targetWorkspace = runWorkspaceRef.current || activeWorkspace;
+      if (targetWorkspace && targetWorkspace.id !== "loader") {
+        let updatedMetadata = { ...(targetWorkspace.metadata || {}) };
+        updatedMetadata.state = parsedJson.payload.state;
+        const updatedWorkspace = {
+          ...targetWorkspace,
+          metadata: updatedMetadata
         };
         updateWorkspace(targetWorkspace.id, updatedWorkspace);
         const freshWorkspace = workspaces.find(ws => ws.id === targetWorkspace.id) || updatedWorkspace;
@@ -477,35 +576,14 @@ function NdmspcNgntApp() {
     }
   };
 
-  const generateDefaults = (properties: any) => {
-    if (!properties || typeof properties !== "object") return {};
-    const defaults: any = {};
-    Object.entries(properties).forEach(([key, prop]: [string, any]) => {
-      if (prop.type === "object") {
-        defaults[key] = generateDefaults(prop.properties || {});
-      } else if (prop.type === "array") {
-        if (prop.default) defaults[key] = prop.default;
-        else if (prop.items?.type === "array") defaults[key] = [];
-        else defaults[key] = [];
-      } else {
-        if (prop.default !== undefined) defaults[key] = prop.default;
-        else if (prop.type === "boolean") defaults[key] = false;
-        else if (prop.enum?.length > 0) defaults[key] = prop.enum[0];
-        else defaults[key] = prop.type === "number" || prop.type === "integer" ? 0 : "";
-      }
-    });
-    return defaults;
-  };
+
 
   const handleRun = async (workspaceId: string) => {
-    // Track which workspace is being run by storing the entire workspace object
     const workspace = workspaces.find(w => w.id === workspaceId);
     const config = liveConfigs[workspaceId] || (workspace ? generateDefaults(workspace.inspector?.properties) : null);
     if (!config) return;
-
     runWorkspaceRef.current = workspace;
 
-    // Initialize progress items with input data (all pending)
     const keys = Object.keys(config);
     const initialItems = keys.map(key => ({
       key,
@@ -514,58 +592,58 @@ function NdmspcNgntApp() {
       inputData: config[key]
     }));
     setProgressItems(initialItems);
-    setIsExecuting(false); // Reset execution state
+    setIsExecuting(false);
 
-
-    // --- Enhanced selection logic: fetch latest state.history and compare values ---
     try {
-      const response = await fetch(apiUrl, { method: "GET" });
+      const response = await fetch(`${apiUrl}/state`, { method: "GET" });
       const data = await response.json();
-      const group = workspace?.inspector?.group || "";
-      const histPrefix = group ? `${group}/` : "";
-      let historyMap = new Map();
-      if (Array.isArray(data?.state?.history)) {
-        // Map name -> last entry with that name
-        for (let i = data.state.history.length - 1; i >= 0; i--) {
-          const h = data.state.history[i];
-          if (!historyMap.has(h.name)) {
-            historyMap.set(h.name, h);
-          }
-        }
-      }
-      // Dynamically build set of keys from server history
-      const unselectIfInHistory = new Set(Array.isArray(data?.state?.history) ? data.state.history.map((h: any) => h.name) : []);
+
+      const serverInspector = data?.payload?.inspector;
+      const serverHistory: string[] = Array.isArray(serverInspector?.history)
+        ? serverInspector.history
+        : [];
+
+      const serverProperties = serverInspector?.properties ?? {};
+      const localProperties = workspace?.inspector?.properties ?? {};
+
+      const historySet = new Set(serverHistory);
       const selected = new Set<string>();
       let foundDifference = false;
+
       for (let i = 0; i < keys.length; i++) {
         const key = keys[i];
-        const fullKey = `${histPrefix}${key}`;
+
         if (!foundDifference) {
-          if (unselectIfInHistory.has(fullKey) && historyMap.has(fullKey)) {
-            const histEntry = historyMap.get(fullKey);
-            const histIn = histEntry?.payload?.in;
-            const currentIn = config[key];
-            const isEqual = JSON.stringify(histIn) === JSON.stringify(currentIn);
-            if (!isEqual) {
+          const inHistory = historySet.has(key);
+
+          if (inHistory) {
+            // Compare local vs server properties for this key
+            const serverVal = serverProperties[key] ?? null;
+            const localVal = localProperties[key] ?? null;
+            console.log(`[COMPARE]1 key="${key}"`, { serverVal, localVal });
+
+            if (JSON.stringify(serverVal) !== JSON.stringify(localVal)) {
+              console.log(`[COMPARE] key="${key}"`, { serverVal, localVal });
               foundDifference = true;
             }
           } else {
+            // Key not in server history at all — definitely a difference
             foundDifference = true;
           }
         }
+
         if (foundDifference) {
           selected.add(key);
         }
       }
-      // If no difference found, select nothing
+
       setSelectedRequestKeys(selected);
     } catch (e) {
-      // fallback to previous logic if fetch fails
       const lastKey = keys[keys.length - 1];
       setSelectedRequestKeys(new Set(lastKey ? [lastKey] : []));
     }
 
-    setShowProgress(true); // Open dialog
+    setShowProgress(true);
   };
 
   const handleExecute = async () => {
@@ -642,77 +720,134 @@ function NdmspcNgntApp() {
 
   const handleApiFetch = async () => {
     try {
-      const response = await fetch(apiUrl, { method: "GET" });
-      const data = await response.json();
+      const response = await fetch(`${apiUrl}/state`, { method: "GET" });
+      const parsedJson = await response.json();
 
-      const history = data?.state?.history;
-      const workspaceState = data?.state?.workspace;
-      const group = data?.state?.group || "";
-      const groupPrefix = group ? `${group}/` : "";
+      console.log("[API FETCH] Received response:", parsedJson, DEFAULT_SCHEMA);
 
-      // Helper: strip group prefix from a key
-      const stripGroup = (key: string) =>
-        groupPrefix && key.startsWith(groupPrefix) ? key.slice(groupPrefix.length) : key;
+      // Reuse same workspace/schema merge logic as websocket handler
+      let newSchema: any = null;
+      if (parsedJson?.payload?.workspace?.schema) {
+        newSchema = parsedJson.payload.workspace.schema;
+      } else if (parsedJson?.workspace?.schema) {
+        newSchema = parsedJson.workspace.schema;
+      } else if (parsedJson?.schema) {
+        newSchema = parsedJson.schema;
+      } else if (parsedJson?.payload?.inspector) {
+        const insp = parsedJson.payload.inspector;
+        newSchema = {
+          group: insp?.group || "ngnt",
+          properties: Object.keys(insp?.properties).length === 0 ? DEFAULT_SCHEMA?.inspector?.properties : insp?.properties || {}
+        };
+      }
+      console.log("[API FETCH] Extracted schema:", newSchema);
 
-      if (Array.isArray(history)) {
-        let newWorkspace = null;
-        if (history.length === 0) {
-          // No history, create a new workspace as before
-          const nameInput = window.prompt("Workspace name", "NGn_Workspace");
-          if (!nameInput) return;
-          newWorkspace = {
-            id: `api-${Date.now()}`,
-            title: nameInput,
+      const payloadMetadata = (parsedJson?.payload?.metadata && typeof parsedJson.payload.metadata === 'object') ? parsedJson.payload.metadata : {};
+      const payloadState = parsedJson?.payload?.state;
+
+      if (newSchema) {
+        const targetWorkspace = runWorkspaceRef.current || activeWorkspace;
+        if (!targetWorkspace || targetWorkspace.id === "loader") {
+          const nameInput = `api-${Date.now()}`;
+          const title = (newSchema.group ? `${newSchema.group} workspace` : "API Workspace");
+          const rawProps = newSchema.properties || DEFAULT_SCHEMA?.inspector?.properties || {};
+          const groupPrefix = newSchema.group ? `${newSchema.group}/` : 'ngnt/';
+          let orderedProperties: any = {};
+          const historyArr = parsedJson?.payload?.inspector?.history || newSchema.history || null;
+          if (Array.isArray(historyArr)) {
+            historyArr.forEach((entry: any) => {
+              const name = typeof entry === 'string' ? entry : entry?.name || entry;
+              if (rawProps[name] !== undefined) {
+                orderedProperties[name] = rawProps[name];
+              } else if (rawProps[groupPrefix + name] !== undefined) {
+                orderedProperties[name] = rawProps[groupPrefix + name];
+              } else {
+                const matchKey = Object.keys(rawProps).find(k => k.endsWith('/' + name));
+                if (matchKey) orderedProperties[name] = rawProps[matchKey];
+              }
+            });
+            Object.keys(rawProps).forEach((k) => {
+              const short = k.startsWith(groupPrefix) ? k.slice(groupPrefix.length) : k;
+              if (!(short in orderedProperties)) orderedProperties[short] = rawProps[k];
+            });
+          } else {
+            orderedProperties = rawProps;
+          }
+
+          const newWorkspace = {
+            id: nameInput,
+            title,
             type: "object",
             inspector: {
-              ...(group ? { group } : {}),
-              properties: {
-                open: {
-                  type: "object",
-                  properties: {
-                    file: {
-                      type: "string",
-                      default: "NNested01Gaus.root",
-                    },
-                  },
-                },
-              },
+              ...(newSchema.group ? { group: newSchema.group } : {}),
+              properties: orderedProperties
             },
+            metadata: {
+              ...(payloadMetadata || {}),
+              ...(payloadState ? { state: payloadState } : {})
+            }
           };
+          addWorkspace(newWorkspace);
+          setActiveWorkspace(newWorkspace);
+          runWorkspaceRef.current = null;
         } else {
-          // History exists, build workspace properties ordered by history
-          const nameInput = window.prompt("Workspace name", "NGn_Workspace");
-          if (!nameInput) return;
-          const orderedProperties: any = {};
-          history.forEach((entry: any) => {
-            const key = entry.name;
-            const shortKey = stripGroup(key);
-            if (workspaceState && workspaceState[key]) {
-              orderedProperties[shortKey] = workspaceState[key];
-            }
-          });
-          // Optionally add any remaining properties from workspaceState not in history
-          Object.keys(workspaceState || {}).forEach((key) => {
-            const shortKey = stripGroup(key);
-            if (!(shortKey in orderedProperties)) {
-              orderedProperties[shortKey] = workspaceState[key];
-            }
-          });
-          newWorkspace = {
-            id: `api-${Date.now()}`,
-            title: nameInput,
-            type: "object",
+          let updatedMetadata = { ...(targetWorkspace.metadata || {}) };
+          if (payloadMetadata) updatedMetadata = { ...updatedMetadata, ...payloadMetadata };
+          if (payloadState) updatedMetadata.state = payloadState;
+
+          const mergedRaw = { ...(targetWorkspace.inspector?.properties || {}), ...(newSchema.properties || {}) };
+          const historyArrUpd = parsedJson?.payload?.inspector?.history || newSchema.history || null;
+          let mergedOrdered: any = {};
+          const groupPrefixUpd = newSchema.group ? `${newSchema.group}/` : '';
+          if (Array.isArray(historyArrUpd)) {
+            historyArrUpd.forEach((entry: any) => {
+              const name = typeof entry === 'string' ? entry : entry?.name || entry;
+              if (mergedRaw[name] !== undefined) mergedOrdered[name] = mergedRaw[name];
+              else if (mergedRaw[groupPrefixUpd + name] !== undefined) mergedOrdered[name] = mergedRaw[groupPrefixUpd + name];
+              else {
+                const matchKey = Object.keys(mergedRaw).find(k => k.endsWith('/' + name));
+                if (matchKey) mergedOrdered[name] = mergedRaw[matchKey];
+              }
+            });
+            Object.keys(mergedRaw).forEach((k) => {
+              const short = k.startsWith(groupPrefixUpd) ? k.slice(groupPrefixUpd.length) : k;
+              if (!(short in mergedOrdered)) mergedOrdered[short] = mergedRaw[k];
+            });
+          } else {
+            mergedOrdered = mergedRaw;
+          }
+
+          const updatedWorkspace = {
+            ...targetWorkspace,
             inspector: {
-              ...(group ? { group } : {}),
-              properties: orderedProperties,
+              ...targetWorkspace.inspector,
+              ...(newSchema.group ? { group: newSchema.group } : {}),
+              properties: mergedOrdered
             },
+            metadata: updatedMetadata
           };
+          updateWorkspace(targetWorkspace.id, updatedWorkspace);
+          const freshWorkspace = workspaces.find(ws => ws.id === targetWorkspace.id) || updatedWorkspace;
+          setActiveWorkspace({ ...freshWorkspace });
+          runWorkspaceRef.current = null;
         }
-        addWorkspace(newWorkspace);
-        setActiveWorkspace(newWorkspace);
+      } else if (parsedJson?.payload?.state) {
+        const targetWorkspace = runWorkspaceRef.current || activeWorkspace;
+        if (targetWorkspace && targetWorkspace.id !== "loader") {
+          let updatedMetadata = { ...(targetWorkspace.metadata || {}) };
+          updatedMetadata.state = parsedJson.payload.state;
+          const updatedWorkspace = {
+            ...targetWorkspace,
+            metadata: updatedMetadata
+          };
+          updateWorkspace(targetWorkspace.id, updatedWorkspace);
+          const freshWorkspace = workspaces.find(ws => ws.id === targetWorkspace.id) || updatedWorkspace;
+          setActiveWorkspace({ ...freshWorkspace });
+          runWorkspaceRef.current = null;
+        }
       }
     } catch (error) {
-      console.error("GET /api failed:", error);
+      console.error('GET /api/state failed:', error);
     }
   };
 
@@ -743,7 +878,7 @@ function NdmspcNgntApp() {
       return;
     }
     try {
-      const response = await fetch(`${apiUrl}/reset`, { method: "POST" });
+      const response = await fetch(`${apiUrl}/state`, { method: "DELETE" });
       const data = await response.json();
 
       if (data.result === "success") {
@@ -861,11 +996,10 @@ function NdmspcNgntApp() {
                   setShowServerSelector(false);
                   setTimeout(() => performWebSocketConnection(), 0);
                 }}
-                className={`w-full p-3 rounded-md text-left transition-colors ${
-                  server.id === activeServerId
-                    ? 'bg-primary/20 border border-primary'
-                    : 'bg-muted/30 border border-border hover:bg-muted/50'
-                }`}
+                className={`w-full p-3 rounded-md text-left transition-colors ${server.id === activeServerId
+                  ? 'bg-primary/20 border border-primary'
+                  : 'bg-muted/30 border border-border hover:bg-muted/50'
+                  }`}
               >
                 <p className="text-sm font-medium">{server.name || server.url}</p>
                 <p className="text-xs text-muted-foreground">{server.url}</p>
