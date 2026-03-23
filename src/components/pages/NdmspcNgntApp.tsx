@@ -605,6 +605,7 @@ function NdmspcNgntApp() {
 
       for (let i = 0; i < keys.length; i++) {
         const key = keys[i];
+        // console.log(`[CHECK] key="${key}" against server history and properties`);
 
         if (!foundDifference) {
           const inHistory = historySet.has(key);
@@ -613,10 +614,10 @@ function NdmspcNgntApp() {
             // Compare local vs server properties for this key
             const serverVal = serverProperties[key] ?? null;
             const localVal = localProperties[key] ?? null;
-            console.log(`[COMPARE]1 key="${key}"`, { serverVal, localVal });
+            // console.log(`[COMPARE]1 key="${key}"`, { serverVal, localVal });
 
             if (JSON.stringify(serverVal) !== JSON.stringify(localVal)) {
-              console.log(`[COMPARE] key="${key}"`, { serverVal, localVal });
+              // console.log(`[COMPARE] key="${key}"`, { serverVal, localVal });
               foundDifference = true;
             }
           } else {

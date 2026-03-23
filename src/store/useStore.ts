@@ -82,9 +82,10 @@ export const useStore = create<AppState>()(
       }),
 
       updateConfig: (id, data) => set((state) => {
-        // Update liveConfigs as before
+        // Update liveConfigs
         const newLiveConfigs = { ...state.liveConfigs, [id]: data };
-        // Also update levels in the workspace schema if present
+
+        // Helper: clean nested arrays like 'levels'
         const cleanLevels = (levels: any) =>
           Array.isArray(levels)
             ? levels
@@ -96,39 +97,48 @@ export const useStore = create<AppState>()(
                 .filter((arr) => Array.isArray(arr) ? arr.length > 0 : !!arr)
             : levels;
 
+        // Merge applied form data into the workspace inspector properties by updating
+        // the `default` values (do not add runtime `value` keys).
         const newWorkspaces = state.workspaces.map((ws) => {
           if (ws.id !== id) return ws;
-          const props = ws.inspector?.properties;
-          if (
-            props &&
-            props.reshape &&
-            props.reshape.properties &&
-            props.reshape.properties.levels
-          ) {
-            const cleanedLevels = cleanLevels(data?.reshape?.levels) || props.reshape.properties.levels.default;
-            return {
-              ...ws,
-              inspector: {
-                ...ws.inspector,
-                properties: {
-                  ...props,
-                  reshape: {
-                    ...props.reshape,
-                    properties: {
-                      ...props.reshape.properties,
-                      levels: {
-                        ...props.reshape.properties.levels,
-                        default: cleanedLevels,
-                        value: cleanedLevels // Add or update the actual value as well
-                      }
-                    }
-                  }
+          const props = ws.inspector?.properties || {};
+          // Shallow clone properties to avoid mutating state
+          const mergedProps: any = { ...props };
+
+          Object.entries(data || {}).forEach(([topKey, topVal]: [string, any]) => {
+            const prop = mergedProps[topKey];
+            if (!prop) return; // nothing to merge into
+
+            // If the property is an object with nested properties, merge into those
+            if (prop.type === 'object' && typeof topVal === 'object' && topVal !== null) {
+              const subProps = prop.properties || {};
+              const mergedSubProps: any = { ...subProps };
+              Object.entries(topVal).forEach(([subKey, subVal]: [string, any]) => {
+                if (!mergedSubProps[subKey]) return;
+                // General cleaning for nested-array properties (e.g. array of arrays)
+                const targetPropSchema = mergedSubProps[subKey];
+                if (targetPropSchema?.type === 'array' && targetPropSchema.items?.type === 'array') {
+                  mergedSubProps[subKey] = { ...targetPropSchema, default: cleanLevels(subVal) };
+                } else {
+                  mergedSubProps[subKey] = { ...targetPropSchema, default: subVal };
                 }
-              }
-            };
-          }
-          return ws;
+              });
+              mergedProps[topKey] = { ...prop, properties: mergedSubProps };
+            } else {
+              // Primitive or array at top-level: set default directly
+              mergedProps[topKey] = { ...prop, default: topVal };
+            }
+          });
+
+          return {
+            ...ws,
+            inspector: {
+              ...ws.inspector,
+              properties: mergedProps
+            }
+          };
         });
+
         return {
           workspaces: newWorkspaces,
           liveConfigs: newLiveConfigs
