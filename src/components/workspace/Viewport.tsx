@@ -1,5 +1,6 @@
 import { useStore } from '../../store/useStore';
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Minus, Plus, Maximize2, Minimize2, Columns, Rows, Trash2 } from "lucide-react";
 import { parse as jsrootParse, draw as jsrootDraw, resize as jsrootResize } from "jsroot";
 import useNdmspcWebsocket from "../../hooks/useNdmspcWebsocket";
@@ -9,9 +10,9 @@ import { Button } from "../ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select";
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuTrigger } from "../ui/dropdown-menu";
 import { attachClickHandler, attachDblClickHandler, attachHoverHandler } from "./userHandlers";
-import { Canvas } from '@react-three/fiber';
-import { Scene } from "@/components/visualization/Scene.tsx";
+
 import { histogramSubjectGet } from '@ndmspc/ndmvr';
+import { useCanvasStore } from '@/store/useCanvasStore';
 // import { histogramSubjectGet, configSubjectGet } from '@ndmspc/ndmvr';
 
 
@@ -36,18 +37,25 @@ interface ViewportPadProps {
   entry?: { obj: any; opts: string; handlers?: { click?: any; dbclick?: any; dblclick?: any; hover?: any } };
   forceRemount?: string;
   workspaceId?: string;
-  sceneProps?: Record<string, any>;
 }
 
 // Move this outside ViewportPad so it persists across remounts
 
 
-function ViewportPad({ padId, entry, forceRemount, workspaceId, sceneProps }: ViewportPadProps) {
+function ViewportPad({ padId, entry, forceRemount, workspaceId }: ViewportPadProps) {
   const updateViewportPadTab = useStore((state) => state.updateViewportPadTab);
   const workspace = useStore((state) => state.workspaces.find(ws => ws.id === workspaceId));
   const viewportPadTabs = workspace?.metadata?.viewport?.padTabs || {};
   const singleRef = useRef<HTMLDivElement | null>(null);
+  const sceneContainerRef = useRef<HTMLDivElement | null>(null);
   const tabRefs = useRef<Map<number, HTMLDivElement | null>>(new Map());
+  const {setContainer, setSceneEnabled} = useCanvasStore();
+  const handleSceneContainerRef = useCallback((node: HTMLDivElement | null) => {
+    if (sceneContainerRef.current === node) return;
+
+    sceneContainerRef.current = node;
+    setContainer(node);
+  }, [setContainer]);
   const arrayItems = useMemo(() => {
     const obj = entry?.obj;
     if (!obj?.arr) return [];
@@ -63,6 +71,16 @@ function ViewportPad({ padId, entry, forceRemount, workspaceId, sceneProps }: Vi
     return viewportPadTabs[padId] || `tab-${padId}-0`;
   });
   const [tab3DMode, setTab3DMode] = useState<Record<number, boolean>>({});
+  const tabPanelRefs = useRef<Map<number, HTMLDivElement | null>>(new Map());
+  const [toggleButtonPos, setToggleButtonPos] = useState<{ top: number; left: number } | null>(null);
+  const activeTabIndex = Number.parseInt(activeTab.split('-').pop() || '0', 10);
+  const activeTabItem = arrayItems[activeTabIndex];
+  const canToggleActiveTab3D = Boolean(activeTabItem?.obj3d !== undefined);
+  const isActiveTab3DFullscreen = Boolean(
+    arrayItems?.length &&
+    arrayItems[activeTabIndex]?.obj3d !== undefined &&
+    tab3DMode[activeTabIndex]
+  );
   // Use ResizeObserver to redraw JSROOT when tab content size changes
   const resizeObservers = useRef<Map<number, ResizeObserver>>(new Map());
 
@@ -122,7 +140,7 @@ function ViewportPad({ padId, entry, forceRemount, workspaceId, sceneProps }: Vi
       resizeObservers.current.forEach((observer) => observer.disconnect());
       resizeObservers.current.clear();
     };
-  }, [arrayItems, entry, activeTab]);
+  }, [arrayItems, entry, activeTab, tab3DMode]);
 
   useEffect(() => {
     if (workspaceId) {
@@ -161,77 +179,55 @@ function ViewportPad({ padId, entry, forceRemount, workspaceId, sceneProps }: Vi
   };
   const padRef = useRef<HTMLDivElement | null>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
-
-  /*
-   * ------------------ Delete when JSROOT fixes context menu in fullscreen ------------------
-   *
-   * JSROOT builds its context menu nodes (`.jsroot_ctxt_container`) under `document.body`.
-   * When our pad goes fullscreen, those menu nodes may end up hidden behind the fullscreen element.
-   * We manually move them from `document.body` -> fullscreen pad so they become visible.
-   *
-   * If/when JSROOT fixes stacking for fullscreen, remove the whole block that uses `moveJsrootMenusIntoPad`
-   * (including the `fullscreenchange` + `contextmenu` effects below).
-   */
-  const moveJsrootMenusIntoPad = () => {
-    const fullscreenEl = padRef.current;
-    if (!fullscreenEl || document.fullscreenElement !== fullscreenEl) return;
-
-    // JSROOT puts `.jsroot_ctxt_container` into document.body.
-    const menus = document.body.querySelectorAll(".jsroot_ctxt_container");
-    menus.forEach((el) => {
-      // Actual "move from body -> fullscreen layer" fix.
-      if (el.parentNode === document.body) fullscreenEl.appendChild(el);
-    });
-  };
+  const fullscreenRoot = typeof document === "undefined"
+    ? null
+    : document.getElementById("fullscreen-div");
+  const overlayRoot = typeof document === "undefined" ? null : document.body;
 
   useEffect(() => {
-    const handleFsChange = () => {
-      const fullscreenNow = document.fullscreenElement === padRef.current;
-      setIsFullscreen(fullscreenNow);
+    const updateToggleButtonPosition = () => {
+      if (!canToggleActiveTab3D) {
+        setToggleButtonPos(null);
+        return;
+      }
 
-      setTimeout(() => {
-        tabRefs.current.forEach((container) => {
-          if (container) jsrootResize(container);
-        });
-        if (singleRef.current) jsrootResize(singleRef.current);
+      const panel = tabPanelRefs.current.get(activeTabIndex);
+      if (!panel) {
+        setToggleButtonPos(null);
+        return;
+      }
 
-        // --- Delete when JSROOT fixes context menu in fullscreen ---
-        // Move JSROOT menu nodes into fullscreen pad after layout settles.
-        if (document.fullscreenElement === padRef.current) moveJsrootMenusIntoPad();
-      }, 50);
-    };
-    document.addEventListener("fullscreenchange", handleFsChange);
-    return () => document.removeEventListener("fullscreenchange", handleFsChange);
-  }, []);
-
-  // JSROOT adds the context menu to document.body on `contextmenu`.
-  // In fullscreen it may become hidden behind the fullscreen element,
-  // so move the menu into the fullscreen pad right after the click.
-  useEffect(() => {
-    const el = padRef.current;
-    if (!el) return;
-
-    // --- Delete when JSROOT fixes context menu in fullscreen ---
-    const onContextMenu = () => {
-      if (document.fullscreenElement !== padRef.current) return;
-      // JSROOT often creates/attaches the menu slightly after the native event.
-      // Move the menu nodes from `document.body` -> fullscreen pad layer.
-      setTimeout(() => moveJsrootMenusIntoPad(), 0);
-      // Second attempt shortly after (JSROOT sometimes inserts the menu with a delay).
-      setTimeout(() => moveJsrootMenusIntoPad(), 50);
+      const rect = panel.getBoundingClientRect();
+      setToggleButtonPos({
+        top: Math.round(rect.top + 4),
+        left: Math.round(rect.right - 30),
+      });
     };
 
-    el.addEventListener("contextmenu", onContextMenu, true);
-    return () => el.removeEventListener("contextmenu", onContextMenu, true);
-  }, [padId]);
+    updateToggleButtonPosition();
+    window.addEventListener("resize", updateToggleButtonPosition);
+    window.addEventListener("scroll", updateToggleButtonPosition, true);
 
-  const toggleFullscreen = async () => {
-    if (!padRef.current) return;
-    if (document.fullscreenElement === padRef.current) {
-      await document.exitFullscreen();
-    } else {
-      await padRef.current.requestFullscreen();
-    }
+    const panel = tabPanelRefs.current.get(activeTabIndex);
+    const observer = panel ? new ResizeObserver(updateToggleButtonPosition) : null;
+    if (panel && observer) observer.observe(panel);
+
+    return () => {
+      window.removeEventListener("resize", updateToggleButtonPosition);
+      window.removeEventListener("scroll", updateToggleButtonPosition, true);
+      observer?.disconnect();
+    };
+  }, [activeTabIndex, canToggleActiveTab3D, isFullscreen, tab3DMode]);
+
+  const toggleFullscreen = () => {
+    setIsFullscreen(prev => !prev);
+    // Resize JSROOT after layout transition when entering/exiting app-level fullscreen overlay.
+    setTimeout(() => {
+      tabRefs.current.forEach((container) => {
+        if (container) jsrootResize(container);
+      });
+      if (singleRef.current) jsrootResize(singleRef.current);
+    }, 50);
   };
 
   // Draw with handlers from the specific item (for arrayItems), or from entry for single object
@@ -276,19 +272,49 @@ function ViewportPad({ padId, entry, forceRemount, workspaceId, sceneProps }: Vi
       const newMode = { ...prev, [index]: !prev[index] };
 
       if (!newMode[index]) {
+        setContainer(null);
+        setSceneEnabled(false);
         const container = tabRefs.current.get(index) ?? null;
         drawWithHandler(container, item, entry?.opts ?? "", item.handlers);
       }
+      else setSceneEnabled(true);
       return newMode;
     });
   }
 
   if (arrayItems?.length) {
-    return (
+    const toggle3DButton = overlayRoot && toggleButtonPos && canToggleActiveTab3D
+      ? createPortal(
+          <Button
+            variant="ghost"
+            size="icon"
+            onClick={() => {
+              if (!activeTabItem) return;
+              handle3D(activeTabIndex, activeTabItem);
+            }}
+            disabled={!entry}
+            style={{
+              position: "fixed",
+              top: toggleButtonPos.top,
+              left: toggleButtonPos.left,
+              zIndex: 20050,
+            }}
+            className="pointer-events-auto h-6 w-6 bg-background/95 border border-border shadow-md opacity-100 hover:bg-background disabled:opacity-40 transition-none duration-0"
+            title="Change mode"
+          >
+            {tab3DMode[activeTabIndex] ? '2D' : '3D'}
+          </Button>,
+          overlayRoot
+        )
+      : null;
+
+    const arrayPad = (
       <div
         ref={padRef}
         id={padId}
-        className="w-full h-full bg-background border border-border/50 rounded-sm overflow-hidden relative flex flex-col"
+        className={`w-full h-full border border-border/50 rounded-sm overflow-hidden relative flex flex-col ${
+          isFullscreen && isActiveTab3DFullscreen ? "bg-transparent" : "bg-background"
+        }`}
       >
         <div className="absolute top-1 right-1 z-10 flex gap-1">
           <Button
@@ -330,52 +356,34 @@ function ViewportPad({ padId, entry, forceRemount, workspaceId, sceneProps }: Vi
             ))}
           </TabsList>
           {arrayItems.map((item: any, index: number) => {
-            const is3D = item.obj3d !== undefined;
             return (
               <TabsContent
                 key={`${padId}-content-${index}`}
                 value={`tab-${padId}-${index}`}
                 className="flex-1 mt-0 outline-none relative"
               >
-                <div className="absolute inset-0 overflow-hidden">
-                  {is3D && (
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      onClick={() => {
-                        handle3D(index, item);
-                      }}
-                      disabled={!entry}
-                      className="absolute top-[0px] right-[6px] z-[1000] h-6 w-6 opacity-50 hover:opacity-100 disabled:opacity-20"
-                      title="Change mode"
-                    >
-                      {tab3DMode[index] ? '2D' : '3D'}
-                    </Button>
-                  )}
+                <div
+                  className="absolute inset-0 overflow-hidden"
+                  ref={(node) => {
+                    if (node) {
+                      tabPanelRefs.current.set(index, node);
+                    } else {
+                      tabPanelRefs.current.delete(index);
+                    }
+                  }}
+                >
 
                   {tab3DMode[index]
                     ? (
-                      <Canvas
-                        frameloop="always"
-                        gl={{ antialias: true }}
-                        onCreated={({ gl }) => {
-                          gl.setClearColor('#fdfdfd', 1);
-                          const parent = gl.domElement.parentElement as HTMLDivElement | null;
-                          if (parent) {
-                            parent.style.width = "100%";
-                            parent.style.height = "100%";
-                          }
-                        }}
-                        camera={{ position: [5, 2, 5], fov: 45 }}
-                      >
-                        <Scene
-                          isSpatialMode={true}
-                          {...sceneProps}
+                      <div
+                        key={`${padId}-scene-${index}`}
+                        ref={handleSceneContainerRef}
+                        className="w-full h-full"
                         />
-                      </Canvas>
                     )
                     : (
                       <div
+                        key={`${padId}-jsroot-${index}`}
                         ref={(node) => {
                           if (node) {
                             tabRefs.current.set(index, node);
@@ -408,9 +416,35 @@ function ViewportPad({ padId, entry, forceRemount, workspaceId, sceneProps }: Vi
         )}
       </div>
     );
+
+    if (isFullscreen && fullscreenRoot) {
+      const fullscreenPad = createPortal(
+        <div className="fixed inset-0 z-[9999] p-2">
+          <div className="absolute inset-0 bg-background" aria-hidden="true" />
+          <div className="relative z-[10001] h-full">
+            {arrayPad}
+          </div>
+        </div>,
+        fullscreenRoot
+      );
+
+      return (
+        <>
+          {fullscreenPad}
+          {toggle3DButton}
+        </>
+      );
+    }
+
+    return (
+      <>
+        {arrayPad}
+        {toggle3DButton}
+      </>
+    );
   }
 
-  return (
+  const singlePad = (
     <div
       ref={padRef}
       id={padId}
@@ -450,6 +484,20 @@ function ViewportPad({ padId, entry, forceRemount, workspaceId, sceneProps }: Vi
       )}
     </div>
   );
+
+  if (isFullscreen && fullscreenRoot) {
+    return createPortal(
+      <div className="fixed inset-0 z-[9999] p-2">
+        <div className="absolute inset-0 bg-background" aria-hidden="true" />
+        <div className="relative z-[10001] h-full">
+          {singlePad}
+        </div>
+      </div>,
+      fullscreenRoot
+    );
+  }
+
+  return singlePad;
 }
 
 export function Viewport({
@@ -463,7 +511,7 @@ export function Viewport({
   onColsIncrease,
   onColsDecrease,
   onMaxPadsChange,
-  sceneProps
+  sceneProps: _sceneProps
 }: ViewportProps) {
   const padsPerPage = gridRows * gridCols;
   const [page, setPage] = useState(0);
@@ -1153,7 +1201,6 @@ export function Viewport({
             entry={padEntries[padId]}
             forceRemount={`${gridRows}-${gridCols}`}
             workspaceId={workspaceId}
-            sceneProps={sceneProps}
           />
         ))}
       </div>

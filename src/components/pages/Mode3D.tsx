@@ -21,12 +21,11 @@ interface Mode3DProps {
   // Scene props
   liveConfigs: any;
   handleFormChange: (data: any) => void;
-  mockUser: any;
   handleFileUpload: (e: React.ChangeEvent<HTMLInputElement>) => void;
   handleExport: (workspaceId: string) => void;
   handleRun: (workspaceId: string) => Promise<void>;
-  handleRenameWorkspace: (id: string, newTitle: string) => void;
-  handleDeleteWorkspace: (id: string) => void;
+  handleRenameWorkspace: () => void;
+  handleDeleteWorkspace: () => void;
   handleDeleteProperty: (key: string) => Promise<void>;
 
   // WebSocket props
@@ -58,7 +57,7 @@ interface Mode3DProps {
   handleExecute: () => void;
   handleCloseProgress: () => void;
   handleResetHistory: () => void;
-  handleApiFetch: (endpoint: string) => void;
+  handleApiFetch: () => Promise<void>;
 
   // State Registry
   showStateRegistry: boolean;
@@ -90,7 +89,6 @@ export default function Mode3D({
                                  LOADER_WORKSPACE,
                                  liveConfigs,
                                  handleFormChange,
-                                 mockUser,
                                  handleFileUpload,
                                  handleExport,
                                  handleRun,
@@ -276,7 +274,6 @@ export default function Mode3D({
                   activeWorkspace={activeWorkspace}
                   liveJson={liveConfigs[activeWorkspace.id]}
                   onFormChange={handleFormChange}
-                  user={mockUser}
                   onFileUpload={handleFileUpload}
                   onExport={handleExport}
                   onRun={handleRun}

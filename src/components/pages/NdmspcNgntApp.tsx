@@ -7,7 +7,6 @@ import { parseWebsocketMessage } from "../../lib/utils";
 
 
 // Components
-import Mode3D from "@/components/pages/Mode3D.tsx";
 import Mode2D from "@/components/pages/Mode2D.tsx";
 // @ts-ignore
 import { histogramSubjectGet, configSubjectGet } from "@ndmspc/ndmvr";
@@ -22,6 +21,7 @@ import {
 
 // Data
 import { DEFAULT_SCHEMA, LOADER_WORKSPACE } from "../../data/schemas";
+import CanvasManager from "../visualization/CanvasManager";
 
 
 const CLIENT_HISTORY_WINDOW_MS = 5 * 60 * 1000;
@@ -315,13 +315,6 @@ function NdmspcNgntApp() {
   const [expandedRequestKeys, setExpandedRequestKeys] = useState<Set<string>>(new Set());
   const [isExecuting, setIsExecuting] = useState(false);
   const [selectedRequestKeys, setSelectedRequestKeys] = useState<Set<string>>(new Set());
-
-  const mockUser = {
-    fullName: "Mvala Architect",
-    email: "mvala@f3f-ngnt.io",
-    username: "admin_mvala",
-    roles: ["Super_User"],
-  };
 
   const pushClientCount = useCallback((count: number) => {
     const now = Date.now();
@@ -978,8 +971,44 @@ function NdmspcNgntApp() {
     setExpandedRequestKeys(newSet);
   };
 
+  const sceneProps = {
+    isSpatialMode: true,
+    isExpanded,
+    activeWorkspace,
+    liveJson: liveConfigs[activeWorkspace?.id],
+    onFormChange: handleFormChange,
+    onFileUpload: handleFileUpload,
+    onUrlLoad: undefined,
+    url,
+    setUrl,
+    isLoading,
+    error,
+    onExport: handleExport,
+    onRun: handleRun,
+    onRenameWorkspace: handleRenameWorkspace,
+    onDeleteWorkspace: handleDeleteWorkspace,
+    showProgress,
+    progressItems,
+    isExecuting,
+    autoCloseProgress,
+    selectedRequestKeys,
+    expandedRequestKeys,
+    onExecute: handleExecute,
+    onCloseProgress: handleCloseProgress,
+    onToggleSelect: handleToggleSelect,
+    onToggleExpand: handleToggleExpand,
+    setAutoCloseProgress,
+    wsConnected,
+    onConnectWs: connectWebSocket,
+    handleApiFetch,
+    handleResetHistory,
+    onDeleteProperty: handleDeleteProperty,
+  };
+
   return (
-    <div className="flex h-full w-full bg-background text-foreground transition-colors duration-300 relative overflow-hidden font-sans">
+    <div className="relative h-full">
+    <CanvasManager sceneProps={sceneProps} />
+    <div className="relative flex h-full w-full bg-background text-foreground transition-colors duration-300 overflow-hidden font-sans">
       {/* Server Selector Dialog */}
       <Dialog open={showServerSelector} onOpenChange={setShowServerSelector}>
         <DialogContent className="max-w-sm">
@@ -1009,127 +1038,69 @@ function NdmspcNgntApp() {
         </DialogContent>
       </Dialog>
 
-      {/* Render 2D or 3D mode based on isSpatialMode */}
-      {isSpatialMode ? (
-        <Mode3D
-          isExpanded={isExpanded}
-          setIsExpanded={setIsExpanded}
-          isMobileSidebarOpen={isMobileSidebarOpen}
-          setIsMobileSidebarOpen={setIsMobileSidebarOpen}
-          activeWorkspace={activeWorkspace}
-          setActiveWorkspace={setActiveWorkspace}
-          workspaces={workspaces}
-          LOADER_WORKSPACE={LOADER_WORKSPACE}
-          liveConfigs={liveConfigs}
-          handleFormChange={handleFormChange}
-          mockUser={mockUser}
-          handleFileUpload={handleFileUpload}
-          handleExport={handleExport}
-          handleRun={handleRun}
-          handleRenameWorkspace={handleRenameWorkspace}
-          handleDeleteWorkspace={handleDeleteWorkspace}
-          handleDeleteProperty={handleDeleteProperty}
-          wsConnected={wsConnected}
-          wsConnectSuccess={wsConnectSuccess}
-          wsConnectFailed={wsConnectFailed}
-          wsConnecting={wsConnecting}
-          connectWebSocket={connectWebSocket}
-          disconnectWebSocket={disconnectWebSocket}
-          lastHeartbeat={lastHeartbeat}
-          wsClientCount={wsClientCount}
-          wsClientHistory={wsClientHistory}
-          wsClientList={wsClientList}
-          wsSelfId={wsSelfId}
-          wsServerStartedAt={wsServerStartedAt}
-          wsUrl={wsUrl}
-          showProgress={showProgress}
-          setShowProgress={setShowProgress}
-          isExecuting={isExecuting}
-          progressItems={progressItems}
-          expandedRequestKeys={expandedRequestKeys}
-          selectedRequestKeys={selectedRequestKeys}
-          autoCloseProgress={autoCloseProgress}
-          setAutoCloseProgress={setAutoCloseProgress}
-          handleToggleSelect={handleToggleSelect}
-          handleToggleExpand={handleToggleExpand}
-          handleExecute={handleExecute}
-          handleCloseProgress={handleCloseProgress}
-          showStateRegistry={showStateRegistry}
-          setShowStateRegistry={setShowStateRegistry}
-          isFullscreen={isFullscreen}
-          toggleFullscreen={toggleFullscreen}
-          viewportRef={viewportRef}
-          url={url}
-          setUrl={setUrl}
-          isLoading={isLoading}
-          error={error}
-          handleResetHistory={handleResetHistory}
-          handleApiFetch={handleApiFetch}
-        />
-      ) : (
-        <Mode2D
-          isExpanded={isExpanded}
-          setIsExpanded={setIsExpanded}
-          isMobileSidebarOpen={isMobileSidebarOpen}
-          setIsMobileSidebarOpen={setIsMobileSidebarOpen}
-          activeWorkspace={activeWorkspace}
-          setActiveWorkspace={setActiveWorkspace}
-          workspaces={workspaces}
-          LOADER_WORKSPACE={LOADER_WORKSPACE}
-          inspectorWidth={inspectorWidth}
-          isResizing={isResizing}
-          handleFormChange={handleFormChange}
-          handleExport={handleExport}
-          liveConfigs={liveConfigs}
-          handleFileUpload={handleFileUpload}
-          handleApiFetch={handleApiFetch}
-          handleRenameWorkspace={handleRenameWorkspace}
-          handleDeleteWorkspace={handleDeleteWorkspace}
-          handleDeleteProperty={handleDeleteProperty}
-          handleRun={handleRun}
-          handleResetHistory={handleResetHistory}
-          wsConnected={wsConnected}
-          wsConnectSuccess={wsConnectSuccess}
-          wsConnectFailed={wsConnectFailed}
-          wsConnecting={wsConnecting}
-          connectWebSocket={connectWebSocket}
-          disconnectWebSocket={disconnectWebSocket}
-          lastHeartbeat={lastHeartbeat}
-          wsClientCount={wsClientCount}
-          wsClientHistory={wsClientHistory}
-          wsClientList={wsClientList}
-          wsSelfId={wsSelfId}
-          wsServerStartedAt={wsServerStartedAt}
-          wsUrl={wsUrl}
-          showProgress={showProgress}
-          setShowProgress={setShowProgress}
-          isExecuting={isExecuting}
-          progressItems={progressItems}
-          expandedRequestKeys={expandedRequestKeys}
-          selectedRequestKeys={selectedRequestKeys}
-          autoCloseProgress={autoCloseProgress}
-          setAutoCloseProgress={setAutoCloseProgress}
-          handleToggleSelect={handleToggleSelect}
-          handleToggleExpand={handleToggleExpand}
-          handleExecute={handleExecute}
-          handleCloseProgress={handleCloseProgress}
-          showStateRegistry={showStateRegistry}
-          setShowStateRegistry={setShowStateRegistry}
-          isFullscreen={isFullscreen}
-          toggleFullscreen={toggleFullscreen}
-          viewportRef={viewportRef}
-          handleHeartbeat={handleHeartbeat}
-          handleConnectionEstablished={handleConnectionEstablished}
-          handleConnectionFailed={handleConnectionFailed}
-          handleConnectionClosed={handleConnectionClosed}
-          isSpatialMode={isSpatialMode}
-          setIsSpatialMode={setIsSpatialMode}
-          url={url}
-          setUrl={setUrl}
-          isLoading={isLoading}
-          error={error}
-        />
-      )}
+      <Mode2D
+        isExpanded={isExpanded}
+        setIsExpanded={setIsExpanded}
+        isMobileSidebarOpen={isMobileSidebarOpen}
+        setIsMobileSidebarOpen={setIsMobileSidebarOpen}
+        activeWorkspace={activeWorkspace}
+        setActiveWorkspace={setActiveWorkspace}
+        workspaces={workspaces}
+        LOADER_WORKSPACE={LOADER_WORKSPACE}
+        inspectorWidth={inspectorWidth}
+        isResizing={isResizing}
+        handleFormChange={handleFormChange}
+        handleExport={handleExport}
+        liveConfigs={liveConfigs}
+        handleFileUpload={handleFileUpload}
+        handleApiFetch={handleApiFetch}
+        handleRenameWorkspace={handleRenameWorkspace}
+        handleDeleteWorkspace={handleDeleteWorkspace}
+        handleDeleteProperty={handleDeleteProperty}
+        handleRun={handleRun}
+        handleResetHistory={handleResetHistory}
+        wsConnected={wsConnected}
+        wsConnectSuccess={wsConnectSuccess}
+        wsConnectFailed={wsConnectFailed}
+        wsConnecting={wsConnecting}
+        connectWebSocket={connectWebSocket}
+        disconnectWebSocket={disconnectWebSocket}
+        lastHeartbeat={lastHeartbeat}
+        wsClientCount={wsClientCount}
+        wsClientHistory={wsClientHistory}
+        wsClientList={wsClientList}
+        wsSelfId={wsSelfId}
+        wsServerStartedAt={wsServerStartedAt}
+        wsUrl={wsUrl}
+        showProgress={showProgress}
+        setShowProgress={setShowProgress}
+        isExecuting={isExecuting}
+        progressItems={progressItems}
+        expandedRequestKeys={expandedRequestKeys}
+        selectedRequestKeys={selectedRequestKeys}
+        autoCloseProgress={autoCloseProgress}
+        setAutoCloseProgress={setAutoCloseProgress}
+        handleToggleSelect={handleToggleSelect}
+        handleToggleExpand={handleToggleExpand}
+        handleExecute={handleExecute}
+        handleCloseProgress={handleCloseProgress}
+        showStateRegistry={showStateRegistry}
+        setShowStateRegistry={setShowStateRegistry}
+        isFullscreen={isFullscreen}
+        toggleFullscreen={toggleFullscreen}
+        viewportRef={viewportRef}
+        handleHeartbeat={handleHeartbeat}
+        handleConnectionEstablished={handleConnectionEstablished}
+        handleConnectionFailed={handleConnectionFailed}
+        handleConnectionClosed={handleConnectionClosed}
+        isSpatialMode={isSpatialMode}
+        setIsSpatialMode={setIsSpatialMode}
+        url={url}
+        setUrl={setUrl}
+        isLoading={isLoading}
+        error={error}
+      />
+    </div>
     </div>
   );
 }
