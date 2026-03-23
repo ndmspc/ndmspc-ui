@@ -8,12 +8,47 @@ import {
 import { useKeyboard } from "../../hooks/useKeyboard";
 import { SpatialInspector } from "../inspection/SpatialInspector";
 import { SpatialProgressDialog } from "../workspace/SpatialProgressDialog";
+import { useCanvasStore } from "../../store/useCanvasStore";
 import * as THREE from "three";
 import { Menu, BinInfo, configSubjectGet, NdmvrContent, DrawOptions } from "@ndmspc/ndmvr";
 import { createXRStore, XR } from "@react-three/xr";
 
 const SLOG = (tag: string, ...args: any[]) =>
   console.log(`%c[Scene:${tag}]`, "color:#f59e0b;font-weight:bold", ...args);
+
+export interface SceneProps {
+  isSpatialMode: boolean;
+  isExpanded: boolean;
+  activeWorkspace: any;
+  liveJson: any;
+  onFormChange: (data: any) => void;
+  onFileUpload: (e: React.ChangeEvent<HTMLInputElement>) => void;
+  onUrlLoad?: (url?: string) => void;
+  url: string;
+  setUrl: (url: string) => void;
+  isLoading: boolean;
+  error: string | null;
+  onExport: (workspaceId: string) => void;
+  onRun: (workspaceId: string) => Promise<void>;
+  onRenameWorkspace: () => void;
+  onDeleteWorkspace: () => void;
+  showProgress: boolean;
+  progressItems: Array<{ key: string; status: 'pending' | 'success' | 'error'; message?: string; inputData?: any }>;
+  isExecuting: boolean;
+  autoCloseProgress: boolean;
+  selectedRequestKeys: Set<string>;
+  expandedRequestKeys: Set<string>;
+  onExecute: () => void;
+  onCloseProgress: () => void;
+  onToggleSelect: (index: number) => void;
+  onToggleExpand: (key: string) => void;
+  setAutoCloseProgress: (value: boolean) => void;
+  wsConnected?: boolean;
+  onConnectWs: () => void;
+  handleApiFetch: () => Promise<void>;
+  handleResetHistory: () => void;
+  onDeleteProperty: (key: string) => Promise<void>;
+}
 
 export function Scene({
                         isSpatialMode,
@@ -47,8 +82,9 @@ export function Scene({
                         handleApiFetch,
                         handleResetHistory,
                         onDeleteProperty,
-                      }: any) {
-  const { gl, invalidate } = useThree();
+                      }: SceneProps) {
+      const { invalidate } = useThree();
+    const activeContainer = useCanvasStore((s) => s.container);
   const keys = useKeyboard();
   const rotation = useRef({ x: 0, y: 0 });
   const isDragging = useRef(false);
@@ -73,7 +109,15 @@ export function Scene({
   }, [showProgress, progressItems, isExpanded, activeWorkspace, liveJson, invalidate]);
 
   useEffect(() => {
-    const handleMouseDown = () => (isDragging.current = true);
+    const handleMouseDown = (e: MouseEvent) => {
+      if (e.button !== 0) return;
+      const target = e.target as Node | null;
+      if (!activeContainer || !target || !activeContainer.contains(target)) {
+        isDragging.current = false;
+        return;
+      }
+      isDragging.current = true;
+    };
     const handleMouseUp = () => (isDragging.current = false);
     const handleMouseMove = (e: MouseEvent) => {
       if (!isDragging.current || !isSpatialMode) return;
@@ -81,16 +125,19 @@ export function Scene({
       rotation.current.x -= e.movementY * 0.002;
       rotation.current.x = Math.max(-Math.PI / 2.1, Math.min(Math.PI / 2.1, rotation.current.x));
     };
-    gl.domElement.addEventListener("mousedown", handleMouseDown);
+    // Capture phase guarantees drag start detection even through portal/fullscreen layering.
+    window.addEventListener("mousedown", handleMouseDown, true);
     window.addEventListener("mouseup", handleMouseUp);
     window.addEventListener("mousemove", handleMouseMove);
     return () => {
-      gl.domElement.removeEventListener("mousedown", handleMouseDown);
+      window.removeEventListener("mousedown", handleMouseDown, true);
       window.removeEventListener("mouseup", handleMouseUp);
       window.removeEventListener("mousemove", handleMouseMove);
     };
-  }, [gl, isSpatialMode]);
+  }, [activeContainer, isSpatialMode]);
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
+
+  const DISABLE = false;
 
   useFrame((_, delta) => {
     if (!isSpatialMode || !cameraRef.current) return;
@@ -138,7 +185,7 @@ export function Scene({
               </Menu>
             </NdmvrContent>
 
-            {isExpanded && (
+            {isExpanded && DISABLE && (
               <group position={[2.5, 1.5, 0]}>
                 <SpatialInspector
                   activeWorkspace={activeWorkspace}
@@ -163,7 +210,7 @@ export function Scene({
               </group>
             )}
 
-            {showProgress && (
+            {showProgress && DISABLE && (
               <SpatialProgressDialog
                 progressItems={progressItems}
                 isExecuting={isExecuting}
