@@ -1,9 +1,9 @@
 import { Html, Float, Billboard } from "@react-three/drei";
 import { Button } from "../ui/button";
-import { Play, Loader2, CheckCircle2, XCircle, ChevronDown } from "lucide-react";
+import { Play, Loader2, CheckCircle2, XCircle, AlertTriangle, ChevronDown } from "lucide-react";
 
 interface SpatialProgressDialogProps {
-  progressItems: Array<{ key: string; status: 'pending' | 'success' | 'error'; message?: string; inputData?: any }>;
+  progressItems: Array<{ key: string; status: 'pending' | 'success' | 'error' | 'warning'; message?: string; inputData?: any }>;
   isExecuting: boolean;
   autoCloseProgress: boolean;
   selectedRequestKeys: Set<string>;
@@ -97,6 +97,9 @@ export function SpatialProgressDialog({
                             {item.status === 'success' && (
                               <CheckCircle2 size={16} className="text-green-500" />
                             )}
+                            {item.status === 'warning' && (
+                              <AlertTriangle size={16} className="text-orange-500" />
+                            )}
                             {item.status === 'error' && (
                               <XCircle size={16} className="text-red-500" />
                             )}
@@ -119,6 +122,14 @@ export function SpatialProgressDialog({
                           <pre className="text-xs bg-muted/50 p-2 rounded border border-border/20 overflow-x-auto max-h-40 overflow-y-auto text-foreground/70">
                             {JSON.stringify(item.inputData, null, 2)}
                           </pre>
+                          {item.message && (
+                            <div className="mt-2">
+                              <p className="text-xs text-muted-foreground mb-2 font-semibold">Server response:</p>
+                              <pre className="text-xs bg-muted/50 p-2 rounded border border-border/20 overflow-x-auto max-h-40 overflow-y-auto text-foreground/70">
+                                {item.message}
+                              </pre>
+                            </div>
+                          )}
                         </div>
                       )}
                     </div>

@@ -1,7 +1,7 @@
 import React from 'react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { Loader2, CheckCircle2, XCircle, ChevronDown, Play, Menu, Database, X, Minimize2, Wifi } from 'lucide-react';
+import { Loader2, CheckCircle2, XCircle, AlertTriangle, ChevronDown, Play, Menu, Database, X, Minimize2, Wifi } from 'lucide-react';
 import { Rail } from "../layout/Rail";
 import { Inspector } from "../inspection/Inspector";
 import { Workspace } from "../layout/Workspace";
@@ -206,6 +206,9 @@ export default function Mode2D({
                         {item.status === 'success' && (
                           <CheckCircle2 size={16} className="text-green-500" />
                         )}
+                        {item.status === 'warning' && (
+                          <AlertTriangle size={16} className="text-orange-500" />
+                        )}
                         {item.status === 'error' && (
                           <XCircle size={16} className="text-red-500" />
                         )}
@@ -228,6 +231,14 @@ export default function Mode2D({
                       <pre className="text-xs bg-muted/50 p-2 rounded border border-border/20 overflow-x-auto max-h-40 overflow-y-auto text-foreground/70">
                         {JSON.stringify(item.inputData, null, 2)}
                       </pre>
+                      {item.message && (
+                        <div className="mt-2">
+                          <p className="text-xs text-muted-foreground mb-2 font-semibold">Server response:</p>
+                          <pre className="text-xs bg-muted/50 p-2 rounded border border-border/20 overflow-x-auto max-h-40 overflow-y-auto text-foreground/70">
+                            {item.message}
+                          </pre>
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>

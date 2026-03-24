@@ -33,7 +33,7 @@ export interface SceneProps {
   onRenameWorkspace: () => void;
   onDeleteWorkspace: () => void;
   showProgress: boolean;
-  progressItems: Array<{ key: string; status: 'pending' | 'success' | 'error'; message?: string; inputData?: any }>;
+  progressItems: Array<{ key: string; status: 'pending' | 'success' | 'error' | 'warning'; message?: string; inputData?: any }>;
   isExecuting: boolean;
   autoCloseProgress: boolean;
   selectedRequestKeys: Set<string>;
