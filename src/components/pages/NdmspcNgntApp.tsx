@@ -308,7 +308,7 @@ function NdmspcNgntApp() {
   useEffect(() => {
     if (showProgress) setShowStateRegistry(false);
   }, [showProgress]);
-  const [progressItems, setProgressItems] = useState<Array<{ key: string; status: 'pending' | 'success' | 'error'; message?: string; inputData?: any }>>(
+  const [progressItems, setProgressItems] = useState<Array<{ key: string; status: 'pending' | 'success' | 'error' | 'warning'; message?: string; inputData?: any }>>(
     []
   );
   const [autoCloseProgress, setAutoCloseProgress] = useState(true);
@@ -672,7 +672,20 @@ function NdmspcNgntApp() {
           },
           body: JSON.stringify(value),
         });
-        await response.json();
+        const parsed = await response.json();
+
+        // If server returned an error or results payload inside the OK response, treat as a warning and stop the batch
+        if (parsed && (parsed.error || parsed.results)) {
+          const payload = parsed.error ?? parsed.results;
+          const errMsg = typeof payload === 'string' ? payload : JSON.stringify(payload);
+          setProgressItems(prev => [
+            ...prev.slice(0, i),
+            { ...prev[i], status: 'warning' as const, message: errMsg },
+            ...prev.slice(i + 1)
+          ]);
+          // stop executing further requests in the batch
+          break;
+        }
 
         // Update progress item to success
         setProgressItems(prev => [
@@ -690,6 +703,8 @@ function NdmspcNgntApp() {
           { ...prev[i], status: 'error' as const, message: errorMsg },
           ...prev.slice(i + 1)
         ]);
+        // stop executing further requests on network/error
+        break;
       }
     }
 

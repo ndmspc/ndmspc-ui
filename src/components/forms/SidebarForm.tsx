@@ -858,23 +858,29 @@ export function SidebarForm({ schema, onChange, initialValues, onExport, onRun, 
         />
 
         <div className="flex flex-col gap-2 pt-4">
+          <Button type="button" variant="ghost" size="sm" onClick={() => form.reset(schemaDefaults)} className="w-full h-8 rounded-full text-[9px] uppercase font-bold text-muted-foreground hover:text-primary">
+            <RotateCcw size={10} className="mr-2" /> Reset Defaults
+          </Button>
           <Button type="submit" size="sm" disabled={!isDirty} className="w-full h-8 rounded-full text-[10px] uppercase font-black shadow-lg disabled:opacity-30">
             <Check size={12} className="mr-2" /> Apply
           </Button>
           {onRun && (
-            <Button
-              type="button"
-              variant="default"
-              size="sm"
-              onClick={() => handleRunClick(schema.id)}
-              className={`w-full h-8 rounded-full text-[10px] uppercase font-black text-white ${wsConnected ? 'bg-green-600 hover:bg-green-700' : 'bg-amber-600 hover:bg-amber-700'}`}
-            >
-              <Play size={11} className="mr-2" /> {wsConnected ? 'Run' : 'Connect & Run'}
-            </Button>
+            <>
+              <Button
+                type="button"
+                variant="default"
+                size="sm"
+                onClick={() => handleRunClick(schema.id)}
+                disabled={isDirty}
+                className={`w-full h-8 rounded-full text-[10px] uppercase font-black text-white ${wsConnected ? 'bg-green-600 hover:bg-green-700' : 'bg-amber-600 hover:bg-amber-700'}`}
+              >
+                <Play size={11} className="mr-2" /> {wsConnected ? 'Run' : 'Connect & Run'}
+              </Button>
+              {isDirty && (
+                <div className="text-xs text-muted-foreground mt-1">Apply changes to enable Run.</div>
+              )}
+            </>
           )}
-          <Button type="button" variant="ghost" size="sm" onClick={() => form.reset(schemaDefaults)} className="w-full h-8 rounded-full text-[9px] uppercase font-bold text-muted-foreground hover:text-primary">
-            <RotateCcw size={10} className="mr-2" /> Reset Defaults
-          </Button>
           {onExport && (
             <Button type="button" variant="ghost" size="sm" onClick={() => onExport(schema.id)} className="w-full h-8 rounded-full text-[9px] uppercase font-bold border-primary/20 hover:bg-primary/5">
               <DownloadCloud size={11} className="mr-2" /> Export Workspace
