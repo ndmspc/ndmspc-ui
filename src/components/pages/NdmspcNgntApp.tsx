@@ -667,6 +667,8 @@ function NdmspcNgntApp() {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
+            // Instruct server not to broadcast workspace/state to websocket for these batch requests
+            "X-NDMSPC-Suppress-Workspace-Publish": "1",
           },
           body: JSON.stringify(value),
         });
