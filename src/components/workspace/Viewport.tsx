@@ -219,15 +219,32 @@ function ViewportPad({ padId, entry, forceRemount, workspaceId }: ViewportPadPro
     };
   }, [activeTabIndex, canToggleActiveTab3D, isFullscreen, tab3DMode]);
 
-  const toggleFullscreen = () => {
-    setIsFullscreen(prev => !prev);
-    // Resize JSROOT after layout transition when entering/exiting app-level fullscreen overlay.
-    setTimeout(() => {
+  useEffect(() => {
+    if (!isFullscreen) return;
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setIsFullscreen(false);
+      }
+    };
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [isFullscreen]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
       tabRefs.current.forEach((container) => {
         if (container) jsrootResize(container);
       });
       if (singleRef.current) jsrootResize(singleRef.current);
     }, 50);
+
+    return () => window.clearTimeout(timer);
+  }, [isFullscreen]);
+
+  const toggleFullscreen = () => {
+    setIsFullscreen(prev => !prev);
   };
 
   // Draw with handlers from the specific item (for arrayItems), or from entry for single object
