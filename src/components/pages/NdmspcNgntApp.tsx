@@ -125,6 +125,7 @@ function NdmspcNgntApp() {
       }
       setWsConnected(false);
       setLastHeartbeat(null);
+      setWsHeartbeat(null);
       setWsClientCount(null);
       setWsClientHistory([]);
       setWsClientList([]);
@@ -184,6 +185,7 @@ function NdmspcNgntApp() {
     setWsConnectFailed(true);
     setWsConnectSuccess(false); // Hide success if failed
     setLastHeartbeat(null);
+    setWsHeartbeat(null);
     setWsClientCount(null);
     setWsClientHistory([]);
     setWsClientList([]);
@@ -208,6 +210,7 @@ function NdmspcNgntApp() {
     setWsConnected(false);
     setWsConnecting(false);
     setLastHeartbeat(null);
+    setWsHeartbeat(null);
     setWsClientCount(null);
     setWsClientHistory([]);
     setWsClientList([]);
@@ -288,6 +291,7 @@ function NdmspcNgntApp() {
   const [wsClientList, setWsClientList] = useState<Array<{ wsId: number; username: string; connectedAt?: number }>>([]);
   const [wsSelfId, setWsSelfId] = useState<number | null>(null);
   const [wsServerStartedAt, setWsServerStartedAt] = useState<number | null>(null);
+  const [wsHeartbeat, setWsHeartbeat] = useState<any | null>(null);
 
   // Resizable Logic
   const [inspectorWidth, setInspectorWidth] = useState<number | null>(null);
@@ -340,6 +344,8 @@ function NdmspcNgntApp() {
 
     // ── Standard events ──────────────────────────────────────────────────────
     if (parsedJson?.event === "heartbeat") {
+      // store the full heartbeat payload for display in header
+      setWsHeartbeat(parsedJson?.payload ?? null);
       const nextCount = parsedJson?.payload?.clients;
       if (typeof nextCount === "number") pushClientCount(nextCount);
       const serverStartedAt = parsedJson?.payload?.serverStartedAt;
@@ -1089,6 +1095,7 @@ function NdmspcNgntApp() {
         wsClientList={wsClientList}
         wsSelfId={wsSelfId}
         wsServerStartedAt={wsServerStartedAt}
+        wsHeartbeat={wsHeartbeat}
         wsUrl={wsUrl}
         showProgress={showProgress}
         setShowProgress={setShowProgress}

@@ -6,6 +6,8 @@ import { Button } from "../ui/button";
 interface TopHeaderProps {
   wsConnected?: boolean;
   lastHeartbeat?: number | null;
+  // heartbeat payload from server - shape may vary, keep flexible
+  wsHeartbeat?: any | null;
   wsClientCount?: number | null;
   wsClientHistory?: Array<{ timestamp: number; count: number }>;
   wsClientList?: Array<{ wsId: number; username: string; connectedAt?: number }>;
@@ -16,7 +18,7 @@ interface TopHeaderProps {
   onDisconnectWs?: () => void;
 }
 
-export function TopHeader({ wsConnected = false, lastHeartbeat = null, wsClientCount = null, wsClientHistory = [], wsClientList = [], wsSelfId = null, wsServerStartedAt = null, wsUrl = "ws://localhost:8080/ws/root.websocket", onConnectWs, onDisconnectWs }: TopHeaderProps) {
+export function TopHeader({ wsConnected = false, lastHeartbeat = null, wsHeartbeat = null, wsClientCount = null, wsClientHistory = [], wsClientList = [], wsSelfId = null, wsServerStartedAt = null, wsUrl = "ws://localhost:8080/ws/root.websocket", onConnectWs, onDisconnectWs }: TopHeaderProps) {
   const [isDark, setIsDark] = useState(() =>
     document.documentElement.classList.contains("dark")
   );
@@ -132,6 +134,107 @@ export function TopHeader({ wsConnected = false, lastHeartbeat = null, wsClientC
       return `${minutes}m ${seconds}s`;
     }
     return `${seconds}s`;
+  };
+
+  const formatBytes = (bytes?: number) => {
+    if (typeof bytes !== "number") return "--";
+    if (bytes < 1024) return `${bytes} B`;
+    const kb = bytes / 1024;
+    if (kb < 1024) return `${kb.toFixed(1)} KB`;
+    const mb = kb / 1024;
+    if (mb < 1024) return `${mb.toFixed(1)} MB`;
+    return `${(mb / 1024).toFixed(2)} GB`;
+  };
+
+  const formatKb = (kb?: number) => {
+    if (typeof kb !== "number") return "--";
+    if (kb < 1024) return `${kb} KB`;
+    const mb = kb / 1024;
+    if (mb < 1024) return `${mb.toFixed(1)} MB`;
+    return `${(mb / 1024).toFixed(2)} GB`;
+  };
+
+  // const formatPercent = (part?: number, total?: number) => {
+  //   if (typeof part !== "number" || typeof total !== "number" || total === 0) return "--";
+  //   return `${Math.round((part / total) * 100)}%`;
+  // };
+
+  const renderHeartbeatStats = () => {
+    if (!wsHeartbeat) {
+      return <p className="text-[10px] text-muted-foreground">No system stats</p>;
+    }
+
+    const sys = wsHeartbeat.system;
+    const file = wsHeartbeat.file;
+    const net = wsHeartbeat.net;
+
+    const cpuTotal = typeof sys?.cpu_total === 'number' ? `${sys.cpu_total.toFixed(1)}%` : '--';
+    const cpuUser = typeof sys?.cpu_user === 'number' ? `${sys.cpu_user.toFixed(1)}%` : '--';
+    const cpuSys = typeof sys?.cpu_sys === 'number' ? `${sys.cpu_sys.toFixed(1)}%` : '--';
+    const memRss = formatKb(sys?.mem_rss_kb);
+    const memVsize = formatKb(sys?.mem_vsize_kb);
+
+    const fileTotalRead = file?.counters?.totalRead;
+    const fileTotalWritten = file?.counters?.totalWritten;
+    const fileSpeedRead = file?.speed?.total_read_bps;
+    const fileSpeedWrite = file?.speed?.total_write_bps;
+
+    const netTotalRx = net?.counters?.total_rx;
+    const netTotalTx = net?.counters?.total_tx;
+    const netRxBps = net?.speed?.total_rx_bps;
+    const netTxBps = net?.speed?.total_tx_bps;
+
+    const fileList = file?.counters?.files ?? [];
+    const netIfaces = net?.speed?.interfaces ?? net?.counters?.interfaces ?? [];
+
+    return (
+      <div className="space-y-2 text-[12px]">
+        <div className="grid grid-cols-2 gap-3">
+          <div>
+            <p className="text-muted-foreground">CPU</p>
+            <div className="font-semibold text-foreground">Total {cpuTotal} · User {cpuUser} · Sys {cpuSys}</div>
+          </div>
+          <div>
+            <p className="text-muted-foreground">Memory</p>
+            <div className="font-semibold text-foreground">RSS {memRss} · VSize {memVsize}</div>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 gap-3">
+          <div>
+            <p className="text-muted-foreground">Files</p>
+            <div className="font-semibold text-foreground">Read {formatBytes(fileTotalRead)} · Written {formatBytes(fileTotalWritten)}</div>
+            <div className="text-[11px] text-muted-foreground">Speed: R {fileSpeedRead ? `${Math.round(fileSpeedRead)} B/s` : '--'} · W {fileSpeedWrite ? `${Math.round(fileSpeedWrite)} B/s` : '--'}</div>
+            {fileList.length > 0 && (
+              <div className="mt-1 max-h-20 overflow-y-auto text-[11px] text-muted-foreground">
+                {fileList.slice(0, 4).map((f: any, idx: number) => (
+                  <div key={`${f.name}-${idx}-${f.bytesRead ?? 0}-${f.bytesWritten ?? 0}`} className="flex justify-between">
+                    <span className="truncate">{f.name}</span>
+                    <span>{formatBytes(f.bytesRead)} / {formatBytes(f.bytesWritten)}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div>
+            <p className="text-muted-foreground">Network</p>
+            <div className="font-semibold text-foreground">RX {formatBytes(netTotalRx)} · TX {formatBytes(netTotalTx)}</div>
+            <div className="text-[11px] text-muted-foreground">Speed: RX {netRxBps ? `${Math.round(netRxBps)} B/s` : '--'} · TX {netTxBps ? `${Math.round(netTxBps)} B/s` : '--'}</div>
+            {netIfaces.length > 0 && (
+              <div className="mt-1 max-h-20 overflow-y-auto text-[11px] text-muted-foreground">
+                {netIfaces.slice(0, 6).map((i: any, idx: number) => (
+                  <div key={`${i.name}-${idx}`} className="flex justify-between">
+                    <span className="truncate">{i.name}</span>
+                    <span>{i.rx_bps || i.rx ? `${Math.round(i.rx_bps ?? i.rx)} B/s` : '0'}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    );
   };
 
   const renderClientList = () => {
@@ -263,6 +366,12 @@ export function TopHeader({ wsConnected = false, lastHeartbeat = null, wsClientC
             <div>
               <p className="text-muted-foreground mb-1">Users info</p>
               {renderClientList()}
+            </div>
+
+            {/* Heartbeat / System Stats */}
+            <div className="pt-3 border-t border-border/30">
+              <p className="text-muted-foreground mb-1">System Stats</p>
+              {renderHeartbeatStats()}
             </div>
 
             {/* Connection Actions */}

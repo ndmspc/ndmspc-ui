@@ -41,6 +41,7 @@ interface Mode3DProps {
   wsClientList: any[];
   wsSelfId: number | null;
   wsServerStartedAt: number | null;
+  wsHeartbeat?: any | null;
   wsUrl: string;
 
   // Progress Dialog props (3D shows in Scene)
@@ -107,6 +108,7 @@ export default function Mode3D({
                                  wsClientList,
                                  wsSelfId,
                                  wsServerStartedAt,
+                                wsHeartbeat,
                                  wsUrl,
                                  showProgress,
                                  isExecuting,
@@ -232,6 +234,7 @@ export default function Mode3D({
               <TopHeader
                 wsConnected={wsConnected}
                 lastHeartbeat={lastHeartbeat}
+                wsHeartbeat={wsHeartbeat}
                 wsClientCount={wsClientCount}
                 wsClientHistory={wsClientHistory}
                 wsClientList={wsClientList}
