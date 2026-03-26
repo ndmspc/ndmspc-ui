@@ -47,6 +47,7 @@ interface Mode2DProps {
   wsSelfId: number | null;
   wsServerStartedAt: number | null;
   wsUrl: string;
+  wsHeartbeat?: any | null;
 
   // Progress Dialog props
   showProgress: boolean;
@@ -124,6 +125,7 @@ export default function Mode2D({
                                  wsSelfId,
                                  wsServerStartedAt,
                                  wsUrl,
+                                 wsHeartbeat,
                                  showProgress,
                                  setShowProgress,
                                  isExecuting,
@@ -421,6 +423,7 @@ export default function Mode2D({
               <TopHeader
                 wsConnected={wsConnected}
                 lastHeartbeat={lastHeartbeat}
+                wsHeartbeat={wsHeartbeat}
                 wsClientCount={wsClientCount}
                 wsClientHistory={wsClientHistory}
                 wsClientList={wsClientList}
