@@ -6,6 +6,7 @@ import { Rail } from "../layout/Rail";
 import { Inspector } from "../inspection/Inspector";
 import { Workspace } from "../layout/Workspace";
 import { TopHeader } from "../layout/Header";
+import SystemStatsCompact from "../layout/SystemStatsCompact";
 import { StateManager } from "../store/StateManager";
 
 interface Mode2DProps {
@@ -75,10 +76,7 @@ interface Mode2DProps {
   viewportRef: React.RefObject<HTMLDivElement | null>;
 
   // Workspace callbacks
-  handleHeartbeat: () => void;
-  handleConnectionEstablished: () => void;
-  handleConnectionFailed: (_error: any) => void;
-  handleConnectionClosed: () => void;
+  // (WebSocket callbacks removed — handled at app level)
 
   // Spatial mode toggle
   isSpatialMode: boolean;
@@ -143,17 +141,14 @@ export default function Mode2D({
                                  isFullscreen,
                                  toggleFullscreen,
                                  viewportRef,
-                                 handleHeartbeat,
-                                 handleConnectionEstablished,
-                                 handleConnectionFailed,
-                                 handleConnectionClosed,
+                                
                                  url,
                                  setUrl,
                                  isLoading,
                                  error,
-                               }: Mode2DProps) {
+}: Mode2DProps) {
   return (
-    <>
+  <>
       {/* Progress Dialog - 2D Mode Only */}
       <Dialog open={showProgress} onOpenChange={(open) => {
         if (open) {
@@ -173,6 +168,7 @@ export default function Mode2D({
               {isExecuting ? 'Progress of API requests' : 'Review and execute HTTP requests'}
             </DialogDescription>
           </DialogHeader>
+          {wsHeartbeat && <SystemStatsCompact wsHeartbeat={wsHeartbeat} />}
           <div className="space-y-2 max-h-[60vh] overflow-y-auto">
             {progressItems.map((item, index) => {
               const isExpanded = expandedRequestKeys.has(item.key);
@@ -459,10 +455,6 @@ export default function Mode2D({
                   liveJson={liveConfigs[activeWorkspace.id]}
                   activeTitle={activeWorkspace.title}
                   workspaceId={activeWorkspace.id}
-                  onHeartbeat={handleHeartbeat}
-                  onConnectionEstablished={handleConnectionEstablished}
-                  onConnectionFailed={handleConnectionFailed}
-                  onConnectionClosed={handleConnectionClosed}
                   sceneProps={{
                     activeWorkspace,
                     liveJson: liveConfigs[activeWorkspace.id],

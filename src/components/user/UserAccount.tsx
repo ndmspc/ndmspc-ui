@@ -28,6 +28,7 @@ export function UserAccount() {
   const [showSettings, setShowSettings] = useState(false);
   const { workspaces, deleteWorkspace, clearAllWorkspaces, resetToDefaults } = useStore();
   const { servers, activeServerId, addServer, removeServer, setActiveServer, updateServer } = useApiStore();
+  const getActiveServer = useApiStore.getState().getActiveServer;
   
   // API Server state
   const [newServerName, setNewServerName] = useState('');
@@ -96,6 +97,41 @@ export function UserAccount() {
     if (servers.length > 1 && window.confirm('Remove this API server?')) {
       removeServer(id);
     }
+  };
+
+  // Heartbeat setting
+  const [heartbeatMs, setHeartbeatMs] = useState<string>('');
+  const [hbStatus, setHbStatus] = useState<string | null>(null);
+
+  const handleSaveHeartbeat = async () => {
+    const srv = getActiveServer();
+    if (!srv) {
+      setHbStatus('No active server');
+      return;
+    }
+    const url = `${srv.url.replace(/\/$/, '')}/state`;
+    const val = Number(heartbeatMs);
+    if (!Number.isFinite(val) || val < 0) {
+      setHbStatus('Invalid heartbeat value');
+      return;
+    }
+    try {
+      setHbStatus('Saving...');
+      const res = await fetch(url, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ heartbeat: val }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setHbStatus(`Error: ${json.error || res.statusText}`);
+      } else {
+        setHbStatus('Saved');
+      }
+    } catch (e: any) {
+      setHbStatus(`Network error: ${e.message || e}`);
+    }
+    setTimeout(() => setHbStatus(null), 3000);
   };
 
   return (
@@ -252,8 +288,8 @@ export function UserAccount() {
 
     {/* Settings Dialog */}
     <Dialog open={showSettings} onOpenChange={setShowSettings}>
-      <DialogContent className="max-w-2xl max-h-[85vh] flex flex-col">
-        <DialogHeader>
+      <DialogContent className="w-full sm:w-[1200px] lg:w-[1400px] h-[90vh] sm:h-[800px] flex flex-col">
+          <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Settings className="h-5 w-5" />
             Settings
@@ -263,8 +299,12 @@ export function UserAccount() {
           </DialogDescription>
         </DialogHeader>
         
-        <Tabs defaultValue="workspaces" className="flex-1 flex flex-col">
+        <Tabs defaultValue="workspaces" className="flex-1 flex flex-col overflow-hidden">
           <TabsList className="w-full justify-start">
+            <TabsTrigger value="general" className="flex items-center gap-2">
+              <Server size={14} />
+              General
+            </TabsTrigger>
             <TabsTrigger value="workspaces" className="flex items-center gap-2">
               <FolderOpen size={14} />
               Workspaces
@@ -275,7 +315,29 @@ export function UserAccount() {
             </TabsTrigger>
           </TabsList>
 
-          <TabsContent value="workspaces" className="flex-1 mt-4 space-y-6">
+          <TabsContent value="general" className="flex-1 mt-4 overflow-auto p-4 space-y-6">
+            <div className="space-y-3">
+              <h3 className="text-sm font-semibold">General</h3>
+              <div>
+                <Label htmlFor="heartbeat-ms" className="text-xs mb-1 block">Heartbeat timeout (ms)</Label>
+                <Input
+                  id="heartbeat-ms"
+                  value={heartbeatMs}
+                  onChange={(e) => setHeartbeatMs(e.target.value)}
+                  className="h-8 text-xs font-mono"
+                  placeholder="e.g. 10000"
+                />
+                <div className="flex items-center gap-2 mt-2">
+                  <Button onClick={handleSaveHeartbeat} size="sm" className="h-8 text-xs">Save</Button>
+                  {hbStatus && <span className="text-xs text-muted-foreground">{hbStatus}</span>}
+                </div>
+                <p className="text-[10px] text-muted-foreground mt-2">Sends a PATCH to the active API server: <span className="font-mono">/state</span></p>
+              </div>
+            </div>
+
+          </TabsContent>
+
+          <TabsContent value="workspaces" className="flex-1 mt-4 overflow-auto p-4 space-y-6">
             {/* Storage Actions */}
             <div className="space-y-3">
               <h3 className="text-sm font-semibold">Storage Actions</h3>
@@ -339,7 +401,7 @@ export function UserAccount() {
             </div>
           </TabsContent>
 
-          <TabsContent value="api-servers" className="flex-1 mt-4 flex flex-col">
+          <TabsContent value="api-servers" className="flex-1 mt-4 overflow-auto p-4 flex flex-col">
             {/* Server List */}
             <div className="flex-1 space-y-3">
               <h3 className="text-sm font-semibold">API Servers ({servers.length})</h3>
