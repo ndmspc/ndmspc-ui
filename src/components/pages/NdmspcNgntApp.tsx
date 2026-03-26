@@ -126,6 +126,8 @@ function NdmspcNgntApp() {
       setWsConnected(false);
       setLastHeartbeat(null);
       setWsHeartbeat(null);
+      // clear any pending buffered heartbeat apply
+      clearPendingHeartbeat();
       setWsClientCount(null);
       setWsClientHistory([]);
       setWsClientList([]);
@@ -219,6 +221,8 @@ function NdmspcNgntApp() {
     if (heartbeatTimeoutRef.current) {
       clearTimeout(heartbeatTimeoutRef.current);
     }
+    // Clear any pending heartbeat buffer/timer to avoid late updates
+    clearPendingHeartbeat();
   }, []);
 
   // Cleanup: disconnect when component unmounts (no auto-connect - user must manually connect via button)
@@ -243,12 +247,7 @@ function NdmspcNgntApp() {
     };
   }, []);
 
-  // Handle heartbeat updates from DataStreamViewer
-  const handleHeartbeat = useCallback(() => {
-    setWsConnected(true); // Ensure connection is marked as active when heartbeats flow
-    setLastHeartbeat(Date.now());
-    resetHeartbeatTimeout();
-  }, [resetHeartbeatTimeout]);
+  // Heartbeat handling is performed inline when heartbeat payloads are applied
 
   const { workspaces, liveConfigs, addWorkspace, deleteWorkspace, updateConfig, updateWorkspaceTitle, updateWorkspace, importWorkspace } = useStore();
 
@@ -293,6 +292,7 @@ function NdmspcNgntApp() {
   const [wsServerStartedAt, setWsServerStartedAt] = useState<number | null>(null);
   const [wsHeartbeat, setWsHeartbeat] = useState<any | null>(null);
 
+
   // Resizable Logic
   const [inspectorWidth, setInspectorWidth] = useState<number | null>(null);
   const isResizing = useRef(false);
@@ -307,6 +307,9 @@ function NdmspcNgntApp() {
 
   // Progress tracking
   const [showProgress, setShowProgress] = useState(false);
+
+  // Remember previous server heartbeat to restore after Run dialog closes
+  const prevHeartbeatRef = useRef<number | null>(null);
 
   // Hide Registry when dialog is open (do not restore)
   useEffect(() => {
@@ -329,6 +332,58 @@ function NdmspcNgntApp() {
     });
   }, []);
 
+  // Buffer heartbeat updates to avoid flooding renders during high-frequency heartbeats
+  const heartbeatBufferRef = useRef<any | null>(null);
+  const heartbeatTimerRef = useRef<number | null>(null);
+  const latestClientCountRef = useRef<number | null>(null);
+  const HEARTBEAT_APPLY_DELAY = 150; // ms
+  const MIN_HEARTBEAT_INTERVAL = 200; // ms - drop heartbeats faster than this
+  const lastHeartbeatAppliedRef = useRef<number>(0);
+  const lastHeartbeatPayloadRef = useRef<string | null>(null);
+
+  const scheduleApplyHeartbeat = useCallback(() => {
+    if (heartbeatTimerRef.current != null) return;
+    heartbeatTimerRef.current = window.setTimeout(() => {
+      const payload = heartbeatBufferRef.current;
+      const clientCount = latestClientCountRef.current;
+      if (payload !== null) {
+        try {
+          const payloadStr = JSON.stringify(payload);
+          if (payloadStr !== lastHeartbeatPayloadRef.current) {
+            const appliedAt = Date.now();
+            setWsHeartbeat(payload);
+            lastHeartbeatPayloadRef.current = payloadStr;
+            lastHeartbeatAppliedRef.current = appliedAt;
+            setLastHeartbeat(appliedAt);
+          }
+        } catch (e) {
+          const appliedAt = Date.now();
+          setWsHeartbeat(payload);
+          lastHeartbeatAppliedRef.current = appliedAt;
+          setLastHeartbeat(appliedAt);
+        }
+      }
+      if (typeof clientCount === 'number') {
+        pushClientCount(clientCount);
+      }
+      heartbeatBufferRef.current = null;
+      latestClientCountRef.current = null;
+      if (heartbeatTimerRef.current != null) {
+        clearTimeout(heartbeatTimerRef.current);
+        heartbeatTimerRef.current = null;
+      }
+    }, HEARTBEAT_APPLY_DELAY) as unknown as number;
+  }, [pushClientCount]);
+
+  const clearPendingHeartbeat = useCallback(() => {
+    if (heartbeatTimerRef.current != null) {
+      clearTimeout(heartbeatTimerRef.current);
+      heartbeatTimerRef.current = null;
+    }
+    heartbeatBufferRef.current = null;
+    latestClientCountRef.current = null;
+  }, []);
+
   // Handle WebSocket messages for workspace schema updates
   const handleWebsocketMessage = useCallback((data: any) => {
     const { parsedJson } = parseWebsocketMessage(data);
@@ -344,13 +399,22 @@ function NdmspcNgntApp() {
 
     // ── Standard events ──────────────────────────────────────────────────────
     if (parsedJson?.event === "heartbeat") {
-      // store the full heartbeat payload for display in header
-      setWsHeartbeat(parsedJson?.payload ?? null);
-      const nextCount = parsedJson?.payload?.clients;
-      if (typeof nextCount === "number") pushClientCount(nextCount);
-      const serverStartedAt = parsedJson?.payload?.serverStartedAt;
+      // Drop heartbeats that arrive too frequently to avoid UI churn
+      const now = Date.now();
+      if (now - (lastHeartbeatAppliedRef.current || 0) < MIN_HEARTBEAT_INTERVAL) {
+        // Too soon since last applied heartbeat — drop/coalesce silently
+        return;
+      }
+
+      // Buffer heartbeat payload and apply in batches to avoid frequent rerenders
+      const payload = parsedJson?.payload ?? null;
+      heartbeatBufferRef.current = payload;
+      const nextCount = payload?.clients;
+      if (typeof nextCount === "number") latestClientCountRef.current = nextCount;
+      scheduleApplyHeartbeat();
+      const serverStartedAt = payload?.serverStartedAt;
       if (typeof serverStartedAt === "number") setWsServerStartedAt(serverStartedAt);
-      const users = parsedJson?.payload?.users;
+      const users = payload?.users;
       if (Array.isArray(users)) setWsClientList(normalizeUsers(users));
 
     } else if (parsedJson?.event === "welcome") {
@@ -402,7 +466,7 @@ function NdmspcNgntApp() {
     //   });
     // }
 
-    console.log("%c[WS:message]", "color:#a78bfa;font-weight:bold", parsedJson);
+    if (import.meta.env.DEV) console.log("%c[WS:message]", "color:#a78bfa;font-weight:bold", parsedJson);
 
     // ── Workspace schema update ───────────────────────────────────────────────
     let newSchema = null;
@@ -607,34 +671,33 @@ function NdmspcNgntApp() {
 
       const historySet = new Set(serverHistory);
       const selected = new Set<string>();
+
+      // Process keys in small async batches to avoid blocking the main thread
+      const BATCH_SIZE = 50;
       let foundDifference = false;
-
-      for (let i = 0; i < keys.length; i++) {
-        const key = keys[i];
-        // console.log(`[CHECK] key="${key}" against server history and properties`);
-
-        if (!foundDifference) {
-          const inHistory = historySet.has(key);
-
-          if (inHistory) {
-            // Compare local vs server properties for this key
-            const serverVal = serverProperties[key] ?? null;
-            const localVal = localProperties[key] ?? null;
-            // console.log(`[COMPARE]1 key="${key}"`, { serverVal, localVal });
-
-            if (JSON.stringify(serverVal) !== JSON.stringify(localVal)) {
-              // console.log(`[COMPARE] key="${key}"`, { serverVal, localVal });
+      for (let start = 0; start < keys.length; start += BATCH_SIZE) {
+        const end = Math.min(start + BATCH_SIZE, keys.length);
+        for (let i = start; i < end; i++) {
+          const key = keys[i];
+          if (!foundDifference) {
+            const inHistory = historySet.has(key);
+            if (inHistory) {
+              const serverVal = serverProperties[key] ?? null;
+              const localVal = localProperties[key] ?? null;
+              if (JSON.stringify(serverVal) !== JSON.stringify(localVal)) {
+                foundDifference = true;
+              }
+            } else {
               foundDifference = true;
             }
-          } else {
-            // Key not in server history at all — definitely a difference
-            foundDifference = true;
           }
+
+          if (foundDifference) selected.add(key);
         }
 
-        if (foundDifference) {
-          selected.add(key);
-        }
+        // Yield to the event loop between batches
+        // eslint-disable-next-line no-await-in-loop
+        await new Promise((resolve) => setTimeout(resolve, 0));
       }
 
       setSelectedRequestKeys(selected);
@@ -966,6 +1029,50 @@ function NdmspcNgntApp() {
     }, 300);
   };
 
+  // When Run/Progress dialog opens, read server heartbeat from /state and set heartbeat to 1000ms.
+  // When it closes, restore the previous heartbeat if available.
+  useEffect(() => {
+    const srv = getActiveServer();
+    if (!srv) return;
+    const baseUrl = srv.url.replace(/\/$/, "");
+    const stateUrl = `${baseUrl}/state`;
+
+    const patchHeartbeat = async (hb: number) => {
+      try {
+        await fetch(stateUrl, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ heartbeat: hb }),
+        });
+      } catch (e) {
+        // ignore network errors
+      }
+    };
+
+    if (showProgress) {
+      (async () => {
+        try {
+          const res = await fetch(stateUrl, { method: 'GET' });
+          const data = await res.json().catch(() => null);
+          const prev = data?.payload?.state?.heartbeat ?? null;
+          prevHeartbeatRef.current = (typeof prev === 'number') ? prev : null;
+        } catch (e) {
+          prevHeartbeatRef.current = null;
+        }
+        // attempt to set heartbeat to 1000ms regardless of GET outcome
+        await patchHeartbeat(1000);
+      })();
+    } else {
+      (async () => {
+        const prev = prevHeartbeatRef.current;
+        if (typeof prev === 'number') {
+          await patchHeartbeat(prev);
+        }
+        prevHeartbeatRef.current = null;
+      })();
+    }
+  }, [showProgress, activeServer?.url]);
+
   const handleToggleSelect = (index: number) => {
     if (isExecuting) return;
     const item = progressItems[index];
@@ -1114,10 +1221,6 @@ function NdmspcNgntApp() {
         isFullscreen={isFullscreen}
         toggleFullscreen={toggleFullscreen}
         viewportRef={viewportRef}
-        handleHeartbeat={handleHeartbeat}
-        handleConnectionEstablished={handleConnectionEstablished}
-        handleConnectionFailed={handleConnectionFailed}
-        handleConnectionClosed={handleConnectionClosed}
         isSpatialMode={isSpatialMode}
         setIsSpatialMode={setIsSpatialMode}
         url={url}
