@@ -8,6 +8,8 @@ stages:
 test-prod:
   stage: build
   image: node:22
+  tags:
+    - ndmspc-hosted
   script:
     - CI=true npm install
     - CI=true npm run build
@@ -26,6 +28,8 @@ cache:
 pages:
   stage: deploy
   image: node:22
+  tags:
+    - ndmspc-hosted
   script:
     - CI=true npm install
     - CI=true npm run build -- --mode pages --base=$PUBLIC_URL
