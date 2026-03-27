@@ -1,0 +1,45 @@
+{
+  "form": {
+    "Do_you_agree_that_the_data_You_entered_in_this_questionnare_can_be_used_in_anonymized_form_in_publications_of_the_NDMVR_authors": "0",
+    "Age": "",
+    "Gender": "0",
+    "What_is_Your_relation_to_ROOT": [
+      "0"
+    ],
+    "How_do_you_browseview_ROOT_files": [
+      "0", "1"
+    ],
+    "Your_virtual_reality_experience_with_NDMVR": {
+      "I_understood_histogram_visualisation_in_NDMVR": "1",
+      "The_display_of_bin_information_is_welldesigned": "1",
+      "The_virtual_reality_mode_provides_a_much_richer_and_more_effective_data_visualization": "1",
+      "Please_express_Your_opinion_on_NDMVR_and_virtual_reality_in_data_visualization_and_analysis": ""
+    },
+    "Your_VR_experience_with_NDMVR_Igroup_Presence_Questionnaire": {
+      "In_the_computer_generated_world_I_had_a_sense_of_being_there": "1",
+      "Somehow_I_felt_that_the_virtual_world_surrounded_me": "1",
+      "I_felt_like_I_was_just_perceiving_pictures": "1",
+      "I_did_not_feel_present_in_the_virtual_space": "1",
+      "I_had_a_sense_of_acting_in_the_virtual_space_rather_than_operating_something_from_outside": "1",
+      "I_felt_present_in_the_virtual_space": "1",
+      "How_aware_were_you_of_the_real_world_surrounding_while_navigating_in_the_virtual_world_ie_sounds_room_temperature_other_people_etc": "1",
+      "I_was_not_aware_of_my_real_environment": "1",
+      "I_still_paid_attention_to_the_real_environment": "1",
+      "I_was_completely_captivated_by_the_virtual_world": "1",
+      "How_real_did_the_virtual_world_seem_to_you": "1",
+      "How_much_did_your_experience_in_the_virtual_environment_seem_consistent_with_your_real_world_experience": "1",
+      "The_virtual_world_seemed_more_realistic_than_the_real_world": "1"
+    },
+    "Your_VR_experience_with_NDMVR_Virtual_Reality_Sickness_Questionnaire": {
+      "General_discomfort": "0",
+      "Fatigue": "0",
+      "Eyestrain": "0",
+      "Difficulty_focusing": "0",
+      "Headache": "0",
+      "Fullness_of_head": "0",
+      "Blurred_vision": "0",
+      "Dizzy_eyes_closed": "0",
+      "Vertigo": "0"
+    }
+  }
+}
