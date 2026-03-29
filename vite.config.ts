@@ -50,8 +50,6 @@ export default defineConfig({
     // Reduce peak memory during bundling
     rollupOptions: {
       output: {
-        // Increase max parallel writes to reduce memory buildup
-        experimentalMinChunkSize: 20000,
         manualChunks(id) {
           if (id.includes('node_modules/react')) {
             return 'react-vendor';

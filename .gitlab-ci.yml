@@ -1,5 +1,6 @@
 variables:
   PUBLIC_URL: "/ndmspc-ui/" # slash is important
+  IMAGE: node:24
 
 stages:
   - build
@@ -7,7 +8,7 @@ stages:
 
 test-prod:
   stage: build
-  image: node:22
+  image: $IMAGE
   tags:
     - ndmspc-hosted
   script:
@@ -27,7 +28,7 @@ cache:
 
 pages:
   stage: deploy
-  image: node:22
+  image: $IMAGE
   tags:
     - ndmspc-hosted
   script:
