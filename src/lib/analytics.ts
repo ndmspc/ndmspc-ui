@@ -23,9 +23,35 @@ export function isAnalyticsGranted() {
   }
 }
 
+export function hasAnalyticsConsent() {
+  try {
+    return localStorage.getItem('analytics_consent') !== null;
+  } catch (e) {
+    return false;
+  }
+}
+
+export function clearAnalyticsConsent() {
+  try {
+    localStorage.removeItem('analytics_consent');
+    try {
+      window.dispatchEvent(new CustomEvent('analytics-consent'));
+    } catch (e) {
+      // ignore
+    }
+  } catch (e) {
+    // ignore
+  }
+}
+
 export function setAnalyticsConsent(granted: boolean) {
   try {
     localStorage.setItem('analytics_consent', granted ? 'granted' : 'denied');
+    try {
+      window.dispatchEvent(new CustomEvent('analytics-consent', { detail: { granted } }));
+    } catch (e) {
+      // ignore if dispatch fails
+    }
   } catch (e) {
     // ignore
   }

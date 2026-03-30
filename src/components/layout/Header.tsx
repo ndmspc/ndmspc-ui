@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { Sun, Moon, Wifi, WifiOff, X, User, Heart } from "lucide-react";
+import { Sun, Moon, Wifi, WifiOff, X, User, Heart, Activity } from "lucide-react";
+import { isAnalyticsGranted, loadGtag, clearAnalyticsConsent } from "../../lib/analytics";
 import { UserAccount } from "../user/UserAccount";
 import { Button } from "../ui/button";
 import SystemStatsCompact from "./SystemStatsCompact";
@@ -25,6 +26,7 @@ export function TopHeader({ wsConnected = false, lastHeartbeat = null, wsHeartbe
   );
   const [currentTime, setCurrentTime] = useState(Date.now());
   const [showWsInfo, setShowWsInfo] = useState(false);
+  const [analyticsEnabled, setAnalyticsEnabled] = useState<boolean>(() => isAnalyticsGranted());
 
   const getHeartbeatTime = () => {
     if (!lastHeartbeat) return "Never";
@@ -49,6 +51,42 @@ export function TopHeader({ wsConnected = false, lastHeartbeat = null, wsHeartbe
       root.classList.remove("dark");
     }
   }, [isDark]);
+
+  useEffect(() => {
+    if (analyticsEnabled) {
+      loadGtag();
+    }
+  }, [analyticsEnabled]);
+
+  useEffect(() => {
+    const handler = (ev: Event) => {
+      try {
+        const detail = (ev as CustomEvent)?.detail;
+        if (detail && typeof detail.granted === 'boolean') {
+          setAnalyticsEnabled(detail.granted);
+        } else {
+          setAnalyticsEnabled(isAnalyticsGranted());
+        }
+      } catch (e) {
+        setAnalyticsEnabled(isAnalyticsGranted());
+      }
+    };
+
+    const storageHandler = (e: StorageEvent) => {
+      if (e.key === 'analytics_consent') {
+        setAnalyticsEnabled(isAnalyticsGranted());
+      }
+    };
+
+    window.addEventListener('analytics-consent', handler as EventListener);
+    window.addEventListener('storage', storageHandler);
+    return () => {
+      window.removeEventListener('analytics-consent', handler as EventListener);
+      window.removeEventListener('storage', storageHandler);
+    };
+  }, []);
+
+  // Note: clicking the analytics button clears consent and dispatches an open event (inline handler)
 
   const formatRelativeTime = (durationMs: number) => {
     const totalSeconds = Math.max(0, Math.floor(durationMs / 1000));
@@ -318,6 +356,38 @@ export function TopHeader({ wsConnected = false, lastHeartbeat = null, wsHeartbe
           onClick={() => setShowWsInfo(false)}
         />
       )}
+
+      {/* Analytics toggle (gentle indicator) */}
+      <Button
+        variant="ghost"
+        size="icon"
+        className="h-8 w-8 transition-all duration-150 active:scale-90"
+        id="analytics-toggle-btn"
+        onClick={() => {
+          // clear stored consent and request the dialog to open anchored to this button
+          try {
+            const el = document.getElementById('analytics-toggle-btn');
+            clearAnalyticsConsent();
+            if (el) {
+              const rect = el.getBoundingClientRect();
+              try {
+                window.dispatchEvent(new CustomEvent('analytics-open', { detail: { rect } }));
+              } catch (e) {
+                // ignore
+              }
+            } else {
+              try {
+                window.dispatchEvent(new CustomEvent('analytics-open'));
+              } catch (e) {}
+            }
+          } catch (e) {
+            // ignore
+          }
+        }}
+        title="Manage analytics preferences"
+      >
+        <Activity className={`h-4 w-4 ${analyticsEnabled ? 'text-green-500' : 'text-muted-foreground'}`} />
+      </Button>
 
       {/* QUICK TOGGLE BUTTON */}
       <Button
