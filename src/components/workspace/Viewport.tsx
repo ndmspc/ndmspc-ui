@@ -1,8 +1,8 @@
 import { useStore } from '../../store/useStore';
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Minus, Plus, Maximize2, Minimize2, Columns, Rows, Trash2 } from "lucide-react";
-import { parse as jsrootParse, draw as jsrootDraw, resize as jsrootResize } from "jsroot";
+import { Minus, Plus, Maximize2, Minimize2, Columns, Rows, Trash2, RefreshCw } from "lucide-react";
+import { parse as jsrootParse, draw as jsrootDraw, resize as jsrootResize, cleanup as jsrootCleanup } from "jsroot";
 import useNdmspcWebsocket from "../../hooks/useNdmspcWebsocket";
 import { parseWebsocketMessage } from "../../lib/utils";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../ui/tabs";
@@ -38,6 +38,11 @@ interface ViewportPadProps {
   forceRemount?: string;
   workspaceId?: string;
 }
+
+type ViewportPadEntry = NonNullable<ViewportPadProps["entry"]>;
+const JSROOT_RESIZE_DEBOUNCE_MS = 300;
+const VIEWPORT_FLOATING_CONTROLS_Z_INDEX = 20;
+const VIEWPORT_FULLSCREEN_FLOATING_CONTROLS_Z_INDEX = 10002;
 
 // Move this outside ViewportPad so it persists across remounts
 
@@ -81,66 +86,182 @@ function ViewportPad({ padId, entry, forceRemount, workspaceId }: ViewportPadPro
     arrayItems[activeTabIndex]?.obj3d !== undefined &&
     tab3DMode[activeTabIndex]
   );
-  // Use ResizeObserver to redraw JSROOT when tab content size changes
   const resizeObservers = useRef<Map<number, ResizeObserver>>(new Map());
+  const singleResizeObserverRef = useRef<ResizeObserver | null>(null);
+  const scheduledResizeFramesRef = useRef<number[]>([]);
+  const scheduledResizeTimersRef = useRef<number[]>([]);
+  const observedResizeTimersRef = useRef<Map<Element, number>>(new Map());
+  const lastResizeSizeRef = useRef<WeakMap<Element, string>>(new WeakMap());
 
-  // Debounced redraw for ResizeObserver
-  function debounce(fn: (...args: any[]) => void, delay: number) {
-    let timer: any;
-    return (...args: any[]) => {
-      clearTimeout(timer);
-      timer = setTimeout(() => fn(...args), delay);
+  const cleanupScheduledResize = useCallback(() => {
+    scheduledResizeFramesRef.current.forEach((frame) => cancelAnimationFrame(frame));
+    scheduledResizeTimersRef.current.forEach((timer) => window.clearTimeout(timer));
+    scheduledResizeFramesRef.current = [];
+    scheduledResizeTimersRef.current = [];
+  }, []);
+
+  const cancelObservedJsrootResize = useCallback((container: Element) => {
+    const timer = observedResizeTimersRef.current.get(container);
+    if (timer !== undefined) {
+      window.clearTimeout(timer);
+      observedResizeTimersRef.current.delete(container);
+    }
+  }, []);
+
+  const cleanupObservedJsrootResizes = useCallback(() => {
+    observedResizeTimersRef.current.forEach((timer) => window.clearTimeout(timer));
+    observedResizeTimersRef.current.clear();
+  }, []);
+
+  const resizeJsrootContainer = useCallback((container: HTMLDivElement | null, force = false) => {
+    if (!container || !container.isConnected) return false;
+
+    const rect = container.getBoundingClientRect();
+    const width = Math.floor(rect.width);
+    const height = Math.floor(rect.height);
+    if (width <= 0 || height <= 0) return false;
+
+    const sizeKey = `${width}x${height}`;
+    if (!force && lastResizeSizeRef.current.get(container) === sizeKey) return false;
+
+    lastResizeSizeRef.current.set(container, sizeKey);
+    jsrootResize(container, { width, height, force });
+    return true;
+  }, []);
+
+  const scheduleObservedJsrootResize = useCallback((container: HTMLDivElement | null, force = false) => {
+    if (!container || !container.isConnected) return;
+
+    cancelObservedJsrootResize(container);
+    const timer = window.setTimeout(() => {
+      observedResizeTimersRef.current.delete(container);
+      const frame = requestAnimationFrame(() => resizeJsrootContainer(container, force));
+      scheduledResizeFramesRef.current.push(frame);
+    }, JSROOT_RESIZE_DEBOUNCE_MS);
+
+    observedResizeTimersRef.current.set(container, timer);
+  }, [cancelObservedJsrootResize, resizeJsrootContainer]);
+
+  const refreshSceneContainer = useCallback((force = false) => {
+    const container = sceneContainerRef.current;
+    if (!container || !container.isConnected) return;
+
+    if (force) {
+      setContainer(null);
+      const frame = requestAnimationFrame(() => {
+        if (sceneContainerRef.current?.isConnected) {
+          setContainer(sceneContainerRef.current);
+          setSceneEnabled(true);
+          window.dispatchEvent(new Event("resize"));
+        }
+      });
+      scheduledResizeFramesRef.current.push(frame);
+      return;
+    }
+
+    setContainer(container);
+    window.dispatchEvent(new Event("resize"));
+  }, [setContainer, setSceneEnabled]);
+
+  const resizeActiveContent = useCallback((force = false) => {
+    if (arrayItems?.length) {
+      if (tab3DMode[activeTabIndex]) {
+        refreshSceneContainer(force);
+        return;
+      }
+
+      resizeJsrootContainer(tabRefs.current.get(activeTabIndex) ?? null, force);
+      return;
+    }
+
+    resizeJsrootContainer(singleRef.current, force);
+  }, [activeTabIndex, arrayItems?.length, refreshSceneContainer, resizeJsrootContainer, tab3DMode]);
+
+  const scheduleActiveContentResize = useCallback((force = false) => {
+    cleanupScheduledResize();
+
+    const runAfterLayout = () => {
+      const firstFrame = requestAnimationFrame(() => {
+        const secondFrame = requestAnimationFrame(() => resizeActiveContent(force));
+        scheduledResizeFramesRef.current.push(secondFrame);
+      });
+      scheduledResizeFramesRef.current.push(firstFrame);
     };
-  }
+
+    runAfterLayout();
+    [80, 240].forEach((delay) => {
+      const timer = window.setTimeout(runAfterLayout, delay);
+      scheduledResizeTimersRef.current.push(timer);
+    });
+  }, [cleanupScheduledResize, resizeActiveContent]);
+
+  const forceResizeActiveContent = useCallback(() => {
+    scheduleActiveContentResize(true);
+  }, [scheduleActiveContentResize]);
+  const drawWithHandler = useCallback((container: HTMLDivElement | null, obj: unknown, opts: string, handlers?: ViewportPadEntry["handlers"]) => {
+    if (!container) return;
+
+    jsrootCleanup(container);
+    jsrootDraw(container, obj, opts)
+      .then((painter: unknown) => {
+        attachClickHandler(painter, handlers?.click);
+        attachDblClickHandler(painter, handlers?.dbclick);
+        attachHoverHandler(painter, handlers?.hover);
+        scheduleActiveContentResize(true);
+      })
+      .catch(() => { });
+  }, [scheduleActiveContentResize]);
+  const padRef = useRef<HTMLDivElement | null>(null);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const fullscreenRoot = typeof document === "undefined"
+    ? null
+    : document.getElementById("fullscreen-div");
+  const overlayRoot = typeof document === "undefined" ? null : document.body;
 
   useEffect(() => {
     if (!arrayItems?.length || !entry) return;
-    arrayItems.forEach((item: any, index: number) => {
+    const observers = resizeObservers.current;
+    const observedContainers: HTMLDivElement[] = [];
+    arrayItems.forEach((_item: unknown, index: number) => {
       const container = tabRefs.current.get(index);
       if (!container) return;
-      // Clean up previous observer
-      if (resizeObservers.current.has(index)) {
-        resizeObservers.current.get(index)?.disconnect();
-        resizeObservers.current.delete(index);
+      observedContainers.push(container);
+      if (observers.has(index)) {
+        observers.get(index)?.disconnect();
+        observers.delete(index);
       }
-      // Debounced redraw function for this tab
-      const debouncedRedraw = debounce(() => {
-        if (container.clientWidth > 0 && container.clientHeight > 0 && !tab3DMode[index]) {
-          container.innerHTML = '';
-          drawWithHandler(container, item, entry.opts, item?.handlers);
-        }
-      }, 200);
+
       const observer = new ResizeObserver((entries) => {
         for (const entryObs of entries) {
           if (entryObs.contentRect.width > 0 && entryObs.contentRect.height > 0 && !tab3DMode[index]) {
-            debouncedRedraw();
+            scheduleObservedJsrootResize(container);
           }
         }
       });
       observer.observe(container);
-      resizeObservers.current.set(index, observer);
+      observers.set(index, observer);
     });
     // Explicitly draw the active tab after switching — the ResizeObserver may not
     // fire if the container already has its final size when it becomes visible.
     const activeIndex = parseInt(activeTab.split('-').pop() || '0', 10);
     const activeItem = arrayItems[activeIndex];
     const activeContainer = tabRefs.current.get(activeIndex);
-    let frame = null;
+    let frame: number | null = null;
     if (activeContainer && activeItem && !tab3DMode[activeIndex]) {
       frame = requestAnimationFrame(() => {
         if (activeContainer.clientWidth > 0 && activeContainer.clientHeight > 0) {
-          activeContainer.innerHTML = '';
-          drawWithHandler(activeContainer, activeItem, entry.opts, activeItem?.handlers);
+          scheduleActiveContentResize(true);
         }
       });
     }
     // Cleanup on unmount or arrayItems change
     return () => {
       if (frame !== null) cancelAnimationFrame(frame);
-      resizeObservers.current.forEach((observer) => observer.disconnect());
-      resizeObservers.current.clear();
+      observedContainers.forEach(cancelObservedJsrootResize);
+      observers.forEach((observer) => observer.disconnect());
+      observers.clear();
     };
-  }, [arrayItems, entry, activeTab, tab3DMode]);
+  }, [arrayItems, cancelObservedJsrootResize, drawWithHandler, entry, activeTab, scheduleActiveContentResize, scheduleObservedJsrootResize, tab3DMode]);
 
   useEffect(() => {
     if (workspaceId) {
@@ -153,6 +274,13 @@ function ViewportPad({ padId, entry, forceRemount, workspaceId }: ViewportPadPro
     tabRefs.current = new Map();
     setActiveTab(viewportPadTabs[padId] || `tab-${padId}-0`);
   }, [forceRemount, padId]);
+
+  useEffect(() => {
+    scheduleActiveContentResize(true);
+  }, [activeTab, forceRemount, isFullscreen, scheduleActiveContentResize, tab3DMode]);
+
+  useEffect(() => cleanupScheduledResize, [cleanupScheduledResize]);
+  useEffect(() => cleanupObservedJsrootResizes, [cleanupObservedJsrootResizes]);
 
   // Listen for selectTab event to programmatically select a tab
   useEffect(() => {
@@ -177,13 +305,6 @@ function ViewportPad({ padId, entry, forceRemount, workspaceId }: ViewportPadPro
     }
     setActiveTab(`tab-${padId}-${index}`);
   };
-  const padRef = useRef<HTMLDivElement | null>(null);
-  const [isFullscreen, setIsFullscreen] = useState(false);
-  const fullscreenRoot = typeof document === "undefined"
-    ? null
-    : document.getElementById("fullscreen-div");
-  const overlayRoot = typeof document === "undefined" ? null : document.body;
-
   useEffect(() => {
     const updateToggleButtonPosition = () => {
       if (!canToggleActiveTab3D) {
@@ -234,30 +355,14 @@ function ViewportPad({ padId, entry, forceRemount, workspaceId }: ViewportPadPro
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
-      tabRefs.current.forEach((container) => {
-        if (container) jsrootResize(container);
-      });
-      if (singleRef.current) jsrootResize(singleRef.current);
+      resizeActiveContent(true);
     }, 50);
 
     return () => window.clearTimeout(timer);
-  }, [isFullscreen]);
+  }, [isFullscreen, resizeActiveContent]);
 
   const toggleFullscreen = () => {
     setIsFullscreen(prev => !prev);
-  };
-
-  // Draw with handlers from the specific item (for arrayItems), or from entry for single object
-  const drawWithHandler = (container: HTMLDivElement | null, obj: any, opts: string, handlers?: any) => {
-    if (!container) return;
-    container.innerHTML = '';
-    jsrootDraw(container, obj, opts)
-      .then((painter: any) => {
-        attachClickHandler(painter, handlers?.click);
-        attachDblClickHandler(painter, handlers?.dbclick);
-        attachHoverHandler(painter, handlers?.hover);
-      })
-      .catch(() => { });
   };
 
   useEffect(() => {
@@ -265,27 +370,31 @@ function ViewportPad({ padId, entry, forceRemount, workspaceId }: ViewportPadPro
     const container = singleRef.current;
     // Always draw immediately if possible
     if (container.clientWidth > 0 && container.clientHeight > 0) {
-      container.innerHTML = '';
       drawWithHandler(container, entry.obj, entry.opts, entry?.handlers);
     }
     // Also use ResizeObserver to catch late layout
+    singleResizeObserverRef.current?.disconnect();
     const observer = new ResizeObserver((entries) => {
       for (const entryObs of entries) {
         if (entryObs.contentRect.width > 0 && entryObs.contentRect.height > 0) {
-          container.innerHTML = '';
-          drawWithHandler(container, entry.obj, entry.opts, entry?.handlers);
+          scheduleObservedJsrootResize(container);
         }
       }
     });
     observer.observe(container);
-    return () => observer.disconnect();
-  }, [entry, arrayItems]);
+    singleResizeObserverRef.current = observer;
+
+    return () => {
+      cancelObservedJsrootResize(container);
+      observer.disconnect();
+      if (singleResizeObserverRef.current === observer) singleResizeObserverRef.current = null;
+    };
+  }, [entry, arrayItems, cancelObservedJsrootResize, drawWithHandler, scheduleObservedJsrootResize]);
 
   // Removed redundant drawWithHandler call for arrayItems to avoid double drawing
 
   function handle3D(index: number, item: any) {
     setTab3DMode(prev => {
-      console.log(prev);
       const newMode = { ...prev, [index]: !prev[index] };
 
       if (!newMode[index]) {
@@ -293,15 +402,42 @@ function ViewportPad({ padId, entry, forceRemount, workspaceId }: ViewportPadPro
         setSceneEnabled(false);
         const container = tabRefs.current.get(index) ?? null;
         drawWithHandler(container, item, entry?.opts ?? "", item.handlers);
+      } else {
+        const container = tabRefs.current.get(index) ?? null;
+        if (container) jsrootCleanup(container);
+        setSceneEnabled(true);
+        scheduleActiveContentResize(true);
       }
-      else setSceneEnabled(true);
       return newMode;
     });
   }
 
   if (arrayItems?.length) {
+    const floatingControlsZIndex = isFullscreen
+      ? VIEWPORT_FULLSCREEN_FLOATING_CONTROLS_Z_INDEX
+      : VIEWPORT_FLOATING_CONTROLS_Z_INDEX;
+
     const toggle3DButton = overlayRoot && toggleButtonPos && canToggleActiveTab3D
       ? createPortal(
+        <div
+          style={{
+            position: "fixed",
+            top: toggleButtonPos.top,
+            left: toggleButtonPos.left - 28,
+            zIndex: floatingControlsZIndex,
+          }}
+          className="pointer-events-auto flex gap-1"
+        >
+          <Button
+            variant="ghost"
+            size="icon"
+            onClick={forceResizeActiveContent}
+            disabled={!entry}
+            className="h-6 w-6 bg-background/95 border border-border shadow-md opacity-100 hover:bg-background disabled:opacity-40 transition-none duration-0"
+            title="Force resize"
+          >
+            <RefreshCw className="h-3 w-3" />
+          </Button>
           <Button
             variant="ghost"
             size="icon"
@@ -310,17 +446,12 @@ function ViewportPad({ padId, entry, forceRemount, workspaceId }: ViewportPadPro
               handle3D(activeTabIndex, activeTabItem);
             }}
             disabled={!entry}
-            style={{
-              position: "fixed",
-              top: toggleButtonPos.top,
-              left: toggleButtonPos.left,
-              zIndex: 20050,
-            }}
-            className="pointer-events-auto h-6 w-6 bg-background/95 border border-border shadow-md opacity-100 hover:bg-background disabled:opacity-40 transition-none duration-0"
+            className="h-6 w-6 bg-background/95 border border-border shadow-md opacity-100 hover:bg-background disabled:opacity-40 transition-none duration-0 text-[9px] font-bold"
             title="Change mode"
           >
             {tab3DMode[activeTabIndex] ? '2D' : '3D'}
-          </Button>,
+          </Button>
+        </div>,
           overlayRoot
         )
       : null;
@@ -408,7 +539,6 @@ function ViewportPad({ padId, entry, forceRemount, workspaceId }: ViewportPadPro
                             if (activeTab === activeTabValue && !tab3DMode[index]) {
                               const nodeAny = node as any;
                               if (!nodeAny.__lastDrawnObj || nodeAny.__lastDrawnObj !== item) {
-                                node.innerHTML = '';
                                 drawWithHandler(node, item, entry?.opts ?? "", item.handlers);
                                 nodeAny.__lastDrawnObj = item;
                               }
