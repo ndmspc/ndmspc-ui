@@ -22,6 +22,7 @@ export default defineConfig({
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "./src"),
+      "@resvg/resvg-js": path.resolve(__dirname, "./src/lib/resvg-browser-stub.ts"),
     },
   },
   server: {
@@ -65,6 +66,9 @@ export default defineConfig({
     },
   },
   optimizeDeps: {
+    exclude: [
+      '@resvg/resvg-js',
+    ],
     // Pre-bundle large dependencies to reduce memory usage during build
     include: [
       'react',
