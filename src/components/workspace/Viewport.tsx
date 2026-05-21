@@ -344,13 +344,35 @@ function ViewportPad({ padId, entry, forceRemount, workspaceId }: ViewportPadPro
     if (!isFullscreen) return;
 
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
+      if (event.key !== "Escape") return;
+
+      // Prefer composedPath to locate the original event target (handles shadow DOM)
+      const path: EventTarget[] = typeof (event as any).composedPath === 'function'
+        ? (event as any).composedPath()
+        : [event.target as EventTarget];
+
+      const origin = (path && path.length > 0 ? path[0] : event.target) as Node | null;
+      const pad = padRef.current;
+      const scene = sceneContainerRef.current;
+
+      const targetInside = origin && (pad?.contains(origin) || scene?.contains(origin));
+      const active = document.activeElement as Element | null;
+      const activeInside = active && (pad?.contains(active) || scene?.contains(active));
+
+      if (targetInside || activeInside) {
+        event.preventDefault();
+        event.stopPropagation();
         setIsFullscreen(false);
       }
     };
 
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
+    // Use capture phase so we run before other handlers that may stop propagation
+    window.addEventListener("keydown", handleKeyDown, true);
+
+    // Ensure the pad element can receive focus and focus it when entering fullscreen
+    setTimeout(() => { try { padRef.current?.focus(); } catch (e) { /* ignore */ } }, 0);
+
+    return () => window.removeEventListener("keydown", handleKeyDown, true);
   }, [isFullscreen]);
 
   useEffect(() => {
@@ -460,6 +482,7 @@ function ViewportPad({ padId, entry, forceRemount, workspaceId }: ViewportPadPro
       <div
         ref={padRef}
         id={padId}
+        tabIndex={-1}
         className={`w-full h-full border border-border/50 rounded-sm overflow-hidden relative flex flex-col ${
           isFullscreen && isActiveTab3DFullscreen ? "bg-transparent" : "bg-background"
         }`}
@@ -566,7 +589,7 @@ function ViewportPad({ padId, entry, forceRemount, workspaceId }: ViewportPadPro
 
     if (isFullscreen && fullscreenRoot) {
       const fullscreenPad = createPortal(
-        <div className="fixed inset-0 z-[9999] p-2">
+        <div className="fixed inset-0 z-[99] p-2">
           <div className="absolute inset-0 bg-background" aria-hidden="true" />
           <div className="relative z-[10001] h-full">
             {arrayPad}
@@ -595,6 +618,7 @@ function ViewportPad({ padId, entry, forceRemount, workspaceId }: ViewportPadPro
     <div
       ref={padRef}
       id={padId}
+      tabIndex={-1}
       className="w-full h-full bg-background border border-border/50 rounded-sm overflow-hidden relative"
     >
       <div className="absolute top-1 right-1 z-10 flex gap-1">
@@ -634,7 +658,7 @@ function ViewportPad({ padId, entry, forceRemount, workspaceId }: ViewportPadPro
 
   if (isFullscreen && fullscreenRoot) {
     return createPortal(
-      <div className="fixed inset-0 z-[9999] p-2">
+      <div className="fixed inset-0 z-[99] p-2">
         <div className="absolute inset-0 bg-background" aria-hidden="true" />
         <div className="relative z-[10001] h-full">
           {singlePad}
