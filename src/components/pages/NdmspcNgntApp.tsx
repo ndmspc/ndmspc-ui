@@ -4,6 +4,8 @@ import { useApiStore } from "../../store/useApiStore";
 import { brokerManagerGet } from "@ndmspc/ndmvr";
 import useNdmspcWebsocket from "../../hooks/useNdmspcWebsocket";
 import { parseWebsocketMessage } from "../../lib/utils";
+import { useSyncExternalStore } from "react";
+import { xrStore } from "../visualization/Scene";
 
 
 // Components
@@ -45,6 +47,10 @@ function NdmspcNgntApp() {
   const successTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const connectionAttemptTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const CONNECTION_ATTEMPT_TIMEOUT = 10000; // 10 seconds - timeout for connection attempt
+
+  const xrSession = useSyncExternalStore(xrStore.subscribe, () => xrStore.getState().session);
+  const isXRActive = Boolean(xrSession);
+
 
   // WebSocket Connection
   // Actual WebSocket connection logic
@@ -1138,99 +1144,106 @@ function NdmspcNgntApp() {
 
   return (
     <div className="relative h-full">
-    <CanvasManager sceneProps={sceneProps} />
-    <div className="relative flex h-full w-full bg-background text-foreground transition-colors duration-300 overflow-hidden font-sans">
-      {/* Server Selector Dialog */}
-      <Dialog open={showServerSelector} onOpenChange={setShowServerSelector}>
-        <DialogContent className="max-w-sm">
-          <DialogHeader>
-            <DialogTitle>Select Server</DialogTitle>
-            <DialogDescription>Choose which server to connect to</DialogDescription>
-          </DialogHeader>
-          <div className="space-y-2 max-h-[60vh] overflow-y-auto">
-            {servers.map((server: any) => (
-              <button
-                key={server.id}
-                onClick={() => {
-                  setActiveServer(server.id);
-                  setShowServerSelector(false);
-                  setTimeout(() => performWebSocketConnection(), 0);
-                }}
-                className={`w-full p-3 rounded-md text-left transition-colors ${server.id === activeServerId
-                  ? 'bg-primary/20 border border-primary'
-                  : 'bg-muted/30 border border-border hover:bg-muted/50'
-                  }`}
-              >
-                <p className="text-sm font-medium">{server.name || server.url}</p>
-                <p className="text-xs text-muted-foreground">{server.url}</p>
-              </button>
-            ))}
-          </div>
-        </DialogContent>
-      </Dialog>
+      <CanvasManager sceneProps={sceneProps} />
 
-      <Mode2D
-        isExpanded={isExpanded}
-        setIsExpanded={setIsExpanded}
-        isMobileSidebarOpen={isMobileSidebarOpen}
-        setIsMobileSidebarOpen={setIsMobileSidebarOpen}
-        activeWorkspace={activeWorkspace}
-        setActiveWorkspace={setActiveWorkspace}
-        workspaces={workspaces}
-        LOADER_WORKSPACE={LOADER_WORKSPACE}
-        inspectorWidth={inspectorWidth}
-        isResizing={isResizing}
-        handleFormChange={handleFormChange}
-        handleExport={handleExport}
-        liveConfigs={liveConfigs}
-        handleFileUpload={handleFileUpload}
-        handleApiFetch={handleApiFetch}
-        handleRenameWorkspace={handleRenameWorkspace}
-        handleDeleteWorkspace={handleDeleteWorkspace}
-        handleDeleteProperty={handleDeleteProperty}
-        handleRun={handleRun}
-        handleResetHistory={handleResetHistory}
-        wsConnected={wsConnected}
-        wsConnectSuccess={wsConnectSuccess}
-        wsConnectFailed={wsConnectFailed}
-        wsConnecting={wsConnecting}
-        connectWebSocket={connectWebSocket}
-        disconnectWebSocket={disconnectWebSocket}
-        lastHeartbeat={lastHeartbeat}
-        wsClientCount={wsClientCount}
-        wsClientHistory={wsClientHistory}
-        wsClientList={wsClientList}
-        wsSelfId={wsSelfId}
-        wsServerStartedAt={wsServerStartedAt}
-        wsHeartbeat={wsHeartbeat}
-        wsUrl={wsUrl}
-        showProgress={showProgress}
-        setShowProgress={setShowProgress}
-        isExecuting={isExecuting}
-        progressItems={progressItems}
-        expandedRequestKeys={expandedRequestKeys}
-        selectedRequestKeys={selectedRequestKeys}
-        autoCloseProgress={autoCloseProgress}
-        setAutoCloseProgress={setAutoCloseProgress}
-        handleToggleSelect={handleToggleSelect}
-        handleToggleExpand={handleToggleExpand}
-        handleExecute={handleExecute}
-        handleCloseProgress={handleCloseProgress}
-        showStateRegistry={showStateRegistry}
-        setShowStateRegistry={setShowStateRegistry}
-        isFullscreen={isFullscreen}
-        toggleFullscreen={toggleFullscreen}
-        viewportRef={viewportRef}
-        isSpatialMode={isSpatialMode}
-        setIsSpatialMode={setIsSpatialMode}
-        url={url}
-        setUrl={setUrl}
-        isLoading={isLoading}
-        error={error}
-      />
-    </div>
+      <div
+        className={`relative flex h-full w-full bg-background text-foreground transition-colors duration-300 overflow-hidden font-sans ${
+          isXRActive ? "hidden" : ""
+        }`}
+        aria-hidden={isXRActive}
+      >
+          {/* Server Selector Dialog */}
+          <Dialog open={showServerSelector} onOpenChange={setShowServerSelector}>
+            <DialogContent className="max-w-sm">
+              <DialogHeader>
+                <DialogTitle>Select Server</DialogTitle>
+                <DialogDescription>Choose which server to connect to</DialogDescription>
+              </DialogHeader>
+              <div className="space-y-2 max-h-[60vh] overflow-y-auto">
+                {servers.map((server: any) => (
+                  <button
+                    key={server.id}
+                    onClick={() => {
+                      setActiveServer(server.id);
+                      setShowServerSelector(false);
+                      setTimeout(() => performWebSocketConnection(), 0);
+                    }}
+                    className={`w-full p-3 rounded-md text-left transition-colors ${
+                      server.id === activeServerId
+                        ? "bg-primary/20 border border-primary"
+                        : "bg-muted/30 border border-border hover:bg-muted/50"
+                    }`}
+                  >
+                    <p className="text-sm font-medium">{server.name || server.url}</p>
+                    <p className="text-xs text-muted-foreground">{server.url}</p>
+                  </button>
+                ))}
+              </div>
+            </DialogContent>
+          </Dialog>
+
+          <Mode2D
+            isExpanded={isExpanded}
+            setIsExpanded={setIsExpanded}
+            isMobileSidebarOpen={isMobileSidebarOpen}
+            setIsMobileSidebarOpen={setIsMobileSidebarOpen}
+            activeWorkspace={activeWorkspace}
+            setActiveWorkspace={setActiveWorkspace}
+            workspaces={workspaces}
+            LOADER_WORKSPACE={LOADER_WORKSPACE}
+            inspectorWidth={inspectorWidth}
+            isResizing={isResizing}
+            handleFormChange={handleFormChange}
+            handleExport={handleExport}
+            liveConfigs={liveConfigs}
+            handleFileUpload={handleFileUpload}
+            handleApiFetch={handleApiFetch}
+            handleRenameWorkspace={handleRenameWorkspace}
+            handleDeleteWorkspace={handleDeleteWorkspace}
+            handleDeleteProperty={handleDeleteProperty}
+            handleRun={handleRun}
+            handleResetHistory={handleResetHistory}
+            wsConnected={wsConnected}
+            wsConnectSuccess={wsConnectSuccess}
+            wsConnectFailed={wsConnectFailed}
+            wsConnecting={wsConnecting}
+            connectWebSocket={connectWebSocket}
+            disconnectWebSocket={disconnectWebSocket}
+            lastHeartbeat={lastHeartbeat}
+            wsClientCount={wsClientCount}
+            wsClientHistory={wsClientHistory}
+            wsClientList={wsClientList}
+            wsSelfId={wsSelfId}
+            wsServerStartedAt={wsServerStartedAt}
+            wsHeartbeat={wsHeartbeat}
+            wsUrl={wsUrl}
+            showProgress={showProgress}
+            setShowProgress={setShowProgress}
+            isExecuting={isExecuting}
+            progressItems={progressItems}
+            expandedRequestKeys={expandedRequestKeys}
+            selectedRequestKeys={selectedRequestKeys}
+            autoCloseProgress={autoCloseProgress}
+            setAutoCloseProgress={setAutoCloseProgress}
+            handleToggleSelect={handleToggleSelect}
+            handleToggleExpand={handleToggleExpand}
+            handleExecute={handleExecute}
+            handleCloseProgress={handleCloseProgress}
+            showStateRegistry={showStateRegistry}
+            setShowStateRegistry={setShowStateRegistry}
+            isFullscreen={isFullscreen}
+            toggleFullscreen={toggleFullscreen}
+            viewportRef={viewportRef}
+            isSpatialMode={isSpatialMode}
+            setIsSpatialMode={setIsSpatialMode}
+            url={url}
+            setUrl={setUrl}
+            isLoading={isLoading}
+            error={error}
+          />
+      </div>
     </div>
   );
 }
 
-export default NdmspcNgntApp
+export default NdmspcNgntApp;

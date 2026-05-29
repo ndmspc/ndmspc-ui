@@ -1,5 +1,5 @@
 import { useStore } from '../../store/useStore';
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { Minus, Plus, Maximize2, Minimize2, Columns, Rows, Trash2, RefreshCw } from "lucide-react";
 import { parse as jsrootParse, draw as jsrootDraw, resize as jsrootResize, cleanup as jsrootCleanup } from "jsroot";
@@ -13,6 +13,8 @@ import { attachClickHandler, attachDblClickHandler, attachHoverHandler } from ".
 
 import { histogramSubjectGet } from '@ndmspc/ndmvr';
 import { useCanvasStore } from '@/store/useCanvasStore';
+import {VRButton} from "@/components/visualization/VRButton.tsx";
+import { xrStore } from "@/components/visualization/Scene";
 // import { histogramSubjectGet, configSubjectGet } from '@ndmspc/ndmvr';
 
 
@@ -75,6 +77,13 @@ function ViewportPad({ padId, entry, forceRemount, workspaceId }: ViewportPadPro
   const [activeTab, setActiveTab] = useState<string>(() => {
     return viewportPadTabs[padId] || `tab-${padId}-0`;
   });
+  const xrSession = useSyncExternalStore(
+    xrStore.subscribe,
+    () => xrStore.getState().session
+  );
+  const xrImmersiveMode = useCanvasStore((s) => s.xrImmersiveMode);
+  const isXRActive = Boolean(xrSession);
+  const isXRImmersive = isXRActive || xrImmersiveMode;
   const [tab3DMode, setTab3DMode] = useState<Record<number, boolean>>({});
   const tabPanelRefs = useRef<Map<number, HTMLDivElement | null>>(new Map());
   const [toggleButtonPos, setToggleButtonPos] = useState<{ top: number; left: number } | null>(null);
@@ -433,50 +442,75 @@ function ViewportPad({ padId, entry, forceRemount, workspaceId }: ViewportPadPro
       return newMode;
     });
   }
-
   if (arrayItems?.length) {
     const floatingControlsZIndex = isFullscreen
       ? VIEWPORT_FULLSCREEN_FLOATING_CONTROLS_Z_INDEX
       : VIEWPORT_FLOATING_CONTROLS_Z_INDEX;
 
-    const toggle3DButton = overlayRoot && toggleButtonPos && canToggleActiveTab3D
-      ? createPortal(
-        <div
-          style={{
-            position: "fixed",
-            top: toggleButtonPos.top,
-            left: toggleButtonPos.left - 28,
-            zIndex: floatingControlsZIndex,
-          }}
-          className="pointer-events-auto flex gap-1"
-        >
-          <Button
-            variant="ghost"
-            size="icon"
-            onClick={forceResizeActiveContent}
-            disabled={!entry}
-            className="h-6 w-6 bg-background/95 border border-border shadow-md opacity-100 hover:bg-background disabled:opacity-40 transition-none duration-0"
-            title="Force resize"
-          >
-            <RefreshCw className="h-3 w-3" />
-          </Button>
-          <Button
-            variant="ghost"
-            size="icon"
-            onClick={() => {
-              if (!activeTabItem) return;
-              handle3D(activeTabIndex, activeTabItem);
+    const toggle3DButton =
+      overlayRoot && toggleButtonPos && canToggleActiveTab3D && !isXRImmersive
+        ? createPortal(
+          <div
+            style={{
+              position: "fixed",
+              top: toggleButtonPos.top,
+              left: tab3DMode[activeTabIndex]
+                ? toggleButtonPos.left - 92
+                : toggleButtonPos.left - 28,
+              zIndex: floatingControlsZIndex,
+              display: "flex",
+              gap: "4px",
             }}
-            disabled={!entry}
-            className="h-6 w-6 bg-background/95 border border-border shadow-md opacity-100 hover:bg-background disabled:opacity-40 transition-none duration-0 text-[9px] font-bold"
-            title="Change mode"
+            className="pointer-events-auto flex gap-1"
           >
-            {tab3DMode[activeTabIndex] ? '2D' : '3D'}
-          </Button>
-        </div>,
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={forceResizeActiveContent}
+              disabled={!entry}
+              className="h-6 w-6 bg-background/95 border border-border shadow-md opacity-100 hover:bg-background disabled:opacity-40 transition-none duration-0"
+              title="Force resize"
+            >
+              <RefreshCw className="h-3 w-3" />
+            </Button>
+
+            {tab3DMode[activeTabIndex] ? (
+              <>
+                <VRButton className="h-6 px-2 text-[10px]" />
+
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  onClick={() => {
+                    if (!activeTabItem) return;
+                    handle3D(activeTabIndex, activeTabItem);
+                  }}
+                  disabled={!entry}
+                  className="h-6 w-6 bg-background/95 border border-border shadow-md text-[9px] font-bold"
+                  title="Change mode"
+                >
+                  2D
+                </Button>
+              </>
+            ) : (
+              <Button
+                variant="ghost"
+                size="icon"
+                onClick={() => {
+                  if (!activeTabItem) return;
+                  handle3D(activeTabIndex, activeTabItem);
+                }}
+                disabled={!entry}
+                className="h-6 w-6 bg-background/95 border border-border shadow-md text-[9px] font-bold"
+                title="Change mode"
+              >
+                3D
+              </Button>
+            )}
+          </div>,
           overlayRoot
         )
-      : null;
+        : null;
 
     const arrayPad = (
       <div
@@ -549,8 +583,8 @@ function ViewportPad({ padId, entry, forceRemount, workspaceId }: ViewportPadPro
                       <div
                         key={`${padId}-scene-${index}`}
                         ref={handleSceneContainerRef}
-                        className="w-full h-full"
-                        />
+                        className={isXRImmersive ? "fixed inset-0 pointer-events-none" : "w-full h-full"}
+                      />
                     )
                     : (
                       <div
@@ -672,18 +706,18 @@ function ViewportPad({ padId, entry, forceRemount, workspaceId }: ViewportPadPro
 }
 
 export function Viewport({
-  workspaceId,
-  gridRows,
-  gridCols,
-  padIds,
-  maxPads,
-  onRowsIncrease,
-  onRowsDecrease,
-  onColsIncrease,
-  onColsDecrease,
-  onMaxPadsChange,
-  sceneProps: _sceneProps
-}: ViewportProps) {
+                           workspaceId,
+                           gridRows,
+                           gridCols,
+                           padIds,
+                           maxPads,
+                           onRowsIncrease,
+                           onRowsDecrease,
+                           onColsIncrease,
+                           onColsDecrease,
+                           onMaxPadsChange,
+                           sceneProps: _sceneProps
+                         }: ViewportProps) {
   const padsPerPage = gridRows * gridCols;
   const [page, setPage] = useState(0);
   const [padEntries, setPadEntries] = useState<Record<string, { obj: any; opts: string; handlers?: { click?: any; dbclick?: any; dblclick?: any; hover?: any } }>>({});
