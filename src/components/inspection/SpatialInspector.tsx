@@ -5,6 +5,7 @@ import {Upload, Pencil, Trash2, RotateCcw} from "lucide-react";
 
 export function SpatialInspector({
   activeWorkspace,
+  position = [2.5, 0, -1.5],
   onFormChange,
   onFileUpload,
   onExport,
@@ -19,7 +20,7 @@ export function SpatialInspector({
   onDeleteProperty
 }: any) {
   return (
-    <Billboard follow={true} position={[2.5, 0, -1.5]}>
+    <Billboard follow={true} position={position}>
       <Float speed={0} rotationIntensity={0} floatIntensity={0}>
         <Html transform occlude={false} distanceFactor={1.5} center style={{ transformStyle: 'preserve-3d' }}>
           <style>{`
