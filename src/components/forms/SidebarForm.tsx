@@ -31,6 +31,9 @@ const getAllKeys = (properties: any, path = ""): string[] => {
   return keys;
 };
 
+const areStringArraysEqual = (a: string[], b: string[]) =>
+  a.length === b.length && a.every((value, index) => value === b[index]);
+
 const generateDefaults = (properties: any) => {
   if (!properties || typeof properties !== "object") return {};
   const defaults: any = {};
@@ -145,12 +148,11 @@ const RecursiveTreeFields = ({
         }
         if (prop.type === "object") {
           return (
-            <div className="flex items-center w-full">
+            <div key={fieldName} className="flex items-center w-full">
               <Accordion
                 type="multiple"
                 value={expandedKeys}
                 onValueChange={onExpandedChange}
-                key={fieldName}
                 className="w-full"
               >
                 <AccordionItem value={fieldName} className="border-none">
@@ -720,6 +722,7 @@ export function SidebarForm({ schema, onChange, initialValues, onExport, onRun, 
 
   // 1. Initialize with all keys to start EXPANDED
   const [expandedKeys, setExpandedKeys] = useState<string[]>(allAccordionKeys);
+  const lastAccordionKeysRef = useRef<string[]>(allAccordionKeys);
 
   // Track pending run when connecting
   const pendingRunSchemaIdRef = useRef<string | null>(null);
@@ -790,8 +793,11 @@ export function SidebarForm({ schema, onChange, initialValues, onExport, onRun, 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentApplied, form]);
 
-  // Keep all sections expanded when schema updates (e.g., reshape added)
+  // Keep all sections expanded when the actual schema keys change.
   useEffect(() => {
+    if (areStringArraysEqual(lastAccordionKeysRef.current, allAccordionKeys)) return;
+
+    lastAccordionKeysRef.current = allAccordionKeys;
     setExpandedKeys(allAccordionKeys);
   }, [allAccordionKeys]);
 
