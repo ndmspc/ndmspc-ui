@@ -1,32 +1,9 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { DEFAULT_SCHEMAS } from '../data/schemas';
+import { generateDefaults } from '../lib/schemaDefaults';
 
-export const generateDefaults = (properties: any) => {
-  if (!properties || typeof properties !== "object") return {};
-  const defaults: any = {};
-  Object.entries(properties).forEach(([key, prop]: [string, any]) => {
-    if (!prop) return;
-    if (prop.type === "object") {
-      defaults[key] = generateDefaults(prop.properties || {});
-    } else if (prop.type === "array") {
-      if (prop.default !== undefined) {
-        defaults[key] = prop.default;
-      } else if (prop.items?.type === "array") {
-        // Array of arrays: initialize as empty array or with nested defaults if specified
-        defaults[key] = [];
-      } else {
-        defaults[key] = [];
-      }
-    } else {
-      if (prop.default !== undefined) defaults[key] = prop.default;
-      else if (prop.type === "boolean") defaults[key] = false;
-      else if (prop.enum?.length > 0) defaults[key] = prop.enum[0];
-      else defaults[key] = prop.type === "number" || prop.type === "integer" ? 0 : "";
-    }
-  });
-  return defaults;
-};
+export { generateDefaults };
 
 interface AppState {
   workspaces: any[];
@@ -151,12 +128,26 @@ export const useStore = create<AppState>()(
         ),
       })),
 
-      updateWorkspace: (id, workspace) => set((state) => ({
-        workspaces: state.workspaces.map((ws) =>
-          ws.id === id ? workspace : ws
-        ),
-        liveConfigs: { ...state.liveConfigs, [id]: generateDefaults(workspace.inspector?.properties) }
-      })),
+      updateWorkspace: (id, workspace) => set((state) => {
+        const existingConfig = state.liveConfigs[id] || {};
+        const formDefaults = workspace.form?.properties && !existingConfig.form
+          ? { form: generateDefaults(workspace.form.properties) }
+          : {};
+
+        return {
+          workspaces: state.workspaces.map((ws) =>
+            ws.id === id ? workspace : ws
+          ),
+          liveConfigs: {
+            ...state.liveConfigs,
+            [id]: {
+              ...generateDefaults(workspace.inspector?.properties),
+              ...formDefaults,
+              ...existingConfig
+            }
+          }
+        };
+      }),
 
       clearAllWorkspaces: () => set(() => {
         return {
@@ -244,6 +235,7 @@ export const useStore = create<AppState>()(
 
           // Remove legacy viewportLayout from imported metadata
           const { viewportLayout, ...cleanedMetadata } = importedWorkspace.metadata || {};
+          const importedInspectorProperties = importedWorkspace.inspector?.properties || importedWorkspace.properties || {};
 
           // Merge imported workspace with schema blueprint, preserving both metadata and properties
           // Ensure padTabs from imported JSON are preserved
@@ -254,9 +246,7 @@ export const useStore = create<AppState>()(
             type: importedWorkspace.type || 'object',
             inspector: {
               ...(importedWorkspace.inspector || {}),
-              properties: {
-                ...(importedWorkspace.inspector?.properties || importedWorkspace.properties || {})
-              }
+              properties: { ...importedInspectorProperties }
             },
             metadata: {
               ...cleanedMetadata,
@@ -280,9 +270,15 @@ export const useStore = create<AppState>()(
           }
 
           // Update live configs
+          const formDefaults = importedWorkspace.form?.properties
+            ? { form: generateDefaults(importedWorkspace.form.properties) }
+            : {};
           const newLiveConfigs = {
             ...state.liveConfigs,
-            [mergedWorkspace.id]: generateDefaults(mergedWorkspace.inspector?.properties)
+            [mergedWorkspace.id]: {
+              ...generateDefaults(mergedWorkspace.inspector?.properties),
+              ...formDefaults
+            }
           };
 
           return {
