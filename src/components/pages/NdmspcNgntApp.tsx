@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect, useCallback, useSyncExternalStore } from "react";
 import { useStore, generateDefaults } from "../../store/useStore";
 import { useApiStore } from "../../store/useApiStore";
+import { useConnectionStore } from "../../store/useConnectionStore";
 import { brokerManagerGet } from "@ndmspc/ndmvr";
 import useNdmspcWebsocket from "../../hooks/useNdmspcWebsocket";
 import { parseWebsocketMessage } from "../../lib/utils";
@@ -255,7 +256,7 @@ function NdmspcNgntApp() {
 
   // Heartbeat handling is performed inline when heartbeat payloads are applied
 
-  const { workspaces, liveConfigs, addWorkspace, deleteWorkspace, updateConfig, updateWorkspaceTitle, updateWorkspace, importWorkspace } = useStore();
+  const { workspaces, liveConfigs, addWorkspace, deleteWorkspace, updateConfig, updateFormConfig, updateWorkspaceTitle, updateWorkspace, importWorkspace } = useStore();
 
   // --- STATE MANAGEMENT ---
   const [activeWorkspace, setActiveWorkspace] = useState<any>(workspaces[0] || LOADER_WORKSPACE);
@@ -285,7 +286,8 @@ function NdmspcNgntApp() {
   }, [workspaces, activeWorkspace]);
 
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
-  const [wsConnected, setWsConnected] = useState(false);
+  const wsConnected = useConnectionStore((state) => state.wsConnected);
+  const setWsConnected = useConnectionStore((state) => state.setWsConnected);
   const [wsConnecting, setWsConnecting] = useState(false);
   const [wsConnectSuccess, setWsConnectSuccess] = useState(false);
   const [wsConnectFailed, setWsConnectFailed] = useState(false);
@@ -612,13 +614,17 @@ function NdmspcNgntApp() {
   });
 
   // --- HANDLERS ---
-  const handleFormChange = async (data: any) => {
+  const handleConfigApply = (data: any) => {
     updateConfig(activeWorkspace.id, data);
+  };
 
-    if (!data?.form) return;
+  const handleFormApply = async (form: any) => {
+    if (!wsConnected) return;
+
+    updateFormConfig(activeWorkspace.id, form);
 
     try {
-      await postFormResponse(apiUrl, data.form);
+      await postFormResponse(apiUrl, form);
     } catch (error) {
       console.error("Failed to save form response:", error);
     }
@@ -1121,7 +1127,8 @@ function NdmspcNgntApp() {
     isExpanded,
     activeWorkspace,
     liveJson: liveConfigs[activeWorkspace?.id],
-    onFormChange: handleFormChange,
+    onFormChange: handleConfigApply,
+    onFormApply: handleFormApply,
     onFileUpload: handleFileUpload,
     onUrlLoad: undefined,
     url,
@@ -1143,7 +1150,6 @@ function NdmspcNgntApp() {
     onToggleSelect: handleToggleSelect,
     onToggleExpand: handleToggleExpand,
     setAutoCloseProgress,
-    wsConnected,
     onConnectWs: connectWebSocket,
     handleApiFetch,
     handleResetHistory,
@@ -1201,7 +1207,8 @@ function NdmspcNgntApp() {
             LOADER_WORKSPACE={LOADER_WORKSPACE}
             inspectorWidth={inspectorWidth}
             isResizing={isResizing}
-            handleFormChange={handleFormChange}
+            handleConfigApply={handleConfigApply}
+            handleFormApply={handleFormApply}
             handleExport={handleExport}
             liveConfigs={liveConfigs}
             handleFileUpload={handleFileUpload}
@@ -1211,7 +1218,6 @@ function NdmspcNgntApp() {
             handleDeleteProperty={handleDeleteProperty}
             handleRun={handleRun}
             handleResetHistory={handleResetHistory}
-            wsConnected={wsConnected}
             wsConnectSuccess={wsConnectSuccess}
             wsConnectFailed={wsConnectFailed}
             wsConnecting={wsConnecting}

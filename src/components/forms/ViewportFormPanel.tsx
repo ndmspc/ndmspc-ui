@@ -5,14 +5,14 @@ interface ViewportFormPanelProps {
   workspace: any;
   workspaceId: string;
   liveJson: any;
-  onFormChange?: (values: any) => void;
+  onApply?: (values: any) => void;
 }
 
 export function ViewportFormPanel({
   workspace,
   workspaceId,
   liveJson,
-  onFormChange,
+  onApply,
 }: ViewportFormPanelProps) {
   const formDefinition = workspace?.form?.properties ? workspace.form : null;
 
@@ -29,11 +29,8 @@ export function ViewportFormPanel({
     };
   }, [formDefinition, workspace?.title, workspaceId]);
 
-  const handleFormChange = (values: any) => {
-    onFormChange?.({
-      ...(liveJson || {}),
-      form: values,
-    });
+  const handleApply = (values: any) => {
+    onApply?.(values);
   };
 
   return (
@@ -44,7 +41,7 @@ export function ViewportFormPanel({
             key={formSchema.id}
             schema={formSchema}
             initialValues={liveJson?.form}
-            onChange={handleFormChange}
+            onApply={handleApply}
           />
         </div>
       ) : (
