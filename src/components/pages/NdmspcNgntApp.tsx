@@ -1,11 +1,11 @@
-import React, { useState, useRef, useEffect, useCallback } from "react";
+import React, { useState, useRef, useEffect, useCallback, useSyncExternalStore } from "react";
 import { useStore, generateDefaults } from "../../store/useStore";
 import { useApiStore } from "../../store/useApiStore";
 import { brokerManagerGet } from "@ndmspc/ndmvr";
 import useNdmspcWebsocket from "../../hooks/useNdmspcWebsocket";
 import { parseWebsocketMessage } from "../../lib/utils";
-import { useSyncExternalStore } from "react";
 import { xrStore } from "../visualization/Scene";
+import { postFormResponse } from "../../lib/api";
 
 
 // Components
@@ -612,8 +612,16 @@ function NdmspcNgntApp() {
   });
 
   // --- HANDLERS ---
-  const handleFormChange = (data: any) => {
+  const handleFormChange = async (data: any) => {
     updateConfig(activeWorkspace.id, data);
+
+    if (!data?.form) return;
+
+    try {
+      await postFormResponse(apiUrl, data.form);
+    } catch (error) {
+      console.error("Failed to save form response:", error);
+    }
   };
 
   const handleRenameWorkspace = () => {
