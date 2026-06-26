@@ -152,7 +152,7 @@ export function Workspace({
             workspace={workspace}
             workspaceId={workspaceId}
             liveJson={liveJson}
-            onFormChange={sceneProps?.onFormChange}
+            onApply={sceneProps?.onFormApply}
           />
         </div>
       )}
@@ -189,4 +189,3 @@ export function Workspace({
     </div>
   );
 }
-

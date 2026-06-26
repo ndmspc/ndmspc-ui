@@ -13,7 +13,6 @@ export function SpatialInspector({
   onRenameWorkspace,
   onDeleteWorkspace,
   liveJson,
-  wsConnected = true,
   onConnectWs,
   onResetHistory,
   onApiFetch,
@@ -133,7 +132,6 @@ export function SpatialInspector({
                     onChange={onFormChange}
                     onExport={onExport}
                     onRun={onRun}
-                    wsConnected={wsConnected}
                     onConnectWs={onConnectWs}
                     workspaceId={activeWorkspace.id}
                     onDeleteProperty={onDeleteProperty}

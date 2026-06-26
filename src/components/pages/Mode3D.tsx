@@ -6,6 +6,7 @@ import { TopHeader } from "../layout/Header";
 import { StateManager } from "../store/StateManager";
 import { Button } from "../ui/button";
 import {CheckCircle2, Database, Menu, Minimize2, Wifi, X, XCircle} from "lucide-react";
+import { useConnectionStore } from "../../store/useConnectionStore";
 
 interface Mode3DProps {
   // Sidebar props
@@ -29,7 +30,6 @@ interface Mode3DProps {
   handleDeleteProperty: (key: string) => Promise<void>;
 
   // WebSocket props
-  wsConnected: boolean;
   wsConnectSuccess: boolean;
   wsConnectFailed: boolean;
   wsConnecting: boolean;
@@ -96,7 +96,6 @@ export default function Mode3D({
                                  handleRenameWorkspace,
                                  handleDeleteWorkspace,
                                  handleDeleteProperty,
-                                 wsConnected,
                                  wsConnectSuccess,
                                  wsConnectFailed,
                                  wsConnecting,
@@ -133,6 +132,8 @@ export default function Mode3D({
                                  handleResetHistory,
                                  handleApiFetch
                                }: Mode3DProps) {
+  const wsConnected = useConnectionStore((state) => state.wsConnected);
+
   return (
     <>
       {/* Mobile Overlay for Sidebar */}
@@ -232,7 +233,6 @@ export default function Mode3D({
                 </Button>
               </div>
               <TopHeader
-                wsConnected={wsConnected}
                 lastHeartbeat={lastHeartbeat}
                 wsHeartbeat={wsHeartbeat}
                 wsClientCount={wsClientCount}
@@ -298,7 +298,6 @@ export default function Mode3D({
                   setUrl={setUrl}
                   isLoading={isLoading}
                   error={error}
-                  wsConnected={wsConnected}
                   onConnectWs={connectWebSocket}
                   handleResetHistory={handleResetHistory}
                   handleApiFetch={handleApiFetch}

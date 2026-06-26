@@ -11,6 +11,7 @@ interface AppState {
   addWorkspace: (schema: any) => void;
   deleteWorkspace: (id: string) => void;
   updateConfig: (id: string, data: any) => void;
+  updateFormConfig: (id: string, form: any) => void;
   updateWorkspaceTitle: (id: string, title: string) => void;
   updateWorkspace: (id: string, workspace: any) => void;
   clearAllWorkspaces: () => void;
@@ -121,6 +122,16 @@ export const useStore = create<AppState>()(
           liveConfigs: newLiveConfigs
         };
       }),
+
+      updateFormConfig: (id, form) => set((state) => ({
+        liveConfigs: {
+          ...state.liveConfigs,
+          [id]: {
+            ...(state.liveConfigs[id] || {}),
+            form,
+          },
+        },
+      })),
 
       updateWorkspaceTitle: (id, title) => set((state) => ({
         workspaces: state.workspaces.map((ws) =>
@@ -299,4 +310,3 @@ export const useStore = create<AppState>()(
     }
   )
 );
-

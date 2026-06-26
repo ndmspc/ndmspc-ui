@@ -8,6 +8,7 @@ import { Workspace } from "../layout/Workspace";
 import { TopHeader } from "../layout/Header";
 import SystemStatsCompact from "../layout/SystemStatsCompact";
 import { StateManager } from "../store/StateManager";
+import { useConnectionStore } from "../../store/useConnectionStore";
 
 interface Mode2DProps {
   // Sidebar props
@@ -23,7 +24,8 @@ interface Mode2DProps {
   // Inspector props
   inspectorWidth: number | null;
   isResizing: React.MutableRefObject<boolean>;
-  handleFormChange: (data: any) => void;
+  handleConfigApply: (data: any) => void;
+  handleFormApply: (form: any) => void;
   handleExport: (workspaceId: string) => void;
   liveConfigs: any;
   handleFileUpload: (e: React.ChangeEvent<HTMLInputElement>) => void;
@@ -35,7 +37,6 @@ interface Mode2DProps {
   handleResetHistory: () => void;
 
   // WebSocket props
-  wsConnected: boolean;
   wsConnectSuccess: boolean;
   wsConnectFailed: boolean;
   wsConnecting: boolean;
@@ -100,7 +101,8 @@ export default function Mode2D({
                                  LOADER_WORKSPACE,
                                  inspectorWidth,
                                  isResizing,
-                                 handleFormChange,
+                                 handleConfigApply,
+                                 handleFormApply,
                                  handleExport,
                                  liveConfigs,
                                  handleFileUpload,
@@ -110,7 +112,6 @@ export default function Mode2D({
                                  handleDeleteProperty,
                                  handleRun,
                                  handleResetHistory,
-                                 wsConnected,
                                  wsConnectSuccess,
                                  wsConnectFailed,
                                  wsConnecting,
@@ -147,6 +148,8 @@ export default function Mode2D({
                                  isLoading,
                                  error,
 }: Mode2DProps) {
+  const wsConnected = useConnectionStore((state) => state.wsConnected);
+
   return (
   <>
       {/* Progress Dialog - 2D Mode Only */}
@@ -326,7 +329,7 @@ export default function Mode2D({
             >
               <Inspector
                 activeWorkspace={activeWorkspace}
-                onFormChange={handleFormChange}
+                onFormChange={handleConfigApply}
                 onExport={handleExport}
                 initialValues={liveConfigs[activeWorkspace.id]}
                 onFileUpload={handleFileUpload}
@@ -336,7 +339,6 @@ export default function Mode2D({
                 onDeleteProperty={handleDeleteProperty}
                 onRun={handleRun}
                 onResetHistory={handleResetHistory}
-                wsConnected={wsConnected}
                 onConnectWs={connectWebSocket}
               />
               <div
@@ -417,7 +419,6 @@ export default function Mode2D({
                 </Button>
               </div>
               <TopHeader
-                wsConnected={wsConnected}
                 lastHeartbeat={lastHeartbeat}
                 wsHeartbeat={wsHeartbeat}
                 wsClientCount={wsClientCount}
@@ -459,7 +460,8 @@ export default function Mode2D({
                     activeWorkspace,
                     liveJson: liveConfigs[activeWorkspace.id],
                     isExpanded,
-                    onFormChange: handleFormChange,
+                    onFormChange: handleConfigApply,
+                    onFormApply: handleFormApply,
                     onFileUpload: handleFileUpload,
                     onExport: handleExport,
                     onRun: handleRun,
@@ -480,7 +482,6 @@ export default function Mode2D({
                     setUrl,
                     isLoading,
                     error,
-                    wsConnected,
                     onConnectWs: connectWebSocket,
                     handleResetHistory,
                     handleApiFetch,

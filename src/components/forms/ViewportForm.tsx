@@ -8,6 +8,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from ".
 import { Switch } from "../ui/switch";
 import { Button } from "../ui/button";
 import { generateDefaults } from "../../lib/schemaDefaults";
+import { useConnectionStore } from "../../store/useConnectionStore";
 
 const convertNumbers = (schemaProps: any, data: any) => {
   if (!schemaProps || typeof data !== "object" || data === null) return;
@@ -252,8 +253,9 @@ function ViewportFormFields({ properties, path = "" }: { properties: any; path?:
   );
 }
 
-export function ViewportForm({ schema, initialValues, onChange }: any) {
+export function ViewportForm({ schema, initialValues, onApply }: any) {
   const properties = schema?.inspector?.properties || {};
+  const wsConnected = useConnectionStore((state) => state.wsConnected);
   const defaultValues = useMemo(() => generateDefaults(properties), [properties]);
   const currentApplied = hasValues(initialValues)
     ? initialValues
@@ -268,7 +270,7 @@ export function ViewportForm({ schema, initialValues, onChange }: any) {
         onSubmit={form.handleSubmit((data) => {
           convertNumbers(properties, data);
           console.log("Viewport form applied:", data);
-          onChange(data);
+          onApply(data);
           form.reset(data);
         })}
       >
@@ -287,7 +289,7 @@ export function ViewportForm({ schema, initialValues, onChange }: any) {
           <Button
             type="submit"
             size="sm"
-            disabled={!isDirty}
+            disabled={!isDirty || !wsConnected}
             className="w-full h-8 rounded-full text-[10px] uppercase font-black shadow-lg disabled:opacity-30"
           >
             <Check size={12} className="mr-2" /> Apply

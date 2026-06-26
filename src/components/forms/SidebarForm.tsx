@@ -1,6 +1,7 @@
 import { useMemo, useState, useEffect, useRef, useCallback } from "react";
 import { InfoTooltip } from "../ui/info-tooltip";
 import { useStore } from "../../store/useStore";
+import { useConnectionStore } from "../../store/useConnectionStore";
 import { useForm, useFormContext } from "react-hook-form";
 import { Check, RotateCcw, DownloadCloud, Play, ChevronsUpDown, ChevronsDownUp, Plus, Trash2 } from "lucide-react";
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "../ui/accordion";
@@ -71,7 +72,6 @@ const RecursiveTreeFields = ({
   workspaceId,
   updateWorkspace,
   onDeleteProperty,
-  wsConnected,
 }: {
   properties: any;
   path?: string;
@@ -81,9 +81,9 @@ const RecursiveTreeFields = ({
   workspaceId?: string;
   updateWorkspace?: (id: string, workspace: any) => void;
   onDeleteProperty?: (key: string) => void;
-  wsConnected?: boolean;
 }) => {
   const { control } = useFormContext();
+  const wsConnected = useConnectionStore((state) => state.wsConnected);
   if (!properties) return null;
 
   // Only show delete for top-level (no path)
@@ -193,7 +193,6 @@ const RecursiveTreeFields = ({
                       workspaceId={workspaceId}
                       updateWorkspace={updateWorkspace}
                       onDeleteProperty={onDeleteProperty}
-                      wsConnected={wsConnected}
                     />
                   </AccordionContent>
                 </AccordionItem>
@@ -701,9 +700,10 @@ const ArrayOfArraysField = ({ fieldName, label, maxElements, onChange }: any) =>
   );
 };
 
-export function SidebarForm({ schema, onChange, initialValues, onExport, onRun, wsConnected = true, onConnectWs, workspaceId, onDeleteProperty }: any) {
+export function SidebarForm({ schema, onChange, initialValues, onExport, onRun, onConnectWs, workspaceId, onDeleteProperty }: any) {
   // Use Zustand hook to get updateWorkspace
   const updateWorkspace = useStore((state: any) => state.updateWorkspace);
+  const wsConnected = useConnectionStore((state) => state.wsConnected);
 
   // Order properties according to inspector.history (if present) then append any missing keys
   const orderedProperties = useMemo(() => {
@@ -860,7 +860,6 @@ export function SidebarForm({ schema, onChange, initialValues, onExport, onRun, 
           workspaceId={workspaceId}
           updateWorkspace={updateWorkspace}
           onDeleteProperty={onDeleteProperty}
-          wsConnected={wsConnected}
         />
 
         <div className="flex flex-col gap-2 pt-4">
@@ -897,4 +896,3 @@ export function SidebarForm({ schema, onChange, initialValues, onExport, onRun, 
     </FormProvider>
   );
 }
-

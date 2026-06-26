@@ -239,7 +239,6 @@ export interface SceneProps {
   onToggleSelect: (index: number) => void;
   onToggleExpand: (key: string) => void;
   setAutoCloseProgress: (value: boolean) => void;
-  wsConnected?: boolean;
   onConnectWs: () => void;
   handleApiFetch: () => Promise<void>;
   handleResetHistory: () => void;
@@ -273,7 +272,6 @@ function SceneContent({
                         onToggleSelect,
                         onToggleExpand,
                         setAutoCloseProgress,
-                        wsConnected = true,
                         onConnectWs,
                         handleApiFetch,
                         handleResetHistory,
@@ -437,7 +435,6 @@ function SceneContent({
                   onDeleteWorkspace={onDeleteWorkspace}
                   onDeleteProperty={onDeleteProperty}
                   liveJson={liveJson}
-                  wsConnected={wsConnected}
                   onConnectWs={onConnectWs}
                   onResetHistory={handleResetHistory}
                   onApiFetch={handleApiFetch}

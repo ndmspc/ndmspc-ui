@@ -4,9 +4,9 @@ import { isAnalyticsGranted, loadGtag, clearAnalyticsConsent } from "../../lib/a
 import { UserAccount } from "../user/UserAccount";
 import { Button } from "../ui/button";
 import SystemStatsCompact from "./SystemStatsCompact";
+import { useConnectionStore } from "../../store/useConnectionStore";
 
 interface TopHeaderProps {
-  wsConnected?: boolean;
   lastHeartbeat?: number | null;
   // heartbeat payload from server - shape may vary, keep flexible
   wsHeartbeat?: any | null;
@@ -20,7 +20,8 @@ interface TopHeaderProps {
   onDisconnectWs?: () => void;
 }
 
-export function TopHeader({ wsConnected = false, lastHeartbeat = null, wsHeartbeat = null, wsClientCount = null, wsClientHistory = [], wsClientList = [], wsSelfId = null, wsServerStartedAt = null, wsUrl = "ws://localhost:8080/ws/root.websocket", onConnectWs, onDisconnectWs }: TopHeaderProps) {
+export function TopHeader({ lastHeartbeat = null, wsHeartbeat = null, wsClientCount = null, wsClientHistory = [], wsClientList = [], wsSelfId = null, wsServerStartedAt = null, wsUrl = "ws://localhost:8080/ws/root.websocket", onConnectWs, onDisconnectWs }: TopHeaderProps) {
+  const wsConnected = useConnectionStore((state) => state.wsConnected);
   const [isDark, setIsDark] = useState(() =>
     document.documentElement.classList.contains("dark")
   );
