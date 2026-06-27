@@ -11,7 +11,7 @@
   },
   "dependencies": {
     "@hookform/resolvers": "^5.4.0",
-    "@ndmspc/ndmvr": "v1.2.0-rc.0",
+    "@ndmspc/ndmvr": "v1.2.0-rc.11",
     "@react-three/drei": "^10.7.7",
     "@react-three/fiber": "^9.6.1",
     "@react-three/uikit": "^1.0.73",
