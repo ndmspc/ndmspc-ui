@@ -6,7 +6,6 @@ import { brokerManagerGet } from "@ndmspc/ndmvr";
 import useNdmspcWebsocket from "../../hooks/useNdmspcWebsocket";
 import { parseWebsocketMessage } from "../../lib/utils";
 import { xrStore } from "../visualization/Scene";
-import { postFormResponse } from "../../lib/api";
 
 
 // Components
@@ -25,6 +24,7 @@ import {
 // Data
 import { DEFAULT_SCHEMA, LOADER_WORKSPACE } from "../../data/schemas";
 import CanvasManager from "../visualization/CanvasManager";
+import { postQuestionnaireResponse } from "@/api/questionnaires";
 
 
 const CLIENT_HISTORY_WINDOW_MS = 5 * 60 * 1000;
@@ -624,7 +624,7 @@ function NdmspcNgntApp() {
     updateFormConfig(activeWorkspace.id, form);
 
     try {
-      await postFormResponse(apiUrl, form);
+      await postQuestionnaireResponse(apiUrl, form);
     } catch (error) {
       console.error("Failed to save form response:", error);
     }

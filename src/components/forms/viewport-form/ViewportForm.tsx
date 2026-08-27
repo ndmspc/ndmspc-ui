@@ -1,14 +1,14 @@
 import { useMemo } from "react";
 import { Check, RotateCcw } from "lucide-react";
 import { useForm, useFormContext } from "react-hook-form";
-import { FormProvider, FormControl, FormField, FormItem, FormLabel } from "../ui/form";
-import { Input } from "../ui/input";
-import { Slider } from "../ui/slider";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select";
-import { Switch } from "../ui/switch";
-import { Button } from "../ui/button";
-import { generateDefaults } from "../../lib/schemaDefaults";
-import { useConnectionStore } from "../../store/useConnectionStore";
+import { FormProvider, FormControl, FormField, FormItem, FormLabel } from "@/components/ui/form";
+import { Input } from "@/components/ui/input";
+import { Slider } from "@/components/ui/slider";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Switch } from "@/components/ui/switch";
+import { Button } from "@/components/ui/button";
+import { generateDefaults } from "@/lib/schemaDefaults";
+import type { FormProperties, QuestionnaireSchema } from "@/types/forms";
 
 const convertNumbers = (schemaProps: any, data: any) => {
   if (!schemaProps || typeof data !== "object" || data === null) return;
@@ -253,9 +253,20 @@ function ViewportFormFields({ properties, path = "" }: { properties: any; path?:
   );
 }
 
-export function ViewportForm({ schema, initialValues, onApply }: any) {
-  const properties = schema?.inspector?.properties || {};
-  const wsConnected = useConnectionStore((state) => state.wsConnected);
+interface ViewportFormProps {
+  schema: QuestionnaireSchema;
+  initialValues?: FormProperties;
+  isConnected: boolean;
+  onApply?: (values: FormProperties) => void;
+}
+
+export function ViewportForm({
+  schema,
+  initialValues,
+  isConnected,
+  onApply,
+}: ViewportFormProps) {
+  const properties = schema?.properties || {};
   const defaultValues = useMemo(() => generateDefaults(properties), [properties]);
   const currentApplied = hasValues(initialValues)
     ? initialValues
@@ -270,7 +281,7 @@ export function ViewportForm({ schema, initialValues, onApply }: any) {
         onSubmit={form.handleSubmit((data) => {
           convertNumbers(properties, data);
           console.log("Viewport form applied:", data);
-          onApply(data);
+          onApply?.(data);
           form.reset(data);
         })}
       >
@@ -289,7 +300,7 @@ export function ViewportForm({ schema, initialValues, onApply }: any) {
           <Button
             type="submit"
             size="sm"
-            disabled={!isDirty || !wsConnected}
+            disabled={!isDirty || !isConnected}
             className="w-full h-8 rounded-full text-[10px] uppercase font-black shadow-lg disabled:opacity-30"
           >
             <Check size={12} className="mr-2" /> Apply

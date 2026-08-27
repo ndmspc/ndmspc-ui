@@ -3,7 +3,7 @@ import { useState, useEffect } from "react";
 import { Layout, Code2, ClipboardList } from "lucide-react";
 import { Viewport } from "../workspace/Viewport";
 import { useStore } from "../../store/useStore";
-import { ViewportFormPanel } from "../forms/ViewportFormPanel";
+import { ViewportFormPanel } from "../forms/viewport-form/ViewportFormPanel";
 
 const WORKSPACE_TAB = {
   VIEWPORT: "viewport",
@@ -29,7 +29,6 @@ export function Workspace({
   const updateViewportLayout = useStore((state: any) => state.updateViewportLayout);
 
   const workspace = workspaces.find((ws: any) => ws.id === workspaceId);
-  const hasForm = Boolean(workspace?.form?.properties);
   // Read layout and padTabs from metadata.viewport to match schema
   const layout = workspace?.metadata?.viewport?.layout || { gridRows: 1, gridCols: 1 };
   const padTabs = workspace?.metadata?.viewport?.padTabs || {};
@@ -44,12 +43,6 @@ export function Workspace({
     setGridCols(layout.gridCols);
     setMaxPads(layout.gridRows * layout.gridCols);
   }, [layout.gridRows, layout.gridCols]);
-
-  useEffect(() => {
-    if (activeTab === WORKSPACE_TAB.FORM && !hasForm) {
-      setActiveTab(WORKSPACE_TAB.VIEWPORT);
-    }
-  }, [activeTab, hasForm]);
 
   const totalPads = gridRows * gridCols;
   // Always reserve maxPads pads, regardless of grid size
@@ -101,16 +94,14 @@ export function Workspace({
             <span className="hidden sm:inline">3D</span>
           </button> */}
           {/* Data Stream removed */}
-          {hasForm && (
-            <button
-              onClick={() => setActiveTab(WORKSPACE_TAB.FORM)}
-              className={`inline-flex items-center justify-center whitespace-nowrap rounded-sm px-2 md:px-4 h-6 md:h-7 gap-1 md:gap-2 text-[10px] md:text-xs font-bold uppercase ring-offset-background transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50 ${
-                activeTab === WORKSPACE_TAB.FORM ? "bg-background text-foreground shadow-sm" : ""
-              }`}
-            >
+          <button
+            onClick={() => setActiveTab(WORKSPACE_TAB.FORM)}
+            className={`inline-flex items-center justify-center whitespace-nowrap rounded-sm px-2 md:px-4 h-6 md:h-7 gap-1 md:gap-2 text-[10px] md:text-xs font-bold uppercase ring-offset-background transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50 ${
+              activeTab === WORKSPACE_TAB.FORM ? "bg-background text-foreground shadow-sm" : ""
+            }`}
+          >
               <ClipboardList className="h-3 w-3 md:h-3.5 md:w-3.5" /> <span>Form</span>
             </button>
-          )}
           <button
             onClick={() => setActiveTab(WORKSPACE_TAB.OUTPUT)}
             className={`inline-flex items-center justify-center whitespace-nowrap rounded-sm px-2 md:px-4 h-6 md:h-7 gap-1 md:gap-2 text-[10px] md:text-xs font-bold uppercase ring-offset-background transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50 ${
@@ -145,17 +136,14 @@ export function Workspace({
       </div>
 
       {/* Data Stream viewer removed */}
-
-      {hasForm && (
-        <div className={`flex-1 min-h-0 ${activeTab === WORKSPACE_TAB.FORM ? "" : "hidden"}`}>
-          <ViewportFormPanel
-            workspace={workspace}
-            workspaceId={workspaceId}
-            liveJson={liveJson}
-            onApply={sceneProps?.onFormApply}
-          />
-        </div>
-      )}
+      <div className={`flex-1 min-h-0 ${activeTab === WORKSPACE_TAB.FORM ? "" : "hidden"}`}>
+        <ViewportFormPanel
+          workspace={workspace}
+          workspaceId={workspaceId}
+          liveJson={liveJson}
+          onApply={sceneProps?.onFormApply}
+        />
+      </div>
 
       <div className={`flex-1 min-h-0 ${activeTab === WORKSPACE_TAB.OUTPUT ? "" : "hidden"}`}>
         <div className="w-full h-full border border-border rounded-lg md:rounded-xl bg-card p-3 md:p-8 overflow-auto shadow-inner transition-colors">
