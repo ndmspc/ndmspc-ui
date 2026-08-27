@@ -2,8 +2,17 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { DEFAULT_SCHEMAS } from '../data/schemas';
 import { generateDefaults } from '../lib/schemaDefaults';
+import type { WorkspaceFormConfig } from '../types/forms';
 
 export { generateDefaults };
+
+const getSelectedForm = (workspace: any) => {
+  const formConfig = workspace?.form as WorkspaceFormConfig | undefined;
+
+  return formConfig?.availableForms.find(
+    (form) => form.q_type === formConfig.selectedFormId
+  );
+};
 
 interface AppState {
   workspaces: any[];
@@ -141,8 +150,18 @@ export const useStore = create<AppState>()(
 
       updateWorkspace: (id, workspace) => set((state) => {
         const existingConfig = state.liveConfigs[id] || {};
-        const formDefaults = workspace.form?.properties && !existingConfig.form
-          ? { form: generateDefaults(workspace.form.properties) }
+        const previousWorkspace = state.workspaces.find((ws) => ws.id === id);
+        const selectedForm = getSelectedForm(workspace);
+        const formConfigChanged =
+          previousWorkspace?.form?.selectedFormId !== workspace.form?.selectedFormId ||
+          previousWorkspace?.form?.location !== workspace.form?.location;
+        const { form: existingForm, ...existingConfigWithoutForm } = existingConfig;
+        const nextFormConfig = selectedForm?.properties
+          ? {
+              form: formConfigChanged || !existingForm
+                ? generateDefaults(selectedForm.properties)
+                : existingForm,
+            }
           : {};
 
         return {
@@ -153,8 +172,8 @@ export const useStore = create<AppState>()(
             ...state.liveConfigs,
             [id]: {
               ...generateDefaults(workspace.inspector?.properties),
-              ...formDefaults,
-              ...existingConfig
+              ...existingConfigWithoutForm,
+              ...nextFormConfig,
             }
           }
         };
@@ -281,8 +300,9 @@ export const useStore = create<AppState>()(
           }
 
           // Update live configs
-          const formDefaults = importedWorkspace.form?.properties
-            ? { form: generateDefaults(importedWorkspace.form.properties) }
+          const selectedForm = getSelectedForm(importedWorkspace);
+          const formDefaults = selectedForm?.properties
+            ? { form: generateDefaults(selectedForm.properties) }
             : {};
           const newLiveConfigs = {
             ...state.liveConfigs,
