@@ -225,3 +225,11 @@
   background-color: var(--background) !important;
 }
 
+/* JSROOT appends its enlarged canvas directly to document.body with z-index: 100.
+   Keep it above the application's fullscreen pad portal (z-index: 10001). */
+#jsroot_enlarge_div {
+  z-index: 10010 !important;
+  background: #fff !important;
+  opacity: 1 !important;
+}
+

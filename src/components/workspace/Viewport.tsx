@@ -355,6 +355,10 @@ function ViewportPad({ padId, entry, forceRemount, workspaceId }: ViewportPadPro
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
 
+      // JSROOT owns Escape while its own enlarged canvas is open. Its listener is
+      // registered in the bubbling phase, so do not intercept this event here.
+      if (document.getElementById("jsroot_enlarge_div")) return;
+
       // Prefer composedPath to locate the original event target (handles shadow DOM)
       const path: EventTarget[] = typeof (event as any).composedPath === 'function'
         ? (event as any).composedPath()
