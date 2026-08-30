@@ -1,6 +1,6 @@
 import { Canvas, useThree } from "@react-three/fiber";
 import { View } from "@react-three/drei";
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { Scene, type SceneProps, xrStore } from "./Scene";
 import { useCanvasStore } from "../../store/useCanvasStore";
 import { isLegacyWebXRRuntime } from "../../lib/webxrCompatibility";
@@ -28,27 +28,37 @@ function ImmersiveCanvasMode({ active }: { active: boolean }) {
 
 export default function CanvasManager({ sceneProps }: CanvasManagerProps) {
   const container = useCanvasStore((s) => s.container);
-  const sceneEnabled = useCanvasStore((s) => s.sceneEnabled);
+  const sceneInitialized = useCanvasStore((s) => s.sceneInitialized);
+  const sceneVisible = useCanvasStore((s) => s.sceneVisible);
   const xrImmersiveMode = useCanvasStore((s) => s.xrImmersiveMode);
   const setXrImmersiveMode = useCanvasStore((s) => s.setXrImmersiveMode);
   const xrSession = useSyncExternalStore(
     xrStore.subscribe,
     () => xrStore.getState().session
   );
-  const trackRef = useRef<HTMLElement | null>(null);
-  const [sceneMountId, setSceneMountId] = useState(0);
+  const [parkingTarget, setParkingTarget] = useState<HTMLElement | null>(null);
+  const [immersiveTarget, setImmersiveTarget] = useState<HTMLElement | null>(null);
   const isXRActive = Boolean(xrSession);
   const hasLegacyXRRuntime = isLegacyWebXRRuntime();
   const renderImmersiveScene = !hasLegacyXRRuntime && (xrImmersiveMode || isXRActive);
   const isFullscreenTracked = Boolean(container?.closest("#fullscreen-div"));
+  const isDesktopSceneVisible = sceneVisible && Boolean(container);
+  const activeTarget = renderImmersiveScene
+    ? immersiveTarget
+    : isDesktopSceneVisible
+      ? container
+      : parkingTarget;
+  const viewVisible = renderImmersiveScene || isDesktopSceneVisible;
+  // Drei reconnects its event layer when this ref object changes. Keeping Scene as
+  // the same child of View preserves its React and Three runtime state.
+  const trackRef = useMemo(
+    () => ({ current: activeTarget }),
+    [activeTarget],
+  );
   const rootEventSource = useMemo(() => {
     if (typeof document === "undefined") return undefined;
     return document.getElementById("root") ?? undefined;
   }, []);
-
-  useEffect(() => {
-    trackRef.current = container;
-  }, [container]);
 
   useEffect(() => {
     if (!xrSession) return;
@@ -56,10 +66,6 @@ export default function CanvasManager({ sceneProps }: CanvasManagerProps) {
     xrSession.addEventListener("end", handleEnd);
     return () => xrSession.removeEventListener("end", handleEnd);
   }, [setXrImmersiveMode, xrSession]);
-
-  useEffect(() => {
-    setSceneMountId((id) => id + 1);
-  }, [renderImmersiveScene, isXRActive]);
 
   useEffect(() => {
     if (!hasLegacyXRRuntime) return;
@@ -81,24 +87,33 @@ export default function CanvasManager({ sceneProps }: CanvasManagerProps) {
         style={{
           position: "fixed",
           inset: 0,
-          zIndex: renderImmersiveScene || (sceneEnabled && isFullscreenTracked) ? 10000 : 10,
+          zIndex: renderImmersiveScene || (isDesktopSceneVisible && isFullscreenTracked) ? 10000 : 10,
           pointerEvents: "none",
           background: "transparent",
         }}
       >
         <ImmersiveCanvasMode active={renderImmersiveScene} />
 
-        {sceneEnabled && renderImmersiveScene && (
-          <Scene key={`immersive-${sceneMountId}`} {...sceneProps} />
-        )}
-
-        {container && sceneEnabled && !renderImmersiveScene && (
-          <View track={trackRef as React.RefObject<HTMLElement>}>
-            <Scene key={`tracked-${sceneMountId}`} {...sceneProps} />
+        {sceneInitialized && parkingTarget && immersiveTarget && (
+          <View
+            track={trackRef as React.RefObject<HTMLElement>}
+            visible={viewVisible}
+          >
+            <Scene {...sceneProps} />
           </View>
         )}
 
       </Canvas>
+      <div
+        ref={setParkingTarget}
+        aria-hidden="true"
+        style={{ position: "fixed", width: 1, height: 1, left: -1, top: -1, pointerEvents: "none" }}
+      />
+      <div
+        ref={setImmersiveTarget}
+        aria-hidden="true"
+        style={{ position: "fixed", inset: 0, pointerEvents: "none", zIndex: -1 }}
+      />
       <div id="fullscreen-div"></div>
     </>
   );
