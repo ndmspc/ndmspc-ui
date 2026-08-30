@@ -46,7 +46,45 @@ const JSROOT_RESIZE_DEBOUNCE_MS = 300;
 const VIEWPORT_FLOATING_CONTROLS_Z_INDEX = 20;
 const VIEWPORT_FULLSCREEN_FLOATING_CONTROLS_Z_INDEX = 10002;
 
-// Move this outside ViewportPad so it persists across remounts
+interface SceneTargetProps {
+  targetId: string;
+  className: string;
+  onContainerChange: (node: HTMLDivElement | null) => void;
+}
+
+function SceneTarget({ targetId, className, onContainerChange }: SceneTargetProps) {
+  const registerSceneTarget = useCanvasStore((state) => state.registerSceneTarget);
+  const unregisterSceneTarget = useCanvasStore((state) => state.unregisterSceneTarget);
+  const activateSceneTarget = useCanvasStore((state) => state.activateSceneTarget);
+  const setSceneInputActive = useCanvasStore((state) => state.setSceneInputActive);
+  const isInputActive = useCanvasStore(
+    (state) => state.sceneInputActive && state.activeTargetId === targetId,
+  );
+  const elementRef = useRef<HTMLDivElement | null>(null);
+
+  const setElement = useCallback((node: HTMLDivElement | null) => {
+    const previous = elementRef.current;
+    if (previous === node) return;
+
+    if (previous) unregisterSceneTarget(targetId, previous);
+    elementRef.current = node;
+    if (node) registerSceneTarget(targetId, node);
+    onContainerChange(node);
+  }, [onContainerChange, registerSceneTarget, targetId, unregisterSceneTarget]);
+
+  return (
+    <div
+      ref={setElement}
+      className={`${className} ${isInputActive ? "ring-2 ring-inset ring-primary" : ""}`}
+      aria-label={isInputActive ? "3D controls active" : undefined}
+      onMouseDown={(event) => {
+        if (event.button !== 0) return;
+        activateSceneTarget(targetId);
+        setSceneInputActive(true);
+      }}
+    />
+  );
+}
 
 
 function ViewportPad({ padId, entry, forceRemount, workspaceId }: ViewportPadProps) {
@@ -56,13 +94,17 @@ function ViewportPad({ padId, entry, forceRemount, workspaceId }: ViewportPadPro
   const singleRef = useRef<HTMLDivElement | null>(null);
   const sceneContainerRef = useRef<HTMLDivElement | null>(null);
   const tabRefs = useRef<Map<number, HTMLDivElement | null>>(new Map());
-  const {setContainer, setSceneEnabled} = useCanvasStore();
-  const handleSceneContainerRef = useCallback((node: HTMLDivElement | null) => {
-    if (sceneContainerRef.current === node) return;
-
+  const {
+    activateSceneTarget,
+    hideSceneTarget,
+  } = useCanvasStore();
+  const getSceneTargetId = useCallback(
+    (index: number) => `${workspaceId ?? "default"}:${padId}:${index}`,
+    [padId, workspaceId],
+  );
+  const handleSceneContainerChange = useCallback((node: HTMLDivElement | null) => {
     sceneContainerRef.current = node;
-    setContainer(node);
-  }, [setContainer]);
+  }, []);
   const arrayItems = useMemo(() => {
     const obj = entry?.obj;
     if (!obj?.arr) return [];
@@ -151,31 +193,16 @@ function ViewportPad({ padId, entry, forceRemount, workspaceId }: ViewportPadPro
     observedResizeTimersRef.current.set(container, timer);
   }, [cancelObservedJsrootResize, resizeJsrootContainer]);
 
-  const refreshSceneContainer = useCallback((force = false) => {
-    const container = sceneContainerRef.current;
-    if (!container || !container.isConnected) return;
-
-    if (force) {
-      setContainer(null);
-      const frame = requestAnimationFrame(() => {
-        if (sceneContainerRef.current?.isConnected) {
-          setContainer(sceneContainerRef.current);
-          setSceneEnabled(true);
-          window.dispatchEvent(new Event("resize"));
-        }
-      });
-      scheduledResizeFramesRef.current.push(frame);
-      return;
-    }
-
-    setContainer(container);
+  const refreshSceneContainer = useCallback(() => {
+    if (!tab3DMode[activeTabIndex]) return;
+    activateSceneTarget(getSceneTargetId(activeTabIndex));
     window.dispatchEvent(new Event("resize"));
-  }, [setContainer, setSceneEnabled]);
+  }, [activateSceneTarget, activeTabIndex, getSceneTargetId, tab3DMode]);
 
   const resizeActiveContent = useCallback((force = false) => {
     if (arrayItems?.length) {
       if (tab3DMode[activeTabIndex]) {
-        refreshSceneContainer(force);
+        refreshSceneContainer();
         return;
       }
 
@@ -287,6 +314,15 @@ function ViewportPad({ padId, entry, forceRemount, workspaceId }: ViewportPadPro
   useEffect(() => {
     scheduleActiveContentResize(true);
   }, [activeTab, forceRemount, isFullscreen, scheduleActiveContentResize, tab3DMode]);
+
+  useEffect(() => {
+    const targetId = getSceneTargetId(activeTabIndex);
+    if (tab3DMode[activeTabIndex]) {
+      activateSceneTarget(targetId);
+    } else {
+      hideSceneTarget(targetId);
+    }
+  }, [activateSceneTarget, activeTabIndex, getSceneTargetId, hideSceneTarget, tab3DMode]);
 
   useEffect(() => cleanupScheduledResize, [cleanupScheduledResize]);
   useEffect(() => cleanupObservedJsrootResizes, [cleanupObservedJsrootResizes]);
@@ -425,22 +461,21 @@ function ViewportPad({ padId, entry, forceRemount, workspaceId }: ViewportPadPro
   // Removed redundant drawWithHandler call for arrayItems to avoid double drawing
 
   function handle3D(index: number, item: any) {
-    setTab3DMode(prev => {
-      const newMode = { ...prev, [index]: !prev[index] };
+    const nextMode = !tab3DMode[index];
+    setTab3DMode((previous) => ({ ...previous, [index]: nextMode }));
 
-      if (!newMode[index]) {
-        setContainer(null);
-        setSceneEnabled(false);
-        const container = tabRefs.current.get(index) ?? null;
-        drawWithHandler(container, item, entry?.opts ?? "", item.handlers);
-      } else {
-        const container = tabRefs.current.get(index) ?? null;
-        if (container) jsrootCleanup(container);
-        setSceneEnabled(true);
-        scheduleActiveContentResize(true);
-      }
-      return newMode;
-    });
+    const targetId = getSceneTargetId(index);
+    if (!nextMode) {
+      hideSceneTarget(targetId);
+      const container = tabRefs.current.get(index) ?? null;
+      drawWithHandler(container, item, entry?.opts ?? "", item.handlers);
+      return;
+    }
+
+    const container = tabRefs.current.get(index) ?? null;
+    if (container) jsrootCleanup(container);
+    activateSceneTarget(targetId);
+    scheduleActiveContentResize(true);
   }
   if (arrayItems?.length) {
     const floatingControlsZIndex = isFullscreen
@@ -580,10 +615,11 @@ function ViewportPad({ padId, entry, forceRemount, workspaceId }: ViewportPadPro
 
                   {tab3DMode[index]
                     ? (
-                      <div
+                        <SceneTarget
                         key={`${padId}-scene-${index}`}
-                        ref={handleSceneContainerRef}
+                        targetId={getSceneTargetId(index)}
                         className={isXRImmersive ? "fixed inset-0 pointer-events-none" : "w-full h-full"}
+                        onContainerChange={handleSceneContainerChange}
                       />
                     )
                     : (

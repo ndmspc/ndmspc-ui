@@ -278,8 +278,8 @@ function SceneContent({
                         onDeleteProperty,
                       }: SceneProps) {
   const { invalidate } = useThree();
-  const activeContainer = useCanvasStore((s) => s.container);
-  const keys = useKeyboard();
+  const sceneInputActive = useCanvasStore((s) => s.sceneInputActive);
+  const keys = useKeyboard(sceneInputActive);
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
   const originRef = useRef<THREE.Group>(null!);
   const worldRef = useRef<THREE.Group>(null!);
@@ -311,15 +311,19 @@ function SceneContent({
     const handleMouseDown = (e: MouseEvent) => {
       if (e.button !== 0) return;
       const target = e.target as Node | null;
+      const canvasState = useCanvasStore.getState();
+      const activeContainer = canvasState.container;
       if (!activeContainer || !target || !activeContainer.contains(target)) {
         isDragging.current = false;
+        canvasState.setSceneInputActive(false);
         return;
       }
+      canvasState.setSceneInputActive(true);
       isDragging.current = true;
     };
     const handleMouseUp   = () => (isDragging.current = false);
     const handleMouseMove = (e: MouseEvent) => {
-      if (!isDragging.current || !isSpatialMode) return;
+      if (!isDragging.current || !isSpatialMode || !useCanvasStore.getState().sceneInputActive) return;
       rotation.current.y -= e.movementX * 0.002;
       rotation.current.x -= e.movementY * 0.002;
       rotation.current.x = Math.max(
@@ -327,19 +331,25 @@ function SceneContent({
         Math.min(Math.PI / 2.1, rotation.current.x),
       );
     };
+    const handleWindowBlur = () => {
+      isDragging.current = false;
+      useCanvasStore.getState().setSceneInputActive(false);
+    };
 
-    window.addEventListener("mousedown", handleMouseDown, true);
+    document.addEventListener("mousedown", handleMouseDown);
     window.addEventListener("mouseup", handleMouseUp);
     window.addEventListener("mousemove", handleMouseMove);
+    window.addEventListener("blur", handleWindowBlur);
     return () => {
-      window.removeEventListener("mousedown", handleMouseDown, true);
+      document.removeEventListener("mousedown", handleMouseDown);
       window.removeEventListener("mouseup", handleMouseUp);
       window.removeEventListener("mousemove", handleMouseMove);
+      window.removeEventListener("blur", handleWindowBlur);
     };
-  }, [activeContainer, isSpatialMode]);
+  }, [isSpatialMode]);
 
   useFrame((_, delta) => {
-    if (!isSpatialMode || !cameraRef.current || isVRSession) return;
+    if (!isSpatialMode || !sceneInputActive || !cameraRef.current || isVRSession) return;
 
 
 
