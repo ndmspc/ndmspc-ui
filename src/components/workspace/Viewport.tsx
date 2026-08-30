@@ -1,14 +1,14 @@
 import { useStore } from '../../store/useStore';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
-import { Minus, Plus, Maximize2, Minimize2, Columns, Rows, Trash2, RefreshCw } from "lucide-react";
+import { Minus, Plus, Maximize2, Minimize2, Columns, Rows, Trash2, RefreshCw, ChevronLeft, ChevronRight, List } from "lucide-react";
 import { parse as jsrootParse, draw as jsrootDraw, resize as jsrootResize, cleanup as jsrootCleanup } from "jsroot";
 import useNdmspcWebsocket from "../../hooks/useNdmspcWebsocket";
-import { parseWebsocketMessage } from "../../lib/utils";
+import { cn, parseWebsocketMessage } from "../../lib/utils";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../ui/tabs";
 import { Button } from "../ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select";
-import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuTrigger } from "../ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "../ui/dropdown-menu";
 import { attachClickHandler, attachDblClickHandler, attachHoverHandler } from "./userHandlers";
 
 import { histogramSubjectGet } from '@ndmspc/ndmvr';
@@ -45,6 +45,32 @@ type ViewportPadEntry = NonNullable<ViewportPadProps["entry"]>;
 const JSROOT_RESIZE_DEBOUNCE_MS = 300;
 const VIEWPORT_FLOATING_CONTROLS_Z_INDEX = 20;
 const VIEWPORT_FULLSCREEN_FLOATING_CONTROLS_Z_INDEX = 10002;
+const TAB_SCROLL_STEP = 160;
+const TAB_SCROLL_EDGE_PADDING = 24;
+const PAD_HEADER_BUTTON_CLASS = "size-7 shrink-0 rounded-md text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-30";
+
+function getViewportTabId(padId: string, index: number) {
+  return `tab-${padId}-${index}`;
+}
+
+function getViewportTabIndex(tabId: string, padId: string) {
+  const prefix = `tab-${padId}-`;
+  if (!tabId.startsWith(prefix)) return -1;
+
+  const index = tabId.slice(prefix.length);
+  return /^\d+$/.test(index) ? Number(index) : -1;
+}
+
+function getViewportTabLabel(item: unknown, index: number) {
+  if (item && typeof item === "object" && "fName" in item) {
+    const name = (item as { fName?: unknown }).fName;
+    if (name !== undefined && name !== null && String(name).trim()) {
+      return String(name);
+    }
+  }
+
+  return `Tab ${index + 1}`;
+}
 
 interface SceneTargetProps {
   targetId: string;
@@ -93,6 +119,7 @@ function ViewportPad({ padId, entry, forceRemount, workspaceId }: ViewportPadPro
   const viewportPadTabs = workspace?.metadata?.viewport?.padTabs || {};
   const singleRef = useRef<HTMLDivElement | null>(null);
   const sceneContainerRef = useRef<HTMLDivElement | null>(null);
+  const tabScrollerRef = useRef<HTMLDivElement | null>(null);
   const tabRefs = useRef<Map<number, HTMLDivElement | null>>(new Map());
   const {
     activateSceneTarget,
@@ -117,8 +144,22 @@ function ViewportPad({ padId, entry, forceRemount, workspaceId }: ViewportPadPro
     return obj.arr;
   }, [entry]);
   const [activeTab, setActiveTab] = useState<string>(() => {
-    return viewportPadTabs[padId] || `tab-${padId}-0`;
+    const storedTab = viewportPadTabs[padId];
+    const storedIndex = storedTab ? getViewportTabIndex(storedTab, padId) : -1;
+    return storedIndex >= 0 && storedIndex < arrayItems.length
+      ? storedTab
+      : getViewportTabId(padId, 0);
   });
+  const selectTab = useCallback((tabId: string) => {
+    if (!arrayItems.length) return;
+
+    const tabIndex = getViewportTabIndex(tabId, padId);
+    setActiveTab(
+      tabIndex >= 0 && tabIndex < arrayItems.length
+        ? tabId
+        : getViewportTabId(padId, 0)
+    );
+  }, [arrayItems.length, padId]);
   const xrSession = useSyncExternalStore(
     xrStore.subscribe,
     () => xrStore.getState().session
@@ -127,9 +168,10 @@ function ViewportPad({ padId, entry, forceRemount, workspaceId }: ViewportPadPro
   const isXRActive = Boolean(xrSession);
   const isXRImmersive = isXRActive || xrImmersiveMode;
   const [tab3DMode, setTab3DMode] = useState<Record<number, boolean>>({});
+  const [tabOverflow, setTabOverflow] = useState({ left: false, right: false });
   const tabPanelRefs = useRef<Map<number, HTMLDivElement | null>>(new Map());
   const [toggleButtonPos, setToggleButtonPos] = useState<{ top: number; left: number } | null>(null);
-  const activeTabIndex = Number.parseInt(activeTab.split('-').pop() || '0', 10);
+  const activeTabIndex = getViewportTabIndex(activeTab, padId);
   const activeTabItem = arrayItems[activeTabIndex];
   const canToggleActiveTab3D = Boolean(activeTabItem?.obj3d !== undefined);
   const isActiveTab3DFullscreen = Boolean(
@@ -234,6 +276,94 @@ function ViewportPad({ padId, entry, forceRemount, workspaceId }: ViewportPadPro
   const forceResizeActiveContent = useCallback(() => {
     scheduleActiveContentResize(true);
   }, [scheduleActiveContentResize]);
+  const padRef = useRef<HTMLDivElement | null>(null);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const fullscreenRoot = typeof document === "undefined"
+    ? null
+    : document.getElementById("fullscreen-div");
+  const overlayRoot = typeof document === "undefined" ? null : document.body;
+
+  const scrollTabs = useCallback((delta: number) => {
+    const scroller = tabScrollerRef.current;
+    if (!scroller) return;
+
+    scroller.scrollBy({ left: delta, behavior: "smooth" });
+  }, []);
+
+  const updateTabOverflow = useCallback(() => {
+    const scroller = tabScrollerRef.current;
+    if (!scroller) return;
+
+    const overflowAmount = scroller.scrollWidth - scroller.clientWidth;
+    const canScroll = overflowAmount > 1;
+    const next = {
+      left: canScroll && scroller.scrollLeft > 1,
+      right: canScroll && scroller.scrollLeft < overflowAmount - 1,
+    };
+
+    setTabOverflow((previous) => (
+      previous.left === next.left && previous.right === next.right ? previous : next
+    ));
+  }, []);
+
+  useEffect(() => {
+    const scroller = tabScrollerRef.current;
+    if (!scroller) return;
+
+    updateTabOverflow();
+    scroller.addEventListener("scroll", updateTabOverflow, { passive: true });
+
+    const resizeObserver = new ResizeObserver(updateTabOverflow);
+    resizeObserver.observe(scroller);
+    if (scroller.firstElementChild) {
+      resizeObserver.observe(scroller.firstElementChild);
+    }
+
+    const frame = requestAnimationFrame(updateTabOverflow);
+
+    return () => {
+      cancelAnimationFrame(frame);
+      scroller.removeEventListener("scroll", updateTabOverflow);
+      resizeObserver.disconnect();
+    };
+  }, [activeTab, arrayItems, isFullscreen, updateTabOverflow]);
+
+  useEffect(() => {
+    if (!arrayItems.length) return;
+
+    const tabIndex = getViewportTabIndex(activeTab, padId);
+    if (tabIndex < 0 || tabIndex >= arrayItems.length) {
+      setActiveTab(getViewportTabId(padId, 0));
+    }
+  }, [activeTab, arrayItems.length, padId]);
+
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => {
+      const scroller = tabScrollerRef.current;
+      const activeTrigger = scroller?.querySelector<HTMLElement>(
+        '[data-slot="tabs-trigger"][data-state="active"]'
+      );
+      if (!scroller || !activeTrigger) return;
+
+      const triggerLeft = activeTrigger.offsetLeft;
+      const triggerRight = triggerLeft + activeTrigger.offsetWidth;
+      const visibleLeft = scroller.scrollLeft;
+      const visibleRight = visibleLeft + scroller.clientWidth;
+      const isOutsideViewport =
+        triggerLeft < visibleLeft + TAB_SCROLL_EDGE_PADDING ||
+        triggerRight > visibleRight - TAB_SCROLL_EDGE_PADDING;
+
+      if (isOutsideViewport) {
+        scroller.scrollTo({
+          left: triggerLeft - (scroller.clientWidth - activeTrigger.offsetWidth) / 2,
+          behavior: "smooth",
+        });
+      }
+    });
+
+    return () => cancelAnimationFrame(frame);
+  }, [activeTab, arrayItems.length, forceRemount, isFullscreen]);
+
   const drawWithHandler = useCallback((container: HTMLDivElement | null, obj: unknown, opts: string, handlers?: ViewportPadEntry["handlers"]) => {
     if (!container) return;
 
@@ -247,12 +377,6 @@ function ViewportPad({ padId, entry, forceRemount, workspaceId }: ViewportPadPro
       })
       .catch(() => { });
   }, [scheduleActiveContentResize]);
-  const padRef = useRef<HTMLDivElement | null>(null);
-  const [isFullscreen, setIsFullscreen] = useState(false);
-  const fullscreenRoot = typeof document === "undefined"
-    ? null
-    : document.getElementById("fullscreen-div");
-  const overlayRoot = typeof document === "undefined" ? null : document.body;
 
   useEffect(() => {
     if (!arrayItems?.length || !entry) return;
@@ -303,12 +427,18 @@ function ViewportPad({ padId, entry, forceRemount, workspaceId }: ViewportPadPro
     if (workspaceId) {
       updateViewportPadTab(workspaceId, padId, activeTab);
     }
-  }, [activeTab, padId]);
+  }, [activeTab, padId, updateViewportPadTab, workspaceId]);
 
   useEffect(() => {
     singleRef.current = null;
     tabRefs.current = new Map();
-    setActiveTab(viewportPadTabs[padId] || `tab-${padId}-0`);
+    const storedTab = viewportPadTabs[padId];
+    const storedIndex = storedTab ? getViewportTabIndex(storedTab, padId) : -1;
+    setActiveTab(
+      storedIndex >= 0 && storedIndex < arrayItems.length
+        ? storedTab
+        : getViewportTabId(padId, 0)
+    );
   }, [forceRemount, padId]);
 
   useEffect(() => {
@@ -329,27 +459,15 @@ function ViewportPad({ padId, entry, forceRemount, workspaceId }: ViewportPadPro
 
   // Listen for selectTab event to programmatically select a tab
   useEffect(() => {
-    function handleSelectTab(e: any) {
-      if (e.detail && e.detail.padId === padId && e.detail.tabId) {
-        setActiveTab(e.detail.tabId);
+    function handleSelectTab(event: Event) {
+      const detail = (event as CustomEvent<{ padId?: string; tabId?: string }>).detail;
+      if (detail?.padId === padId && detail.tabId) {
+        selectTab(detail.tabId);
       }
     }
     window.addEventListener('selectTab', handleSelectTab);
     return () => window.removeEventListener('selectTab', handleSelectTab);
-  }, [padId]);
-  // Removed unused tabCount state
-
-  // Remove tabs to the right when a tab is clicked
-  const handleTabClick = (index: number) => {
-    if (arrayItems && arrayItems.length > index + 1) {
-      const newArr = arrayItems.slice(0, index + 1);
-      if (entry && entry.obj && Array.isArray(entry.obj.arr)) {
-        entry.obj.arr = newArr;
-      }
-      // ...removed debug log...
-    }
-    setActiveTab(`tab-${padId}-${index}`);
-  };
+  }, [padId, selectTab]);
   useEffect(() => {
     const updateToggleButtonPosition = () => {
       if (!canToggleActiveTab3D) {
@@ -507,7 +625,7 @@ function ViewportPad({ padId, entry, forceRemount, workspaceId }: ViewportPadPro
               size="icon"
               onClick={forceResizeActiveContent}
               disabled={!entry}
-              className="h-6 w-6 bg-background/95 border border-border shadow-md opacity-100 hover:bg-background disabled:opacity-40 transition-none duration-0"
+              className="size-7 rounded-md border border-border/70 bg-card/95 text-muted-foreground shadow-sm backdrop-blur hover:bg-accent hover:text-foreground disabled:opacity-40"
               title="Force resize"
             >
               <RefreshCw className="h-3 w-3" />
@@ -515,7 +633,7 @@ function ViewportPad({ padId, entry, forceRemount, workspaceId }: ViewportPadPro
 
             {tab3DMode[activeTabIndex] ? (
               <>
-                <VRButton className="h-6 px-2 text-[10px]" />
+                <VRButton className="h-7 rounded-md px-2.5 text-[10px]" />
 
                 <Button
                   variant="ghost"
@@ -525,7 +643,7 @@ function ViewportPad({ padId, entry, forceRemount, workspaceId }: ViewportPadPro
                     handle3D(activeTabIndex, activeTabItem);
                   }}
                   disabled={!entry}
-                  className="h-6 w-6 bg-background/95 border border-border shadow-md text-[9px] font-bold"
+                  className="size-7 rounded-md border border-border/70 bg-card/95 text-[9px] font-semibold shadow-sm backdrop-blur hover:bg-accent"
                   title="Change mode"
                 >
                   2D
@@ -540,7 +658,7 @@ function ViewportPad({ padId, entry, forceRemount, workspaceId }: ViewportPadPro
                   handle3D(activeTabIndex, activeTabItem);
                 }}
                 disabled={!entry}
-                className="h-6 w-6 bg-background/95 border border-border shadow-md text-[9px] font-bold"
+                className="size-7 rounded-md border border-border/70 bg-card/95 text-[9px] font-semibold shadow-sm backdrop-blur hover:bg-accent"
                 title="Change mode"
               >
                 3D
@@ -556,102 +674,179 @@ function ViewportPad({ padId, entry, forceRemount, workspaceId }: ViewportPadPro
         ref={padRef}
         id={padId}
         tabIndex={-1}
-        className={`w-full h-full border border-border/50 rounded-sm overflow-hidden relative flex flex-col ${
+        className={`w-full h-full min-h-0 overflow-hidden relative flex flex-col rounded-lg border border-border/70 shadow-sm focus-within:border-ring/40 ${
           isFullscreen && isActiveTab3DFullscreen ? "bg-transparent" : "bg-background"
         }`}
       >
-        <div className="absolute top-1 right-1 z-10 flex gap-1">
-          <Button
-            variant="ghost"
-            size="icon"
-            onClick={toggleFullscreen}
-            disabled={!entry}
-            className="h-6 w-6 opacity-50 hover:opacity-100 disabled:opacity-20"
-            title={isFullscreen ? "Exit fullscreen" : "Fullscreen"}
-          >
-            {isFullscreen ? <Minimize2 className="h-3 w-3" /> : <Maximize2 className="h-3 w-3" />}
-          </Button>
-          <Button
-            variant="ghost"
-            size="icon"
-            onClick={() => {
-              if (!entry) return;
-              const event = new CustomEvent('clearPad', { detail: { padId } });
-              window.dispatchEvent(event);
-            }}
-            disabled={!entry}
-            className="h-6 w-6 opacity-50 hover:opacity-100 disabled:opacity-20"
-            title="Clear"
-          >
-            <Trash2 className="h-3 w-3" />
-          </Button>
-        </div>
-        <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full h-full flex flex-col">
-          <TabsList className="h-7 rounded-none border-b border-border/50 bg-background/70 px-1">
-            {arrayItems.map((item: any, index: number) => (
-              <TabsTrigger
-                key={`${padId}-trigger-${index}`}
-                value={`tab-${padId}-${index}`}
-                className="h-5 px-2 text-[9px] uppercase font-bold"
-                onClick={() => handleTabClick(index)}
-              >
-                {item && typeof item === 'object' && 'fName' in item && item.fName ? String(item.fName) : `Tab ${index + 1}`}
-              </TabsTrigger>
-            ))}
-          </TabsList>
-          {arrayItems.map((item: any, index: number) => {
-            return (
-              <TabsContent
-                key={`${padId}-content-${index}`}
-                value={`tab-${padId}-${index}`}
-                className="flex-1 mt-0 outline-none relative"
-              >
-                <div
-                  className="absolute inset-0 overflow-hidden"
-                  ref={(node) => {
-                    if (node) {
-                      tabPanelRefs.current.set(index, node);
-                    } else {
-                      tabPanelRefs.current.delete(index);
-                    }
-                  }}
-                >
+        <Tabs value={activeTab} onValueChange={selectTab} className="w-full h-full min-h-0 flex flex-col gap-0">
 
-                  {tab3DMode[index]
-                    ? (
+          <div className="relative z-[1] grid h-8 min-w-0 shrink-0 grid-cols-[32px_32px_minmax(0,1fr)_32px_32px_32px] items-stretch border-b border-border/70 bg-muted/55 px-1">
+            <div className="flex items-center justify-center border-r border-border/70">
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className={PAD_HEADER_BUTTON_CLASS}
+                    aria-label="Select tab"
+                    title="Select tab"
+                  >
+                    <List className="h-3.5 w-3.5" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent
+                  align="start"
+                  sideOffset={2}
+                  className="z-[10003] max-h-72 w-56 max-w-[calc(100vw-1rem)]"
+                >
+                  <DropdownMenuRadioGroup value={activeTab} onValueChange={selectTab}>
+                    {arrayItems.map((item: unknown, index: number) => {
+                      const tabId = getViewportTabId(padId, index);
+                      const label = getViewportTabLabel(item, index);
+                      return (
+                        <DropdownMenuRadioItem key={`${padId}-menu-${index}`} value={tabId} className="text-[10px]">
+                          <span className="min-w-0 flex-1 truncate" title={label}>{label}</span>
+                        </DropdownMenuRadioItem>
+                      );
+                    })}
+                  </DropdownMenuRadioGroup>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </div>
+
+            <div className="flex items-center justify-left border-r border-border/70">
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                aria-label="Scroll tabs left"
+                onClick={() => scrollTabs(-TAB_SCROLL_STEP)}
+                disabled={!tabOverflow.left}
+                className={PAD_HEADER_BUTTON_CLASS}
+              >
+                <ChevronLeft className="h-3.5 w-3.5" />
+              </Button>
+            </div>
+
+            <div className="min-w-0 overflow-hidden border-x border-border/70 bg-background/80 px-1">
+              <TabsList
+                viewportRef={tabScrollerRef}
+                viewportClassName="h-full min-w-0 overflow-x-auto overflow-y-hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+                className="rounded-none bg-transparent p-0"
+              >
+                {arrayItems.map((item: any, index: number) => (
+                  <TabsTrigger
+                    key={`${padId}-trigger-${index}`}
+                    value={getViewportTabId(padId, index)}
+                    className="flex-none rounded-[5px] px-2.5 text-[10px] font-medium text-muted-foreground shadow-none data-[state=active]:bg-card data-[state=active]:text-foreground data-[state=active]:shadow-xs"
+                  >
+                    <span className="truncate">{getViewportTabLabel(item, index)}</span>
+                  </TabsTrigger>
+                ))}
+              </TabsList>
+            </div>
+
+            <div className="flex items-center justify-center border-l border-border/70">
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                aria-label="Scroll tabs right"
+                onClick={() => scrollTabs(TAB_SCROLL_STEP)}
+                disabled={!tabOverflow.right}
+                className={PAD_HEADER_BUTTON_CLASS}
+              >
+                <ChevronRight className="h-3.5 w-3.5" />
+              </Button>
+            </div>
+
+            <div className="flex items-center justify-center border-l border-border/70">
+              <Button
+                variant="ghost"
+                size="icon"
+                onClick={toggleFullscreen}
+                disabled={!entry}
+                className={PAD_HEADER_BUTTON_CLASS}
+                title={isFullscreen ? "Exit fullscreen" : "Fullscreen"}
+              >
+                {isFullscreen ? <Minimize2 className="h-3 w-3" /> : <Maximize2 className="h-3 w-3" />}
+              </Button>
+            </div>
+
+            <div className="flex items-center justify-center border-l border-border/70">
+              <Button
+                variant="ghost"
+                size="icon"
+                onClick={() => {
+                  if (!entry) return;
+                  const event = new CustomEvent('clearPad', { detail: { padId } });
+                  window.dispatchEvent(event);
+                }}
+                disabled={!entry}
+                className={cn(PAD_HEADER_BUTTON_CLASS, "hover:bg-destructive/10 hover:text-destructive")}
+                title="Clear"
+              >
+                <Trash2 className="h-3 w-3" />
+              </Button>
+            </div>
+          </div>
+
+
+          <div className="relative min-h-0 flex-1 overflow-auto bg-background">
+            {arrayItems.map((item: any, index: number) => {
+              return (
+                <TabsContent
+                  key={`${padId}-content-${index}`}
+                  value={`tab-${padId}-${index}`}
+                  className="h-full min-h-0 mt-0 outline-none relative"
+                >
+                  <div
+                    className="absolute inset-0 overflow-hidden"
+                    ref={(node) => {
+                      if (node) {
+                        tabPanelRefs.current.set(index, node);
+                      } else {
+                        tabPanelRefs.current.delete(index);
+                      }
+                    }}
+                  >
+
+                    {tab3DMode[index]
+                      ? (
                         <SceneTarget
-                        key={`${padId}-scene-${index}`}
-                        targetId={getSceneTargetId(index)}
-                        className={isXRImmersive ? "fixed inset-0 pointer-events-none" : "w-full h-full"}
-                        onContainerChange={handleSceneContainerChange}
-                      />
-                    )
-                    : (
-                      <div
-                        key={`${padId}-jsroot-${index}`}
-                        ref={(node) => {
-                          if (node) {
-                            tabRefs.current.set(index, node);
-                            const activeTabValue = `tab-${padId}-${index}`;
-                            if (activeTab === activeTabValue && !tab3DMode[index]) {
-                              const nodeAny = node as any;
-                              if (!nodeAny.__lastDrawnObj || nodeAny.__lastDrawnObj !== item) {
-                                drawWithHandler(node, item, entry?.opts ?? "", item.handlers);
-                                nodeAny.__lastDrawnObj = item;
+                          key={`${padId}-scene-${index}`}
+                          targetId={getSceneTargetId(index)}
+                          className={isXRImmersive ? "fixed inset-0 pointer-events-none" : "w-full h-full"}
+                          onContainerChange={handleSceneContainerChange}
+                        />
+                      )
+                      : (
+                        <div
+                          key={`${padId}-jsroot-${index}`}
+                          ref={(node) => {
+                            if (node) {
+                              tabRefs.current.set(index, node);
+                              const activeTabValue = `tab-${padId}-${index}`;
+                              if (activeTab === activeTabValue && !tab3DMode[index]) {
+                                const nodeAny = node as any;
+                                if (!nodeAny.__lastDrawnObj || nodeAny.__lastDrawnObj !== item) {
+                                  drawWithHandler(node, item, entry?.opts ?? "", item.handlers);
+                                  nodeAny.__lastDrawnObj = item;
+                                }
                               }
+                            } else {
+                              tabRefs.current.delete(index);
                             }
-                          } else {
-                            tabRefs.current.delete(index);
-                          }
-                        }}
-                        className="w-full h-full"
-                      />
-                    )
-                  }
-                </div>
-              </TabsContent>
-            )
-          })}
+                          }}
+                          className="w-full h-full"
+                        />
+                      )
+                    }
+                  </div>
+                </TabsContent>
+              )
+            })}
+          </div>
         </Tabs>
         {!entry && (
           <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
@@ -693,35 +888,37 @@ function ViewportPad({ padId, entry, forceRemount, workspaceId }: ViewportPadPro
       ref={padRef}
       id={padId}
       tabIndex={-1}
-      className="w-full h-full bg-background border border-border/50 rounded-sm overflow-hidden relative"
+      className="relative flex h-full w-full flex-col overflow-hidden rounded-lg border border-border/70 bg-background shadow-sm focus-within:border-ring/40"
     >
-      <div className="absolute top-1 right-1 z-10 flex gap-1">
-        <Button
-          variant="ghost"
-          size="icon"
-          onClick={toggleFullscreen}
-          disabled={!entry}
-          className="h-6 w-6 opacity-50 hover:opacity-100 disabled:opacity-20"
-          title={isFullscreen ? "Exit fullscreen" : "Fullscreen"}
-        >
-          {isFullscreen ? <Minimize2 className="h-3 w-3" /> : <Maximize2 className="h-3 w-3" />}
-        </Button>
-        <Button
-          variant="ghost"
-          size="icon"
-          onClick={() => {
-            if (!entry) return;
-            const event = new CustomEvent('clearPad', { detail: { padId } });
-            window.dispatchEvent(event);
-          }}
-          disabled={!entry}
-          className="h-6 w-6 opacity-50 hover:opacity-100 disabled:opacity-20"
-          title="Clear"
-        >
-          <Trash2 className="h-3 w-3" />
-        </Button>
+      <div className="relative z-10 flex h-8 shrink-0 items-center justify-end border-b border-border/70 bg-muted/55 px-1.5">
+        <div className="flex items-center gap-0.5">
+          <Button
+            variant="ghost"
+            size="icon"
+            onClick={toggleFullscreen}
+            disabled={!entry}
+            className={PAD_HEADER_BUTTON_CLASS}
+            title={isFullscreen ? "Exit fullscreen" : "Fullscreen"}
+          >
+            {isFullscreen ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            onClick={() => {
+              if (!entry) return;
+              const event = new CustomEvent('clearPad', { detail: { padId } });
+              window.dispatchEvent(event);
+            }}
+            disabled={!entry}
+            className={cn(PAD_HEADER_BUTTON_CLASS, "hover:bg-destructive/10 hover:text-destructive")}
+            title="Clear"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+          </Button>
+        </div>
       </div>
-      <div ref={singleRef} className="w-full h-full" />
+      <div ref={singleRef} className="min-h-0 w-full flex-1" />
       {!entry && (
         <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
           <span className="text-xs font-bold text-muted-foreground/40">{padId}</span>
@@ -1431,7 +1628,7 @@ export function Viewport({
         </div>
       </div>
       <div
-        className="flex-1 bg-card rounded-lg border border-border overflow-hidden"
+        className="flex-1 min-h-0 bg-card rounded-lg border border-border overflow-hidden"
         style={{
           display: "grid",
           gridTemplateRows: `repeat(${gridRows}, 1fr)`,
