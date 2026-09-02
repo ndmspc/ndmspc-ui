@@ -156,6 +156,14 @@ export const useStore = create<AppState>()(
           previousWorkspace?.form?.selectedFormId !== workspace.form?.selectedFormId ||
           previousWorkspace?.form?.location !== workspace.form?.location;
         const { form: existingForm, ...existingConfigWithoutForm } = existingConfig;
+        const schemaDefaults = generateDefaults(workspace.inspector?.properties);
+        // Do not retain values for steps no longer present in the workspace
+        // schema (for example after deleting a history step).
+        const retainedConfig = Object.fromEntries(
+          Object.entries(existingConfigWithoutForm).filter(([key]) =>
+            Object.prototype.hasOwnProperty.call(schemaDefaults, key)
+          )
+        );
         const nextFormConfig = selectedForm?.properties
           ? {
               form: formConfigChanged || !existingForm
@@ -171,8 +179,8 @@ export const useStore = create<AppState>()(
           liveConfigs: {
             ...state.liveConfigs,
             [id]: {
-              ...generateDefaults(workspace.inspector?.properties),
-              ...existingConfigWithoutForm,
+              ...schemaDefaults,
+              ...retainedConfig,
               ...nextFormConfig,
             }
           }

@@ -82,7 +82,7 @@ const RecursiveTreeFields = ({
   updateWorkspace?: (id: string, workspace: any) => void;
   onDeleteProperty?: (key: string) => void;
 }) => {
-  const { control } = useFormContext();
+  const { control, getValues } = useFormContext();
   const wsConnected = useConnectionStore((state) => state.wsConnected);
   if (!properties) return null;
 
@@ -95,22 +95,30 @@ const RecursiveTreeFields = ({
   }, [properties]);
 
   const handleDeleteTopLevel = (deleteKey: string) => {
-    // Send DELETE HTTP request for the property before the deleted one
+    // The server removes this history entry and all following entries.
     const keys = Object.keys(propertiesState);
     const idx = keys.indexOf(deleteKey);
     if (idx === -1) return;
-    const prevKey = idx > 0 ? keys[idx - 1] : null;
-    if (prevKey && wsConnected) {
-      onDeleteProperty?.(prevKey);
+    if (wsConnected) {
+      onDeleteProperty?.(deleteKey);
     }
-    // Delete the property and all properties after it (in insertion order)
-    const keysToKeep = keys.slice(0, idx); // keep only properties before the deleted key
+    // Delete this step and all later steps, retaining only preceding steps.
+    const keysToKeep = keys.slice(0, idx);
     const newProperties: any = {};
     keysToKeep.forEach(k => { newProperties[k] = propertiesState[k]; });
     setPropertiesState(newProperties);
-    // Update parent form and global store
+    // Keep form values separate from their schemas. Previously this passed
+    // `newProperties` (schemas) as the live config, replacing values such as
+    // `{ open: { file: "..." } }` with the corresponding schema object.
     if (isTopLevel && typeof onChange === 'function') {
-      onChange({ ...newProperties });
+      const currentValues = getValues();
+      const newValues: any = {};
+      keysToKeep.forEach((key) => {
+        if (currentValues[key] !== undefined) {
+          newValues[key] = currentValues[key];
+        }
+      });
+      onChange(newValues);
     }
     // Update Schema_Definition in global store (workspace)
     if (isTopLevel && typeof updateWorkspace === 'function' && workspaceId) {
