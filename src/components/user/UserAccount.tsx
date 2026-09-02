@@ -1,5 +1,5 @@
 import { User, Shield, LogOut, Mail, Settings, LogIn, AlertCircle, RefreshCw, Trash2, RotateCcw, FolderOpen, Server, Plus, Check, X } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "../ui/button";
 import {
   DropdownMenu,
@@ -23,12 +23,17 @@ import { Label } from "../ui/label";
 import useAuth from "../../hooks/useAuth";
 import { useStore } from "../../store/useStore";
 import { useApiStore } from "../../store/useApiStore";
-import { wsFetch } from "../../api/wsRequest";
+import { DEFAULT_WS_REQUEST_TIMEOUT_MS, useGeneralSettingsStore } from "../../store/useGeneralSettingsStore";
+import { getWsUrl, wsFetch } from "../../api/wsRequest";
+import { brokerManagerGet } from "@ndmspc/ndmvr";
+
+const DEFAULT_HEARTBEAT_MS = 10_000;
 
 export function UserAccount() {
   const [showSettings, setShowSettings] = useState(false);
   const { workspaces, deleteWorkspace, clearAllWorkspaces, resetToDefaults } = useStore();
   const { servers, activeServerId, addServer, removeServer, clearServers, loadDefaultServers, setActiveServer, updateServer } = useApiStore();
+  const { wsRequestTimeoutMs, setWsRequestTimeoutMs } = useGeneralSettingsStore();
   const getActiveServer = useApiStore.getState().getActiveServer;
   
   // API Server state
@@ -113,21 +118,37 @@ export function UserAccount() {
   };
 
   // Heartbeat setting
-  const [heartbeatMs, setHeartbeatMs] = useState<string>('');
+  const [heartbeatSeconds, setHeartbeatSeconds] = useState<string>(String(DEFAULT_HEARTBEAT_MS / 1_000));
   const [hbStatus, setHbStatus] = useState<string | null>(null);
+  const pendingHeartbeatMs = useRef<number | null>(null);
+  const [wsRequestTimeoutSecondsInput, setWsRequestTimeoutSecondsInput] = useState(() => String(wsRequestTimeoutMs / 1_000));
+  const [wsRequestTimeoutStatus, setWsRequestTimeoutStatus] = useState<string | null>(null);
 
-  const handleSaveHeartbeat = async () => {
+  const handleSaveWsRequestTimeout = () => {
+    const timeoutSeconds = Number(wsRequestTimeoutSecondsInput);
+    if (!Number.isFinite(timeoutSeconds) || timeoutSeconds < 0) {
+      setWsRequestTimeoutStatus("Enter a non-negative timeout value in seconds");
+      return;
+    }
+
+    setWsRequestTimeoutMs(timeoutSeconds * 1_000);
+    setWsRequestTimeoutStatus("Saved");
+    setTimeout(() => setWsRequestTimeoutStatus(null), 3000);
+  };
+
+  const handleSaveHeartbeat = async (value = heartbeatSeconds): Promise<boolean> => {
     const srv = getActiveServer();
     if (!srv) {
       setHbStatus('No active server');
-      return;
+      return false;
     }
     const baseUrl = srv.url.replace(/\/$/, '');
-    const val = Number(heartbeatMs);
-    if (!Number.isFinite(val) || val < 0) {
+    const seconds = Number(value);
+    if (!Number.isFinite(seconds) || seconds < 0) {
       setHbStatus('Invalid heartbeat value');
-      return;
+      return false;
     }
+    const val = seconds * 1_000;
     try {
       setHbStatus('Saving...');
       const res = await wsFetch(baseUrl, "state", {
@@ -138,14 +159,48 @@ export function UserAccount() {
       const json = await res.json().catch(() => ({}));
       if (!res.ok) {
         setHbStatus(`Error: ${json.error || res.statusText}`);
+        return false;
       } else {
         setHbStatus('Saved');
+        setTimeout(() => setHbStatus(null), 3000);
+        return true;
       }
-    } catch (e: any) {
-      setHbStatus(`Network error: ${e.message || e}`);
+    } catch {
+      pendingHeartbeatMs.current = val;
+      setHbStatus('WebSocket unavailable; will apply when it connects');
+      return false;
     }
-    setTimeout(() => setHbStatus(null), 3000);
   };
+
+  const handleResetWsRequestTimeout = () => {
+    setWsRequestTimeoutMs(DEFAULT_WS_REQUEST_TIMEOUT_MS);
+    setWsRequestTimeoutSecondsInput(String(DEFAULT_WS_REQUEST_TIMEOUT_MS / 1_000));
+    setWsRequestTimeoutStatus("Reset to default");
+    setTimeout(() => setWsRequestTimeoutStatus(null), 3000);
+  };
+
+  const handleResetHeartbeat = async () => {
+    setHeartbeatSeconds(String(DEFAULT_HEARTBEAT_MS / 1_000));
+    await handleSaveHeartbeat(String(DEFAULT_HEARTBEAT_MS / 1_000));
+  };
+
+  useEffect(() => {
+    const retryPendingHeartbeat = async () => {
+      const value = pendingHeartbeatMs.current;
+      const srv = getActiveServer();
+      if (value === null || !srv) return;
+
+      const wsUrl = getWsUrl(srv.url.replace(/\/$/, ''));
+      if (!brokerManagerGet().getBrokerStatus(wsUrl).connected) return;
+
+      if (await handleSaveHeartbeat(String(value / 1_000))) {
+        pendingHeartbeatMs.current = null;
+      }
+    };
+
+    const interval = setInterval(retryPendingHeartbeat, 2_000);
+    return () => clearInterval(interval);
+  }, [activeServerId]);
 
   return (
     <>
@@ -312,7 +367,7 @@ export function UserAccount() {
           </DialogDescription>
         </DialogHeader>
         
-        <Tabs defaultValue="workspaces" className="flex-1 flex flex-col overflow-hidden">
+        <Tabs defaultValue="general" className="flex-1 flex flex-col overflow-hidden">
           <TabsList className="w-full justify-start">
             <TabsTrigger value="general" className="flex items-center gap-2">
               <Server size={14} />
@@ -332,19 +387,42 @@ export function UserAccount() {
             <div className="space-y-3">
               <h3 className="text-sm font-semibold">General</h3>
               <div>
-                <Label htmlFor="heartbeat-ms" className="text-xs mb-1 block">Heartbeat timeout (ms)</Label>
+                <Label htmlFor="ws-request-timeout-seconds" className="text-xs mb-1 block">WebSocket request timeout (seconds)</Label>
                 <Input
-                  id="heartbeat-ms"
-                  value={heartbeatMs}
-                  onChange={(e) => setHeartbeatMs(e.target.value)}
+                  id="ws-request-timeout-seconds"
+                  type="number"
+                  min="0"
+                  step="1"
+                  value={wsRequestTimeoutSecondsInput}
+                  onChange={(e) => setWsRequestTimeoutSecondsInput(e.target.value)}
                   className="h-8 text-xs font-mono"
-                  placeholder="e.g. 10000"
+                  placeholder={String(DEFAULT_WS_REQUEST_TIMEOUT_MS / 1_000)}
                 />
                 <div className="flex items-center gap-2 mt-2">
-                  <Button onClick={handleSaveHeartbeat} size="sm" className="h-8 text-xs">Save</Button>
+                  <Button onClick={handleSaveWsRequestTimeout} size="sm" className="h-8 text-xs">Save</Button>
+                  <Button onClick={handleResetWsRequestTimeout} variant="outline" size="sm" className="h-8 text-xs">Reset to default</Button>
+                  {wsRequestTimeoutStatus && <span className="text-xs text-muted-foreground">{wsRequestTimeoutStatus}</span>}
+                </div>
+                <p className="text-[10px] text-muted-foreground mt-2">Default: {DEFAULT_WS_REQUEST_TIMEOUT_MS / 1_000} seconds. Used for WebSocket requests unless a request specifies its own timeout.</p>
+              </div>
+              <div>
+                <Label htmlFor="heartbeat-seconds" className="text-xs mb-1 block">Heartbeat timeout (seconds)</Label>
+                <Input
+                  id="heartbeat-seconds"
+                  type="number"
+                  min="0"
+                  step="1"
+                  value={heartbeatSeconds}
+                  onChange={(e) => setHeartbeatSeconds(e.target.value)}
+                  className="h-8 text-xs font-mono"
+                  placeholder="e.g. 10"
+                />
+                <div className="flex items-center gap-2 mt-2">
+                  <Button onClick={() => handleSaveHeartbeat()} size="sm" className="h-8 text-xs">Save</Button>
+                  <Button onClick={handleResetHeartbeat} variant="outline" size="sm" className="h-8 text-xs">Reset to default</Button>
                   {hbStatus && <span className="text-xs text-muted-foreground">{hbStatus}</span>}
                 </div>
-                <p className="text-[10px] text-muted-foreground mt-2">Sends a PATCH to the active API server: <span className="font-mono">/state</span></p>
+                <p className="text-[10px] text-muted-foreground mt-2">Default: {DEFAULT_HEARTBEAT_MS / 1_000} seconds. Sends a PATCH to the active API server: <span className="font-mono">/state</span></p>
               </div>
             </div>
 

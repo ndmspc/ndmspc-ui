@@ -1,4 +1,5 @@
 import { brokerManagerGet } from "@ndmspc/ndmvr";
+import { useGeneralSettingsStore } from "@/store/useGeneralSettingsStore";
 
 interface NgntReply {
   event: string;
@@ -64,7 +65,8 @@ export interface WsReply<T = unknown> {
  * NWsHandler's WS_DATA protocol (see NWsHandler.h / NWsHandler.cxx).
  */
 export function wsRequest<T = unknown>(apiUrl: string, options: WsRequestOptions): Promise<WsReply<T>> {
-  const { method = "POST", path, query, payload, headers, timeoutMs = 15000 } = options;
+  const { method = "POST", path, query, payload, headers } = options;
+  const timeoutMs = options.timeoutMs ?? useGeneralSettingsStore.getState().wsRequestTimeoutMs;
   const wsUrl = getWsUrl(apiUrl);
 
   const status = brokerManagerGet().getBrokerStatus(wsUrl);
