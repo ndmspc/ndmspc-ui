@@ -304,8 +304,9 @@ export default function Mode2D({
       {/* 1. SIDEBAR RAIL */}
       {!isFullscreen && (
         <aside
-          className={`border-r border-border flex transition-all duration-300 ease-in-out bg-card ${isExpanded ? "w-auto" : "w-[72px]"} ${isMobileSidebarOpen ? "translate-x-0 fixed inset-y-0 left-0 z-50 md:relative md:translate-x-0" : "-translate-x-full fixed inset-y-0 left-0 z-50 md:relative md:translate-x-0"}`}
+          className={`border-r border-border flex transition-[width] duration-300 ease-in-out bg-card ${isMobileSidebarOpen ? "translate-x-0 fixed inset-y-0 left-0 z-50 md:relative md:translate-x-0" : "-translate-x-full fixed inset-y-0 left-0 z-50 md:relative md:translate-x-0"}`}
           style={{
+            width: isExpanded ? `${72 + (inspectorWidth ?? 400)}px` : "72px",
             height: isMobileSidebarOpen ? '100dvh' : undefined,
             maxHeight: isMobileSidebarOpen ? '100dvh' : undefined,
           }}
@@ -322,11 +323,16 @@ export default function Mode2D({
           </div>
 
           {/* 2D INSPECTOR PANEL */}
-          {isExpanded && (
-            <div
-              style={{ width: inspectorWidth ? `${inspectorWidth}px` : "fit-content", minWidth: "280px", maxWidth: "850px" }}
-              className="flex flex-col shrink-0 relative group h-full md:min-w-[280px] min-w-[240px] overflow-hidden"
-            >
+          <div
+            style={{
+              width: isExpanded ? `${inspectorWidth ?? 400}px` : "0px",
+              maxWidth: "850px",
+            }}
+            className={`flex flex-col shrink-0 relative group h-full overflow-hidden transition-[width,opacity,transform] duration-300 ease-in-out ${
+              isExpanded ? "opacity-100 translate-x-0" : "opacity-0 -translate-x-2 pointer-events-none"
+            }`}
+          >
+            <div style={{ width: `${inspectorWidth ?? 400}px` }} className="flex flex-col h-full min-w-[280px]">
               <Inspector
                 activeWorkspace={activeWorkspace}
                 onFormChange={handleConfigApply}
@@ -349,7 +355,7 @@ export default function Mode2D({
                 className="hidden md:block absolute -right-1 top-0 w-2 h-full cursor-col-resize z-10 group-hover:bg-primary/10 transition-colors"
               />
             </div>
-          )}
+          </div>
         </aside>
       )}
 

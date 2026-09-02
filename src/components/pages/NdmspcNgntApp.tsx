@@ -303,7 +303,9 @@ function NdmspcNgntApp() {
 
 
   // Resizable Logic
-  const [inspectorWidth, setInspectorWidth] = useState<number | null>(null);
+  // Keep the inspector width stable while accordion content is expanded or
+  // collapsed. `fit-content` caused the sidebar to jump with its contents.
+  const [inspectorWidth, setInspectorWidth] = useState<number | null>(400);
   const isResizing = useRef(false);
 
   const viewportRef = useRef<HTMLDivElement>(null);
@@ -719,6 +721,12 @@ function NdmspcNgntApp() {
         // Yield to the event loop between batches
         // eslint-disable-next-line no-await-in-loop
         await new Promise((resolve) => setTimeout(resolve, 0));
+      }
+
+      // When the local workspace already matches the server history (for
+      // example after deleting the final step), run the last remaining step.
+      if (selected.size === 0 && keys.length > 0) {
+        selected.add(keys[keys.length - 1]);
       }
 
       setSelectedRequestKeys(selected);
