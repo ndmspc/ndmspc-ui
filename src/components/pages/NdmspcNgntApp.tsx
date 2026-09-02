@@ -25,6 +25,7 @@ import {
 import { DEFAULT_SCHEMA, LOADER_WORKSPACE } from "../../data/schemas";
 import CanvasManager from "../visualization/CanvasManager";
 import { postQuestionnaireResponse } from "@/api/questionnaires";
+import { wsFetch } from "@/api/wsRequest";
 
 
 const CLIENT_HISTORY_WINDOW_MS = 5 * 60 * 1000;
@@ -652,7 +653,7 @@ function NdmspcNgntApp() {
     const fullPath = `${prefix}${key}`;
     console.log(`[DELETE] ${apiUrl}/${fullPath}`);
     try {
-      const response = await fetch(`${apiUrl}/${fullPath}`, { method: "DELETE" });
+      const response = await wsFetch(apiUrl, fullPath, { method: "DELETE" });
       console.log(`[DELETE] ${apiUrl}/${fullPath} → ${response.status} ${response.statusText}`);
     } catch (err) {
       console.error(`[DELETE] ${apiUrl}/${fullPath} failed:`, err);
@@ -678,7 +679,7 @@ function NdmspcNgntApp() {
     setIsExecuting(false);
 
     try {
-      const response = await fetch(`${apiUrl}/state`, { method: "GET" });
+      const response = await wsFetch(apiUrl, "state", { method: "GET" });
       const data = await response.json();
 
       const serverInspector = data?.payload?.inspector;
@@ -752,7 +753,7 @@ function NdmspcNgntApp() {
       const value = config[key];
 
       try {
-        const response = await fetch(`${apiUrl}/${prefix}${key}`, {
+        const response = await wsFetch(apiUrl, `${prefix}${key}`, {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
@@ -820,7 +821,7 @@ function NdmspcNgntApp() {
 
   const handleApiFetch = async () => {
     try {
-      const response = await fetch(`${apiUrl}/state`, { method: "GET" });
+      const response = await wsFetch(apiUrl, "state", { method: "GET" });
       const parsedJson = await response.json();
 
       console.log("[API FETCH] Received response:", parsedJson, DEFAULT_SCHEMA);
@@ -978,7 +979,7 @@ function NdmspcNgntApp() {
       return;
     }
     try {
-      const response = await fetch(`${apiUrl}/state`, { method: "DELETE" });
+      const response = await wsFetch(apiUrl, "state", { method: "DELETE" });
       const data = await response.json();
 
       if (data.result === "success") {
@@ -1055,11 +1056,11 @@ function NdmspcNgntApp() {
     const srv = getActiveServer();
     if (!srv) return;
     const baseUrl = srv.url.replace(/\/$/, "");
-    const stateUrl = `${baseUrl}/state`;
+    const stateUrl = "state";
 
     const patchHeartbeat = async (hb: number) => {
       try {
-        await fetch(stateUrl, {
+        await wsFetch(baseUrl, stateUrl, {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ heartbeat: hb }),
@@ -1072,7 +1073,7 @@ function NdmspcNgntApp() {
     if (showProgress) {
       (async () => {
         try {
-          const res = await fetch(stateUrl, { method: 'GET' });
+          const res = await wsFetch(baseUrl, stateUrl, { method: 'GET' });
           const data = await res.json().catch(() => null);
           const prev = data?.payload?.state?.heartbeat ?? null;
           prevHeartbeatRef.current = (typeof prev === 'number') ? prev : null;

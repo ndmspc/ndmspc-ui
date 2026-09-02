@@ -1,4 +1,5 @@
 import { useApiStore } from '../../store/useApiStore';
+import { wsFetch } from '../../api/wsRequest';
 
 const attachHandler = (painter: any, handler: any, configureMethod: string, delayMs?: number) => {
   if (!painter || !handler) {
@@ -14,7 +15,7 @@ const attachHandler = (painter: any, handler: any, configureMethod: string, dela
   configure.call(painter, (args: any) => {
     // Dynamically get the current active API URL from the store
     const activeServer = useApiStore.getState().getActiveServer();
-    const apiUrl = activeServer?.url || import.meta.env.VITE_NDMSPC_API_URL || "http://localhost:8080/api";
+    const apiUrl = activeServer?.url || "http://localhost:8080/api";
 
     // check if obj is TH1 and then modify args.bin by incrementing it by 1, as ROOT is 1-indexed and JS is 0-indexed
     if (args?.obj?.["_typename"]?.startsWith("TH1") && typeof args.bin === "number") {
@@ -33,9 +34,8 @@ const attachHandler = (painter: any, handler: any, configureMethod: string, dela
           if (typeof args?.cont === "number") {
             payload.entry = args.cont - 1;
           }
-          const url = `${apiUrl}/${action.path}`;
           const sendRequest = () => {
-            fetch(url, {
+            wsFetch(apiUrl, action.path, {
               method: action.method,
               headers: { 'Content-Type': action.contentType },
               body: JSON.stringify(payload),
@@ -68,9 +68,8 @@ const attachHandler = (painter: any, handler: any, configureMethod: string, dela
     if (typeof args?.cont === "number") {
       payload.entry = args.cont - 1;
     }
-    const url = `${apiUrl}/${handler.path}`;
     const sendRequest = () => {
-      fetch(url, {
+      wsFetch(apiUrl, handler.path, {
         method: handler.method,
         headers: { 'Content-Type': handler.contentType },
         body: JSON.stringify(payload),

@@ -13,9 +13,14 @@ declare module "@ndmspc/ndmvr" {
     url?: string;
   }
 
+  interface Broker {
+    send: (data: string) => void;
+    ws?: WebSocket;
+  }
+
   interface BrokerManager {
     disconnectWsByUrl: (url?: string) => void;
-    getBrokerByUrl: (url: string, autoConnect?: boolean) => unknown;
+    getBrokerByUrl: (url: string, autoConnect?: boolean) => Broker | undefined;
     getBrokerStatus: (url: string) => BrokerStatus;
     getSubject: () => Observable<unknown>;
   }

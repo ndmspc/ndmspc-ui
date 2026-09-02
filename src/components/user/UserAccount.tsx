@@ -23,11 +23,12 @@ import { Label } from "../ui/label";
 import useAuth from "../../hooks/useAuth";
 import { useStore } from "../../store/useStore";
 import { useApiStore } from "../../store/useApiStore";
+import { wsFetch } from "../../api/wsRequest";
 
 export function UserAccount() {
   const [showSettings, setShowSettings] = useState(false);
   const { workspaces, deleteWorkspace, clearAllWorkspaces, resetToDefaults } = useStore();
-  const { servers, activeServerId, addServer, removeServer, setActiveServer, updateServer } = useApiStore();
+  const { servers, activeServerId, addServer, removeServer, clearServers, loadDefaultServers, setActiveServer, updateServer } = useApiStore();
   const getActiveServer = useApiStore.getState().getActiveServer;
   
   // API Server state
@@ -99,6 +100,18 @@ export function UserAccount() {
     }
   };
 
+  const handleClearServers = () => {
+    if (window.confirm('Remove all API servers? You will need to add one before connecting.')) {
+      clearServers();
+    }
+  };
+
+  const handleLoadDefaultServers = () => {
+    if (window.confirm('Load the default API server list? This replaces your current servers.')) {
+      loadDefaultServers();
+    }
+  };
+
   // Heartbeat setting
   const [heartbeatMs, setHeartbeatMs] = useState<string>('');
   const [hbStatus, setHbStatus] = useState<string | null>(null);
@@ -109,7 +122,7 @@ export function UserAccount() {
       setHbStatus('No active server');
       return;
     }
-    const url = `${srv.url.replace(/\/$/, '')}/state`;
+    const baseUrl = srv.url.replace(/\/$/, '');
     const val = Number(heartbeatMs);
     if (!Number.isFinite(val) || val < 0) {
       setHbStatus('Invalid heartbeat value');
@@ -117,7 +130,7 @@ export function UserAccount() {
     }
     try {
       setHbStatus('Saving...');
-      const res = await fetch(url, {
+      const res = await wsFetch(baseUrl, "state", {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ heartbeat: val }),
@@ -404,10 +417,37 @@ export function UserAccount() {
           <TabsContent value="api-servers" className="flex-1 mt-4 overflow-auto p-4 flex flex-col">
             {/* Server List */}
             <div className="flex-1 space-y-3">
-              <h3 className="text-sm font-semibold">API Servers ({servers.length})</h3>
+              <div className="flex items-center justify-between">
+                <h3 className="text-sm font-semibold">API Servers ({servers.length})</h3>
+                <div className="flex items-center gap-2">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={handleLoadDefaultServers}
+                    className="h-7 text-xs"
+                  >
+                    <RotateCcw className="mr-2 h-3.5 w-3.5" />
+                    Load Default Servers
+                  </Button>
+                  <Button
+                    variant="destructive"
+                    size="sm"
+                    onClick={handleClearServers}
+                    className="h-7 text-xs"
+                  >
+                    <Trash2 className="mr-2 h-3.5 w-3.5" />
+                    Clear All Servers
+                  </Button>
+                </div>
+              </div>
               <ScrollArea className="h-[300px] border rounded-md">
                 <div className="p-3 space-y-2">
-                  {servers.map((server) => {
+                  {servers.length === 0 ? (
+                    <div className="text-center py-8 text-muted-foreground text-sm">
+                      No API servers configured
+                    </div>
+                  ) : (
+                    servers.map((server) => {
                     const isEditing = editingId === server.id;
                     const isActive = activeServerId === server.id;
 
@@ -509,7 +549,8 @@ export function UserAccount() {
                         )}
                       </div>
                     );
-                  })}
+                  })
+                  )}
                 </div>
               </ScrollArea>
             </div>
