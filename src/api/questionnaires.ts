@@ -3,6 +3,7 @@ import type {
     LoadFormsResponse,
     QuestionnaireSchema,
 } from "@/types/forms";
+import { wsFetch } from "@/api/wsRequest";
 
 interface QuestionnaireSubmissionResponse {
   result?: string;
@@ -21,7 +22,7 @@ export async function postQuestionnaireResponse(apiUrl: string, answers: FormPro
         fieldOrder: buildFormFieldOrder(answers),
     };
 
-    const response = await fetch(`${apiUrl}/form`, {
+    const response = await wsFetch(apiUrl, "form", {
         method: "POST",
         headers: {
         "Content-Type": "application/json",
@@ -46,13 +47,14 @@ export async function postQuestionnaireResponse(apiUrl: string, answers: FormPro
 }
 
 export async function fetchQuestionnaires( apiUrl: string, location: string ): Promise<LoadFormsResponse> {
-    let response: Response;
+    let response: Awaited<ReturnType<typeof wsFetch<QuestionnairesApiResponse>>>;
 
     try {
         const params = new URLSearchParams({ location });
 
-        response = await fetch(
-            `${apiUrl}/questionnaires?${params.toString()}`
+        response = await wsFetch(
+            apiUrl,
+            `questionnaires?${params.toString()}`
         );
 
     } catch {

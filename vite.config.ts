@@ -15,8 +15,8 @@ export default defineConfig({
   ],
   resolve: {
     alias: {
-      "@": path.resolve(__dirname, "./src"),
-      "@resvg/resvg-js": path.resolve(__dirname, "./src/lib/resvg-browser-stub.ts"),
+      "@": path.resolve(import.meta.dirname, "./src"),
+      "@resvg/resvg-js": path.resolve(import.meta.dirname, "./src/lib/resvg-browser-stub.ts"),
     },
   },
   server: {
