@@ -5,7 +5,7 @@ import { Scene } from "../visualization/Scene";
 import { TopHeader } from "../layout/Header";
 import { StateManager } from "../store/StateManager";
 import { Button } from "../ui/button";
-import {CheckCircle2, Database, Menu, Minimize2, Wifi, X, XCircle} from "lucide-react";
+import {CheckCircle2, Database, Menu, Minimize2, Wifi, X, XCircle, LogIn} from "lucide-react";
 import { useConnectionStore } from "../../store/useConnectionStore";
 
 interface Mode3DProps {
@@ -33,6 +33,8 @@ interface Mode3DProps {
   wsConnectSuccess: boolean;
   wsConnectFailed: boolean;
   wsConnecting: boolean;
+  /** Server requires sign-in before the websocket can be used. */
+  wsAuthRequired?: boolean;
   connectWebSocket: () => void;
   disconnectWebSocket: () => void;
   lastHeartbeat: number | null;
@@ -99,6 +101,7 @@ export default function Mode3D({
                                  wsConnectSuccess,
                                  wsConnectFailed,
                                  wsConnecting,
+                                 wsAuthRequired = false,
                                  connectWebSocket,
                                  disconnectWebSocket,
                                  lastHeartbeat,
@@ -202,18 +205,27 @@ export default function Mode3D({
                     <span className="hidden sm:inline">Connected!</span>
                   </div>
                 )}
-                {wsConnectFailed && (
+                {wsConnectFailed && !wsAuthRequired && (
                   <div className="ml-1 md:ml-2 inline-flex items-center gap-1 px-2 py-0.5 text-[8px] font-bold uppercase rounded-full bg-red-500/10 border border-red-500/30 text-red-600">
                     <XCircle size={10} />
                     <span className="hidden sm:inline">Failed!</span>
                   </div>
+                )}
+                {wsAuthRequired && (
+                  <button
+                    onClick={connectWebSocket}
+                    className="ml-1 md:ml-2 inline-flex items-center gap-1 px-2 py-0.5 text-[8px] font-bold uppercase rounded-full bg-blue-500/10 border border-blue-500/30 text-blue-600 hover:bg-blue-500/20 transition-colors"
+                  >
+                    <LogIn size={10} />
+                    <span className="hidden sm:inline">Sign in to connect</span>
+                  </button>
                 )}
                 {wsConnecting && (
                   <div className="ml-1 md:ml-2 inline-flex items-center gap-1 px-2 py-0.5 text-[8px] font-bold uppercase rounded-full bg-yellow-500/10 border border-yellow-500/30 text-yellow-600">
                     <span className="hidden sm:inline">Connecting...</span>
                   </div>
                 )}
-                {!wsConnected && !wsConnectSuccess && !wsConnectFailed && !wsConnecting && (
+                {!wsConnected && !wsConnectSuccess && !wsConnectFailed && !wsConnecting && !wsAuthRequired && (
                   <button
                     onClick={connectWebSocket}
                     disabled={wsConnecting}

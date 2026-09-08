@@ -1,10 +1,12 @@
-import { useEffect, useState } from "react";
-import { Sun, Moon, Wifi, WifiOff, X, User, Heart, Activity } from "lucide-react";
+import { useEffect, useState, useSyncExternalStore } from "react";
+import { Sun, Moon, Wifi, WifiOff, X, User, Heart, Activity, LogIn, KeyRound } from "lucide-react";
 import { isAnalyticsGranted, loadGtag, clearAnalyticsConsent } from "../../lib/analytics";
 import { UserAccount } from "../user/UserAccount";
 import { Button } from "../ui/button";
 import SystemStatsCompact from "./SystemStatsCompact";
 import { useConnectionStore } from "../../store/useConnectionStore";
+import { wsAuthManager } from "../../lib/wsAuthManager";
+import { client as keycloakClient } from "../../hooks/useAuth";
 
 interface TopHeaderProps {
   lastHeartbeat?: number | null;
@@ -22,12 +24,84 @@ interface TopHeaderProps {
 
 export function TopHeader({ lastHeartbeat = null, wsHeartbeat = null, wsClientCount = null, wsClientHistory = [], wsClientList = [], wsSelfId = null, wsServerStartedAt = null, wsUrl = "ws://localhost:8080/ws/root.websocket", onConnectWs, onDisconnectWs }: TopHeaderProps) {
   const wsConnected = useConnectionStore((state) => state.wsConnected);
+  const wsAuthRequired = useConnectionStore((state) => state.wsAuthRequired);
+  // Live ws auth state for the shown url (authenticated user / token expiry),
+  // driven by the wsAuthManager singleton via useSyncExternalStore.
+  const wsAuthState = useSyncExternalStore(
+    wsAuthManager.subscribe,
+    () => wsAuthManager.getState(wsUrl)
+  );
   const [isDark, setIsDark] = useState(() =>
     document.documentElement.classList.contains("dark")
   );
   const [currentTime, setCurrentTime] = useState(Date.now());
   const [showWsInfo, setShowWsInfo] = useState(false);
   const [analyticsEnabled, setAnalyticsEnabled] = useState<boolean>(() => isAnalyticsGranted());
+
+  // Re-render the token info whenever the keycloak token changes (login,
+  // refresh, logout, expiry) by hooking into the keycloak lifecycle callbacks.
+  const [tokenVersion, setTokenVersion] = useState(0);
+  useEffect(() => {
+    const bump = () => setTokenVersion((v) => v + 1);
+    const prev = {
+      onAuthSuccess: keycloakClient.onAuthSuccess,
+      onAuthRefreshSuccess: keycloakClient.onAuthRefreshSuccess,
+      onAuthLogout: keycloakClient.onAuthLogout,
+      onTokenExpired: keycloakClient.onTokenExpired,
+      onReady: keycloakClient.onReady,
+    };
+    keycloakClient.onAuthSuccess = bump;
+    keycloakClient.onAuthRefreshSuccess = bump;
+    keycloakClient.onAuthLogout = bump;
+    keycloakClient.onTokenExpired = bump;
+    keycloakClient.onReady = () => bump();
+    return () => {
+      keycloakClient.onAuthSuccess = prev.onAuthSuccess;
+      keycloakClient.onAuthRefreshSuccess = prev.onAuthRefreshSuccess;
+      keycloakClient.onAuthLogout = prev.onAuthLogout;
+      keycloakClient.onTokenExpired = prev.onTokenExpired;
+      keycloakClient.onReady = prev.onReady;
+    };
+  }, []);
+
+  // Server version reported by the /api/ root bootstrap endpoint
+  // (state.server.name / state.server.version). Refetched when the popover
+  // opens and when the target server changes.
+  const [serverName, setServerName] = useState<string | null>(null);
+  const [serverVersion, setServerVersion] = useState<string | null>(null);
+  useEffect(() => {
+    if (!showWsInfo) return;
+    let cancelled = false;
+    const apiUrl = wsUrl
+      .replace("/ws/root.websocket", "/api")
+      .replace(/^ws:/, "http:")
+      .replace(/^wss:/, "https:");
+    fetch(apiUrl, {
+      method: "GET",
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(4_000),
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { state?: { server?: { name?: unknown; version?: unknown } } } | null) => {
+        if (cancelled) return;
+        if (!data?.state?.server) {
+          setServerName(null);
+          setServerVersion(null);
+          return;
+        }
+        setServerName(typeof data.state.server.name === "string" ? data.state.server.name : null);
+        setServerVersion(typeof data.state.server.version === "string" ? data.state.server.version : null);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        // version stays unknown (e.g. unreachable / auth-gated server)
+        setServerName(null);
+        setServerVersion(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [showWsInfo, wsUrl]);
 
   const getHeartbeatTime = () => {
     if (!lastHeartbeat) return "Never";
@@ -176,12 +250,50 @@ export function TopHeader({ lastHeartbeat = null, wsHeartbeat = null, wsClientCo
     return `${seconds}s`;
   };
 
+  // Token info: prefer the live keycloak access-token claims, fall back to the
+  // expiry reported by the server in the websocket `authenticated` event.
+  const hasKeycloakConfig =
+    Boolean(import.meta.env.VITE_KEYCLOAK_URL) &&
+    Boolean(import.meta.env.VITE_KEYCLOAK_REALM) &&
+    Boolean(import.meta.env.VITE_KEYCLOAK_CLIENT);
+  const keycloakTokenParsed = keycloakClient.tokenParsed as (Record<string, unknown> & {
+    exp?: number;
+    preferred_username?: string;
+    name?: string;
+    email?: string;
+  }) | null;
+  // tokenVersion forces this derivation to re-run after keycloak lifecycle
+  // events (login / refresh / logout) that change tokenParsed in place.
+  void tokenVersion;
+
+  // Expiry as ms epoch: keycloak `exp` is in seconds.
+  const tokenExpiryMs =
+    (typeof keycloakTokenParsed?.exp === "number" ? keycloakTokenParsed.exp * 1000 : undefined) ??
+    (typeof wsAuthState.expiresAt === "number" ? wsAuthState.expiresAt : undefined) ??
+    null;
+  const tokenExpired = tokenExpiryMs !== null && tokenExpiryMs <= currentTime;
+  const tokenExpiresSoon = tokenExpiryMs !== null && !tokenExpired && tokenExpiryMs - currentTime < 5 * 60 * 1000;
+
+  const formatTokenExpiry = () => {
+    if (tokenExpiryMs === null) return null;
+    return new Date(tokenExpiryMs).toLocaleString();
+  };
+
+  const displayName =
+    keycloakTokenParsed?.preferred_username ||
+    keycloakTokenParsed?.name ||
+    keycloakTokenParsed?.email ||
+    wsAuthState.username ||
+    null;
+
+  // Realm from the keycloak config, shown as <username>@<realm>.
+  const realm = import.meta.env.VITE_KEYCLOAK_REALM as string | undefined;
+  const userLabel = displayName && realm ? `${displayName}@${realm}` : displayName;
+
   // const formatPercent = (part?: number, total?: number) => {
   //   if (typeof part !== "number" || typeof total !== "number" || total === 0) return "--";
   //   return `${Math.round((part / total) * 100)}%`;
   // };
-
-  
 
   const renderClientList = () => {
     if (!wsClientList.length) {
@@ -221,9 +333,15 @@ export function TopHeader({ lastHeartbeat = null, wsHeartbeat = null, wsClientCo
     <div className="flex items-center gap-2 md:gap-4 relative z-[300]">
       {/* WebSocket Status - Compact */}
       <button
-        onClick={() => setShowWsInfo(!showWsInfo)}
+        onClick={() => {
+          if (wsAuthRequired) {
+            onConnectWs?.(); // server needs sign-in: start keycloak login
+          } else {
+            setShowWsInfo(!showWsInfo);
+          }
+        }}
         className="flex items-center gap-1.5 px-2 py-1 bg-muted/40 border border-border/30 cursor-pointer hover:bg-muted/60 transition-colors relative"
-        title="Click for WebSocket info"
+        title={wsAuthRequired ? "Sign in to connect" : "Click for server info"}
       >
         {wsConnected ? (
           <>
@@ -235,6 +353,11 @@ export function TopHeader({ lastHeartbeat = null, wsHeartbeat = null, wsClientCo
               </span>
             )}
           </>
+        ) : wsAuthRequired ? (
+          <>
+            <LogIn className="h-3 w-3 text-blue-500" />
+            <span className="hidden sm:inline text-[8px] md:text-[9px] font-bold uppercase text-blue-500">Sign in</span>
+          </>
         ) : (
           <>
             <WifiOff className="h-3 w-3 text-red-500" />
@@ -243,11 +366,11 @@ export function TopHeader({ lastHeartbeat = null, wsHeartbeat = null, wsClientCo
         )}
       </button>
 
-      {/* WebSocket Info Popover */}
+      {/* Server Info Popover */}
       {showWsInfo && (
         <div className="fixed top-14 right-2 md:absolute md:top-10 md:right-0 z-[301] w-[28rem] bg-card border-2 border-border shadow-2xl rounded-lg p-4 animate-in fade-in zoom-in-95 duration-200 max-w-[calc(100vw-1rem)]" style={{ position: 'fixed' }}>
           <div className="flex items-center justify-between mb-4">
-            <span className="text-sm font-bold uppercase text-foreground">WebSocket Info</span>
+            <span className="text-sm font-bold uppercase text-foreground">Server Info</span>
             <button
               onClick={() => setShowWsInfo(false)}
               className="text-muted-foreground hover:text-foreground transition-colors"
@@ -257,6 +380,25 @@ export function TopHeader({ lastHeartbeat = null, wsHeartbeat = null, wsClientCo
           </div>
 
           <div className="space-y-3 text-[12px]">
+            {/* Version */}
+            <div className="pb-3 border-b border-border/30">
+              <p className="text-muted-foreground mb-1">Version</p>
+              <p className="font-mono text-[11px] text-foreground leading-relaxed">
+                {serverVersion ? (
+                  <span className="truncate">
+                    {serverName ? `${serverName} v${serverVersion}` : `v${serverVersion}`}
+                  </span>
+                ) : (
+                  <span className="text-muted-foreground">Server Unknown</span>
+                )}
+                {import.meta.env.VITE_APP_VERSION && (
+                  <span className="text-muted-foreground/70">
+                    {" · "}UI v{import.meta.env.VITE_APP_VERSION}
+                  </span>
+                )}
+              </p>
+            </div>
+
             {/* Status */}
             <div className="pb-3 border-b border-border/30">
               <p className="text-muted-foreground mb-1">Status</p>
@@ -277,6 +419,11 @@ export function TopHeader({ lastHeartbeat = null, wsHeartbeat = null, wsClientCo
                       {getHeartbeatTime()}
                     </span>
                   </>
+                ) : wsAuthRequired ? (
+                  <>
+                    <div className="w-2 h-2 rounded-full bg-blue-500" />
+                    <span className="font-semibold text-blue-600">Sign-in required</span>
+                  </>
                 ) : (
                   <>
                     <div className="w-2 h-2 rounded-full bg-red-500" />
@@ -294,6 +441,61 @@ export function TopHeader({ lastHeartbeat = null, wsHeartbeat = null, wsClientCo
               </p>
             </div>
 
+            {/* Authentication / Token */}
+            <div className="pb-3 border-b border-border/30">
+              <div className="flex items-center justify-between mb-1">
+                <p className="text-muted-foreground">Authentication</p>
+                <KeyRound className="h-3 w-3 text-muted-foreground/50" />
+              </div>
+
+              {!hasKeycloakConfig ? (
+                <p className="text-[11px] text-muted-foreground">
+                  Keycloak is not configured.
+                </p>
+              ) : tokenExpiryMs !== null ? (
+                // A keycloak token is active: show it regardless of whether the
+                // websocket to this server is connected yet.
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2 text-[11px]">
+                    <span className="text-muted-foreground">User</span>
+                    <span className="font-semibold text-foreground font-mono truncate">
+                      {userLabel ?? "—"}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2 text-[11px]">
+                    <span className="text-muted-foreground">Token</span>
+                    <span className="font-mono text-foreground flex items-center gap-2">
+                      <span
+                        className={`font-semibold ${
+                          tokenExpired
+                            ? "text-red-600"
+                            : tokenExpiresSoon
+                              ? "text-amber-600"
+                              : "text-green-600"
+                        }`}
+                      >
+                        {tokenExpired ? "Expired" : `expires in ${formatDuration(tokenExpiryMs - currentTime)}`}
+                      </span>
+                      <span className="text-foreground/70">
+                        · {formatTokenExpiry()}
+                      </span>
+                    </span>
+                  </div>
+                </div>
+              ) : wsAuthState.authEnabled === false ? (
+                <p className="text-[11px] text-muted-foreground">
+                  Server runs without authentication (anonymous).
+                </p>
+              ) : wsAuthRequired ? (
+                <p className="text-[11px] text-blue-600">
+                  Sign-in required to obtain a token.
+                </p>
+              ) : (
+                <p className="text-[11px] text-muted-foreground">
+                  No active token.
+                </p>
+              )}
+            </div>
 
             {/* Connected Users */}
             <div>
@@ -332,6 +534,16 @@ export function TopHeader({ lastHeartbeat = null, wsHeartbeat = null, wsClientCo
                     className="flex-1 px-3 py-2 rounded-md bg-red-500/10 text-red-600 hover:bg-red-500/20 border border-red-500/30 text-[11px] font-bold uppercase transition-colors"
                   >
                     Disconnect
+                  </button>
+                ) : wsAuthRequired ? (
+                  <button
+                    onClick={() => {
+                      onConnectWs?.(); // triggers the keycloak login flow
+                      setShowWsInfo(false);
+                    }}
+                    className="flex-1 px-3 py-2 rounded-md bg-blue-500/10 text-blue-600 hover:bg-blue-500/20 border border-blue-500/30 text-[11px] font-bold uppercase transition-colors"
+                  >
+                    Sign in
                   </button>
                 ) : (
                   <button

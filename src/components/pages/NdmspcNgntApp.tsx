@@ -5,6 +5,8 @@ import { useConnectionStore } from "../../store/useConnectionStore";
 import { brokerManagerGet } from "@ndmspc/ndmvr";
 import useNdmspcWebsocket from "../../hooks/useNdmspcWebsocket";
 import { parseWebsocketMessage } from "../../lib/utils";
+import { wsAuthManager } from "../../lib/wsAuthManager";
+import useAuth from "../../hooks/useAuth";
 import { xrStore } from "../visualization/Scene";
 
 
@@ -12,14 +14,6 @@ import { xrStore } from "../visualization/Scene";
 import Mode2D from "@/components/pages/Mode2D.tsx";
 // @ts-ignore
 import { histogramSubjectGet, configSubjectGet } from "@ndmspc/ndmvr";
-
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "../ui/dialog";
 
 // Data
 import { DEFAULT_SCHEMA, LOADER_WORKSPACE } from "../../data/schemas";
@@ -30,18 +24,51 @@ import { wsFetch } from "@/api/wsRequest";
 
 const CLIENT_HISTORY_WINDOW_MS = 5 * 60 * 1000;
 
+/**
+ * WebSocket auto-connect intent persisted across the Keycloak login redirect
+ * (which reloads the page). Stores the API base url (without trailing slash)
+ * the user wanted to connect to before being sent to the login page.
+ */
+const AUTO_CONNECT_KEY = "ndmspc:ws:auto-connect";
+
+function getAutoConnectApiUrl(): string | null {
+  try {
+    return sessionStorage.getItem(AUTO_CONNECT_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function setAutoConnectApiUrl(apiUrl: string) {
+  try {
+    sessionStorage.setItem(AUTO_CONNECT_KEY, apiUrl.replace(/\/$/, ""));
+  } catch {
+    // ignore
+  }
+}
+
+function clearAutoConnectApiUrl() {
+  try {
+    sessionStorage.removeItem(AUTO_CONNECT_KEY);
+  } catch {
+    // ignore
+  }
+}
+
 function NdmspcNgntApp() {
-  // Get active API server from store (reactive)
-  const { servers, activeServerId, setActiveServer, skipServerSelectorPrompt } = useApiStore();
-  // Always get the latest active server (for correct connection after selection)
+  // Reactive subscription to the active API server from settings (no picker).
+  const apiUrl =
+    useApiStore((state) =>
+      state.servers.find((server) => server.id === state.activeServerId)?.url
+    ) ?? "http://localhost:8080/api";
+  const wsUrl = apiUrl.replace("/api", "/ws/root.websocket").replace("http", "ws");
+
+  // Always read the very latest active server (settings may have just changed).
   const getActiveServer = () => {
     const currentServers = useApiStore.getState().servers;
     const currentActiveId = useApiStore.getState().activeServerId;
     return currentServers.find(s => s.id === currentActiveId);
   };
-  const activeServer = getActiveServer();
-  const apiUrl = activeServer?.url || "http://localhost:8080/api";
-  const wsUrl = apiUrl.replace("/api", "/ws/root.websocket").replace("http", "ws");
 
   const heartbeatTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const HEARTBEAT_TIMEOUT = 30000; // 30 seconds - backup check
@@ -49,6 +76,8 @@ function NdmspcNgntApp() {
   const successTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const connectionAttemptTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const CONNECTION_ATTEMPT_TIMEOUT = 10000; // 10 seconds - timeout for connection attempt
+  // Forward reference for the heartbeat-buffer cleanup defined further down.
+  const clearPendingHeartbeatRef = useRef<() => void>(() => {});
 
   const xrSession = useSyncExternalStore(xrStore.subscribe, () => xrStore.getState().session);
   const isXRActive = Boolean(xrSession);
@@ -63,47 +92,46 @@ function NdmspcNgntApp() {
     const currentWsUrl = currentApiUrl.replace("/api", "/ws/root.websocket").replace("http", "ws");
     // Always disconnect previous broker before connecting
     try {
-      if (connectedWsUrlRef.current) {
+      if (connectedWsUrlRef.current && connectedWsUrlRef.current !== currentWsUrl) {
         brokerManagerGet().disconnectWsByUrl(connectedWsUrlRef.current);
-        connectedWsUrlRef.current = null;
+        wsAuthManager.release(connectedWsUrlRef.current);
       }
     } catch (e) {
       // Ignore disconnect errors
     }
-    setWsConnecting(true);
     setWsConnectFailed(false);
     setWsConnectSuccess(false);
     // Clear any existing attempt timeout
     if (connectionAttemptTimeoutRef.current) {
       clearTimeout(connectionAttemptTimeoutRef.current);
     }
-    // Set a timeout to fail if connection doesn't complete within CONNECTION_ATTEMPT_TIMEOUT
+    // Set a fail-safe timeout in case neither ready nor auth_error arrives
+    // (the wsAuthManager drives connecting/ready/error states).
     connectionAttemptTimeoutRef.current = setTimeout(() => {
-      setWsConnecting(false);
-      setWsConnected(false);
-      setWsConnectFailed(true);
-      setWsConnectSuccess(false); // Hide success if failed
-      // Auto-hide failed after 1.2 seconds
-      if (successTimeoutRef.current) clearTimeout(successTimeoutRef.current);
-      successTimeoutRef.current = setTimeout(() => {
-        setWsConnectFailed(false);
-      }, 1200);
+      const state = wsAuthManager.getState(currentWsUrl);
+      if (state.phase !== "ready" && state.phase !== "auth_error") {
+        setWsConnectFailed(true);
+        setWsConnectSuccess(false);
+        // Auto-hide failed after 3 seconds
+        if (successTimeoutRef.current) clearTimeout(successTimeoutRef.current);
+        successTimeoutRef.current = setTimeout(() => {
+          setWsConnectFailed(false);
+        }, 3000);
+      }
     }, CONNECTION_ATTEMPT_TIMEOUT);
     try {
       brokerManagerGet().getBrokerByUrl(currentWsUrl, true);
       connectedWsUrlRef.current = currentWsUrl;
-      // Connection is async - let the callbacks handle the result
-      // Don't check status immediately, wait for connection callbacks
+      wsAuthManager.manage(currentWsUrl);
+      // Connection + auth are async - the wsAuthManager and callbacks handle them
     } catch (error) {
       console.error("Failed to connect WebSocket:", error);
       // Clear the timeout since we failed immediately
       if (connectionAttemptTimeoutRef.current) {
         clearTimeout(connectionAttemptTimeoutRef.current);
       }
-      setWsConnecting(false);
-      setWsConnected(false);
       setWsConnectFailed(true);
-      setWsConnectSuccess(false); // Hide success if failed
+      setWsConnectSuccess(false);
       // Auto-hide failed after 3 seconds
       if (successTimeoutRef.current) clearTimeout(successTimeoutRef.current);
       successTimeoutRef.current = setTimeout(() => {
@@ -112,30 +140,45 @@ function NdmspcNgntApp() {
     }
   };
 
-  // WebSocket Connection trigger (shows server selector if multiple servers)
+  // WebSocket Connection trigger: always connects to the ACTIVE server from
+  // settings (no server picker). When that server requires sign-in, starts the
+  // keycloak flow and auto-connects after the login redirect.
   const connectWebSocket = () => {
-    // If multiple servers exist and not skipping prompt, show selector
-    if (servers.length > 1 && !skipServerSelectorPrompt) {
-      setShowServerSelector(true);
-    } else {
-      // Single server, no servers, or skip prompt enabled - connect directly
-      performWebSocketConnection();
+    const targetWs = connectedWsUrlRef.current || wsUrl;
+    const authState = wsAuthManager.getState(targetWs);
+    const authRequired =
+      (authState.phase === "auth_error" &&
+        (authState.error?.code === "authentication_required" ||
+          authState.error?.code === "not_logged_in")) ||
+      useConnectionStore.getState().wsAuthRequired;
+    if (authRequired && hasKeycloakAuth) {
+      // Remember the active server so we auto-connect after the login redirect.
+      const currentActiveServer = getActiveServer();
+      const currentApiUrl = currentActiveServer?.url || "http://localhost:8080/api";
+      setAutoConnectApiUrl(currentApiUrl);
+      login();
+      return;
     }
+    performWebSocketConnection();
   };
 
   const disconnectWebSocket = () => {
+    // A manual disconnect cancels any pending sign-in-to-connect intent.
+    clearAutoConnectApiUrl();
     try {
       if (connectedWsUrlRef.current) {
         brokerManagerGet().disconnectWsByUrl(connectedWsUrlRef.current);
+        wsAuthManager.release(connectedWsUrlRef.current);
         connectedWsUrlRef.current = null;
       } else {
         brokerManagerGet().disconnectWsByUrl(wsUrl);
+        wsAuthManager.release(wsUrl);
       }
       setWsConnected(false);
       setLastHeartbeat(null);
       setWsHeartbeat(null);
       // clear any pending buffered heartbeat apply
-      clearPendingHeartbeat();
+      clearPendingHeartbeatRef.current();
       setWsClientCount(null);
       setWsClientHistory([]);
       setWsClientList([]);
@@ -155,22 +198,27 @@ function NdmspcNgntApp() {
       clearTimeout(heartbeatTimeoutRef.current);
     }
     heartbeatTimeoutRef.current = setTimeout(() => {
-      const status = brokerManagerGet().getBrokerStatus(wsUrl);
-      if (!status.connected) {
-        setWsConnected(false);
+      const authState = wsAuthManager.getState(wsUrl);
+      if (authState.phase === "idle") {
+        const status = brokerManagerGet().getBrokerStatus(wsUrl);
+        if (!status.connected) {
+          setWsConnected(false);
+        }
       }
     }, HEARTBEAT_TIMEOUT);
   }, [wsUrl]);
 
-  // Handle connection established
+  // Handle connection established (called by the wsAuthManager via the hook,
+  // i.e. the socket is open AND the auth handshake completed / not required)
   const handleConnectionEstablished = useCallback(() => {
     // Clear the connection attempt timeout since we succeeded
     if (connectionAttemptTimeoutRef.current) {
       clearTimeout(connectionAttemptTimeoutRef.current);
     }
 
+    // Connected (possibly right after a login redirect): drop the intent.
+    clearAutoConnectApiUrl();
     setWsConnected(true);
-    setWsConnecting(false);
     setWsConnectSuccess(true);
     setWsConnectFailed(false); // Hide failed if success
     setLastHeartbeat(Date.now());
@@ -184,14 +232,13 @@ function NdmspcNgntApp() {
   }, [resetHeartbeatTimeout]);
 
   // Handle connection failed
-  const handleConnectionFailed = useCallback((_error: any) => {
+  const handleConnectionFailed = useCallback((error: any) => {
     // Clear the connection attempt timeout since we already failed
     if (connectionAttemptTimeoutRef.current) {
       clearTimeout(connectionAttemptTimeoutRef.current);
     }
 
     setWsConnected(false);
-    setWsConnecting(false);
     setWsConnectFailed(true);
     setWsConnectSuccess(false); // Hide success if failed
     setLastHeartbeat(null);
@@ -204,12 +251,19 @@ function NdmspcNgntApp() {
     if (heartbeatTimeoutRef.current) {
       clearTimeout(heartbeatTimeoutRef.current);
     }
+    if (import.meta.env.DEV) {
+      console.warn("[ws] connection/auth failed:", error);
+    }
 
-    // Auto-hide failed after 1.2 seconds
-    if (successTimeoutRef.current) clearTimeout(successTimeoutRef.current);
-    successTimeoutRef.current = setTimeout(() => {
-      setWsConnectFailed(false);
-    }, 1200);
+    // Auto-hide failed after 1.2 seconds (unless it's an auth error that needs
+    // the user to act - wsAuthRequired keeps a persistent hint in the header).
+    const authRequired = useConnectionStore.getState().wsAuthRequired;
+    if (!authRequired) {
+      if (successTimeoutRef.current) clearTimeout(successTimeoutRef.current);
+      successTimeoutRef.current = setTimeout(() => {
+        setWsConnectFailed(false);
+      }, 1200);
+    }
   }, []);
 
   // Handle connection closed
@@ -218,7 +272,6 @@ function NdmspcNgntApp() {
       clearTimeout(connectionAttemptTimeoutRef.current);
     }
     setWsConnected(false);
-    setWsConnecting(false);
     setLastHeartbeat(null);
     setWsHeartbeat(null);
     setWsClientCount(null);
@@ -230,7 +283,7 @@ function NdmspcNgntApp() {
       clearTimeout(heartbeatTimeoutRef.current);
     }
     // Clear any pending heartbeat buffer/timer to avoid late updates
-    clearPendingHeartbeat();
+    clearPendingHeartbeatRef.current();
   }, []);
 
   // Cleanup: disconnect when component unmounts (no auto-connect - user must manually connect via button)
@@ -239,6 +292,7 @@ function NdmspcNgntApp() {
       if (connectedWsUrlRef.current) {
         try {
           brokerManagerGet().disconnectWsByUrl(connectedWsUrlRef.current);
+          wsAuthManager.release(connectedWsUrlRef.current);
           if (heartbeatTimeoutRef.current) {
             clearTimeout(heartbeatTimeoutRef.current);
           }
@@ -254,6 +308,38 @@ function NdmspcNgntApp() {
       }
     };
   }, []);
+
+  // When the ACTIVE API server changes in Settings, point the WebSocket at the
+  // new server: reconnect if there was already a live connection or attempt.
+  const previousWsUrlRef = useRef<string | null>(null);
+  useEffect(() => {
+    const previousWsUrl = previousWsUrlRef.current;
+    previousWsUrlRef.current = wsUrl;
+
+    // First run / wsUrl unchanged: nothing to do (manual connect flow).
+    if (!previousWsUrl || previousWsUrl === wsUrl) return;
+
+    // Reconnect only when the user had actually connected (or was connecting).
+    const wasEngaged =
+      connectedWsUrlRef.current !== null ||
+      wsAuthManager.getState(previousWsUrl).phase !== "idle";
+    if (!wasEngaged) return;
+
+    // Drop state from the previous server so the info panel does not show old
+    // heartbeats/clients against the new URL.
+    setWsConnected(false);
+    setLastHeartbeat(null);
+    setWsHeartbeat(null);
+    setWsClientCount(null);
+    setWsClientHistory([]);
+    setWsClientList([]);
+    setWsSelfId(null);
+    setWsServerStartedAt(null);
+    clearPendingHeartbeatRef.current();
+
+    performWebSocketConnection();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wsUrl]);
 
   // Heartbeat handling is performed inline when heartbeat payloads are applied
 
@@ -289,10 +375,16 @@ function NdmspcNgntApp() {
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
   const wsConnected = useConnectionStore((state) => state.wsConnected);
   const setWsConnected = useConnectionStore((state) => state.setWsConnected);
-  const [wsConnecting, setWsConnecting] = useState(false);
+  const wsConnecting = useConnectionStore((state) => state.wsConnecting);
+  const wsAuthRequired = useConnectionStore((state) => state.wsAuthRequired);
+  const wsAuthError = useConnectionStore((state) => state.wsAuthError);
+  const [isAuthenticated, keycloakToken, , login] = useAuth();
+  const hasKeycloakAuth =
+    Boolean(import.meta.env.VITE_KEYCLOAK_URL) &&
+    Boolean(import.meta.env.VITE_KEYCLOAK_REALM) &&
+    Boolean(import.meta.env.VITE_KEYCLOAK_CLIENT);
   const [wsConnectSuccess, setWsConnectSuccess] = useState(false);
   const [wsConnectFailed, setWsConnectFailed] = useState(false);
-  const [showServerSelector, setShowServerSelector] = useState(false);
   const [lastHeartbeat, setLastHeartbeat] = useState<number | null>(null);
   const [wsClientCount, setWsClientCount] = useState<number | null>(null);
   const [wsClientHistory, setWsClientHistory] = useState<Array<{ timestamp: number; count: number }>>([]);
@@ -394,6 +486,9 @@ function NdmspcNgntApp() {
     heartbeatBufferRef.current = null;
     latestClientCountRef.current = null;
   }, []);
+
+  // Keep the ref used by the (earlier-defined) connection handlers in sync.
+  clearPendingHeartbeatRef.current = clearPendingHeartbeat;
 
   // Handle WebSocket messages for workspace schema updates
   const handleWebsocketMessage = useCallback((data: any) => {
@@ -609,8 +704,11 @@ function NdmspcNgntApp() {
   }, [activeWorkspace, pushClientCount, updateWorkspace, workspaces]);
 
 
-  // Register WebSocket listener with connection callbacks
+  // Register WebSocket listener with connection callbacks. Passing wsUrl makes
+  // the hook report the wsAuthManager lifecycle (ready = authenticated or
+  // anonymous-open) instead of raw socket open.
   useNdmspcWebsocket(handleWebsocketMessage, null, {
+    wsUrl,
     onConnectionEstablished: handleConnectionEstablished,
     onConnectionFailed: handleConnectionFailed,
     onConnectionClosed: handleConnectionClosed
@@ -620,6 +718,40 @@ function NdmspcNgntApp() {
   const handleConfigApply = (data: any) => {
     updateConfig(activeWorkspace.id, data);
   };
+
+  // When the server demanded sign-in and the user then authenticates, retry the
+  // websocket automatically with the fresh token.
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    if (!wsAuthRequired && !wsAuthError) return;
+    if (!keycloakToken) return;
+    const target = connectedWsUrlRef.current || wsUrl;
+    if (!target) return;
+    wsAuthManager.reauthenticate(target, keycloakToken);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isAuthenticated, wsAuthRequired, keycloakToken]);
+
+  // After returning from the Keycloak login redirect the page was reloaded and
+  // the auth manager has no state. If a sign-in-to-connect intent was stored
+  // for the current server, connect automatically once the session is ready.
+  useEffect(() => {
+    if (!isAuthenticated || !keycloakToken) return;
+    const pendingApiUrl = getAutoConnectApiUrl();
+    if (!pendingApiUrl) return;
+    clearAutoConnectApiUrl();
+
+    const currentActiveServer = getActiveServer();
+    const currentApiUrl = (currentActiveServer?.url || "http://localhost:8080/api").replace(/\/$/, "");
+    if (currentApiUrl !== pendingApiUrl) return;
+
+    // Ensure the active server is selected, then connect.
+    const server = useApiStore.getState().servers.find((s) => (s.url || "").replace(/\/$/, "") === pendingApiUrl);
+    if (server && server.id !== useApiStore.getState().activeServerId) {
+      useApiStore.getState().setActiveServer(server.id);
+    }
+    performWebSocketConnection();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isAuthenticated, keycloakToken]);
 
   const handleFormApply = async (form: any) => {
     if (!wsConnected) return;
@@ -1100,7 +1232,7 @@ function NdmspcNgntApp() {
         prevHeartbeatRef.current = null;
       })();
     }
-  }, [showProgress, activeServer?.url]);
+  }, [showProgress, apiUrl]);
 
   const handleToggleSelect = (index: number) => {
     if (isExecuting) return;
@@ -1175,36 +1307,6 @@ function NdmspcNgntApp() {
         }`}
         aria-hidden={isXRActive}
       >
-          {/* Server Selector Dialog */}
-          <Dialog open={showServerSelector} onOpenChange={setShowServerSelector}>
-            <DialogContent className="max-w-sm">
-              <DialogHeader>
-                <DialogTitle>Select Server</DialogTitle>
-                <DialogDescription>Choose which server to connect to</DialogDescription>
-              </DialogHeader>
-              <div className="space-y-2 max-h-[60vh] overflow-y-auto">
-                {servers.map((server: any) => (
-                  <button
-                    key={server.id}
-                    onClick={() => {
-                      setActiveServer(server.id);
-                      setShowServerSelector(false);
-                      setTimeout(() => performWebSocketConnection(), 0);
-                    }}
-                    className={`w-full p-3 rounded-md text-left transition-colors ${
-                      server.id === activeServerId
-                        ? "bg-primary/20 border border-primary"
-                        : "bg-muted/30 border border-border hover:bg-muted/50"
-                    }`}
-                  >
-                    <p className="text-sm font-medium">{server.name || server.url}</p>
-                    <p className="text-xs text-muted-foreground">{server.url}</p>
-                  </button>
-                ))}
-              </div>
-            </DialogContent>
-          </Dialog>
-
           <Mode2D
             isExpanded={isExpanded}
             setIsExpanded={setIsExpanded}
@@ -1230,6 +1332,7 @@ function NdmspcNgntApp() {
             wsConnectSuccess={wsConnectSuccess}
             wsConnectFailed={wsConnectFailed}
             wsConnecting={wsConnecting}
+            wsAuthRequired={wsAuthRequired}
             connectWebSocket={connectWebSocket}
             disconnectWebSocket={disconnectWebSocket}
             lastHeartbeat={lastHeartbeat}

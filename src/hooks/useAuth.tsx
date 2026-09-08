@@ -1,6 +1,5 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect } from "react";
 import Keycloak from "keycloak-js";
-
 
 const client = new Keycloak({
   url: import.meta.env.VITE_KEYCLOAK_URL,
@@ -35,277 +34,235 @@ export interface UserInfo {
   gender?: string;
 }
 
+const hasConfig =
+  Boolean(import.meta.env.VITE_KEYCLOAK_URL) &&
+  Boolean(import.meta.env.VITE_KEYCLOAK_REALM) &&
+  Boolean(import.meta.env.VITE_KEYCLOAK_CLIENT);
 
-const useAuth = (): [boolean, string | null, UserInfo | null, () => void, () => void, boolean, boolean | null, () => Promise<void>, string | null] => {
-  const initState = useRef<"idle" | "in-progress" | "ready">("idle");
+/**
+ * keycloak-js only allows client.init() once per page load. Several components
+ * mount their own useAuth() instance (the header user menu and the websocket
+ * connection page), so initialization is shared at module level: the first
+ * instance performs it, every other instance waits on the same promise. This
+ * also makes login() work from any instance - it never re-inits an already
+ * initialized client, it simply calls client.login() like the user menu does.
+ */
+
+let sharedInit: Promise<boolean> | null = null;
+let initTimeoutRefGlobal: ReturnType<typeof setTimeout> | null = null;
+
+const INIT_TIMEOUT_MS = 3_000;
+const LOGIN_TIMEOUT_MS = 8_000;
+
+function runSharedInit(onLoad?: "login-required"): Promise<boolean> {
+  // Already initialized (by any instance): keycloak forbids a second init.
+  if (client.didInitialize) {
+    return Promise.resolve(Boolean(client.authenticated));
+  }
+  if (!sharedInit) {
+    const timeoutMs = onLoad ? LOGIN_TIMEOUT_MS : INIT_TIMEOUT_MS;
+
+    sharedInit = new Promise<boolean>((resolve) => {
+      let settled = false;
+      const finish = (value: boolean) => {
+        if (settled) return;
+        settled = true;
+        if (initTimeoutRefGlobal) {
+          clearTimeout(initTimeoutRefGlobal);
+          initTimeoutRefGlobal = null;
+        }
+        resolve(value);
+      };
+
+      initTimeoutRefGlobal = setTimeout(() => finish(false), timeoutMs);
+
+      const initOptions: Parameters<typeof client.init>[0] = {
+        checkLoginIframe: false,
+        enableLogging: true,
+        ...(onLoad ? { onLoad } : {}),
+      };
+
+      client
+        .init(initOptions)
+        .then((authenticated) => finish(Boolean(authenticated)))
+        .catch(() => finish(false));
+    });
+  }
+  return sharedInit;
+}
+
+// Derives UserInfo from the already-parsed keycloak token (used when the
+// identity provider is temporarily unreachable but a token is still valid).
+function userInfoFromToken(): UserInfo | null {
+  const parsed = client.tokenParsed as Record<string, unknown> | null;
+  if (!parsed) return null;
+  return {
+    sub: typeof parsed.sub === "string" ? parsed.sub : undefined,
+    email: typeof parsed.email === "string" ? parsed.email : undefined,
+    email_verified: parsed.email_verified === true,
+    name: typeof parsed.name === "string" ? parsed.name : undefined,
+    given_name: typeof parsed.given_name === "string" ? parsed.given_name : undefined,
+    family_name: typeof parsed.family_name === "string" ? parsed.family_name : undefined,
+    preferred_username:
+      typeof parsed.preferred_username === "string" ? parsed.preferred_username : undefined,
+    realm_access: (parsed.realm_access as UserInfo["realm_access"]) ?? undefined,
+    resource_access: (parsed.resource_access as UserInfo["resource_access"]) ?? undefined,
+    groups: Array.isArray(parsed.groups) ? (parsed.groups as string[]) : undefined,
+  };
+}
+
+// Simple check if the keycloak server responds (any status including 302).
+async function isServerRunning(): Promise<boolean> {
+  if (!hasConfig) return false;
+  try {
+    const keycloakUrl = import.meta.env.VITE_KEYCLOAK_URL;
+    await fetch(keycloakUrl, {
+      method: "HEAD",
+      mode: "no-cors", // Bypass CORS check
+      signal: AbortSignal.timeout(2000),
+    });
+    // Any response (including opaque responses) means server is up
+    return true;
+  } catch {
+    // Network error means server is down
+    return false;
+  }
+}
+
+type AuthTuple = [
+  isLogin: boolean,
+  token: string | null,
+  userInfo: UserInfo | null,
+  login: () => Promise<void>,
+  logout: () => void,
+  isLoading: boolean,
+  keycloakAvailable: boolean | null,
+  retryLogin: () => Promise<void>,
+  errorMessage: string | null,
+];
+
+const useAuth = (): AuthTuple => {
   const [token, setToken] = useState<string | null>(null);
   const [isLogin, setLogin] = useState(false);
   const [userInfo, setUserInfo] = useState<UserInfo | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [keycloakAvailable, setKeycloakAvailable] = useState<boolean | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const initTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const hasConfig =
-    Boolean(import.meta.env.VITE_KEYCLOAK_URL) &&
-    Boolean(import.meta.env.VITE_KEYCLOAK_REALM) &&
-    Boolean(import.meta.env.VITE_KEYCLOAK_CLIENT);
-
-  // Simple check if server responds (any status including 302)
-  const isServerRunning = async (): Promise<boolean> => {
-    if (!hasConfig) return false;
-    
-    try {
-      const keycloakUrl = import.meta.env.VITE_KEYCLOAK_URL;
-      
-      await fetch(keycloakUrl, {
-        method: 'HEAD',
-        mode: 'no-cors', // Bypass CORS check
-        signal: AbortSignal.timeout(2000),
-      });
-      
-      // Any response (including opaque responses) means server is up
-      return true;
-    } catch (error) {
-      // Network error means server is down
-      return false;
+  // Mirror the shared keycloak client state into this hook instance.
+  const syncFromClient = async () => {
+    const authenticated = Boolean(client.authenticated);
+    setLogin(authenticated);
+    setToken(client.token ?? null);
+    setKeycloakAvailable(true);
+    if (authenticated) {
+      try {
+        const info = (await client.loadUserInfo()) as UserInfo | null;
+        if (info) setUserInfo(info);
+      } catch {
+        setUserInfo(userInfoFromToken());
+      }
     }
   };
 
-  const initAuth = (onLoad?: "login-required") => {
-    if (initState.current === "in-progress") return Promise.resolve(false);
-    
-    // Check if already initialized and authenticated
-    if (initState.current === "ready" || client.authenticated) {
-      if (onLoad === "login-required") {
-        client.login();
-      }
-      return Promise.resolve(true);
-    }
-    
+  const initAuth = async (onLoad?: "login-required"): Promise<boolean> => {
     if (!hasConfig) {
-      initState.current = "idle";
       setIsLoading(false);
-      return Promise.resolve(false);
-    }
-    initState.current = "in-progress";
-    
-    // For initial check (no onLoad), fail fast (don't block UI)
-    // For login-required, try harder (user explicitly clicked login)
-    const timeout = !onLoad ? 3000 : 8000;
-
-    if (!onLoad) {
-      setIsLoading(true);
+      return false;
     }
 
-    const initOptions: any = {
-      checkLoginIframe: false,
-      enableLogging: true,
-    };
-
-    // Only add onLoad if provided
-    if (onLoad) {
-      initOptions.onLoad = onLoad;
+    const authenticated = await runSharedInit(onLoad);
+    setIsLoading(false);
+    if (authenticated) {
+      await syncFromClient();
+    } else {
+      setLogin(false);
+      setKeycloakAvailable(true);
+      setToken(client.token ?? null);
     }
-
-    // Create a timeout promise that rejects after specified duration
-    const timeoutPromise = new Promise<never>((_, reject) => {
-      initTimeoutRef.current = setTimeout(() => {
-        reject(new Error(`Keycloak initialization timeout (${timeout}ms) - service may be unavailable`));
-      }, timeout);
-    });
-
-    return Promise.race([
-      client.init(initOptions),
-      timeoutPromise,
-    ])
-      .then((res) => {
-        if (initTimeoutRef.current) {
-          clearTimeout(initTimeoutRef.current);
-        }
-        initState.current = "ready";
-        setKeycloakAvailable(true);
-        setLogin(res);
-        setToken(client.token ?? null);
-
-        if (res) {
-          return client.loadUserInfo();
-        }
-
-        return null;
-      })
-      .then((info) => {
-        if (info) {
-          setUserInfo(info as UserInfo);
-        }
-
-        return true;
-      })
-      .catch(async (error) => {
-        if (initTimeoutRef.current) {
-          clearTimeout(initTimeoutRef.current);
-        }
-        initState.current = "idle";
-        
-        const errorMessage = error?.message || String(error);
-        console.error(`Keycloak ${onLoad} error:`, errorMessage);
-        
-        // Check if server is even running with a simple HEAD request
-        const serverRunning = await isServerRunning();
-        
-        if (!serverRunning) {
-          console.warn("Server is not responding - marking Keycloak as unavailable");
-          setKeycloakAvailable(false);
-          
-          // Reset initialization state to prevent redirects
-          initState.current = "idle";
-          
-          // Try to use existing SSO info even when service is down
-          if (client.token && client.tokenParsed) {
-            const now = Math.floor(Date.now() / 1000);
-            const tokenExp = client.tokenParsed.exp;
-            
-            if (tokenExp && tokenExp > now) {
-              initState.current = "ready";
-              setLogin(true);
-              setToken(client.token);
-              
-              // Try to extract user info from token
-              const tokenParsed = client.tokenParsed as any;
-              const userInfoFromToken: UserInfo = {
-                sub: tokenParsed.sub,
-                email: tokenParsed.email,
-                email_verified: tokenParsed.email_verified,
-                name: tokenParsed.name,
-                given_name: tokenParsed.given_name,
-                family_name: tokenParsed.family_name,
-                preferred_username: tokenParsed.preferred_username,
-                realm_access: tokenParsed.realm_access,
-                resource_access: tokenParsed.resource_access,
-                groups: tokenParsed.groups,
-              };
-              
-              setUserInfo(userInfoFromToken);
-              return true;
-            } else {
-              // Stored token is expired
-            }
-          } else {
-            // No stored token found
-          }
-        } else {
-          // Server is running - mark as available even though init failed
-          // This allows user to retry login
-          setKeycloakAvailable(true);
-        }
-        
-        if (onLoad === "login-required") {
-          console.error("Keycloak login error details:", {
-            message: errorMessage,
-            name: error?.name,
-            serverRunning: serverRunning,
-          });
-          
-          // Set user-friendly error message
-          if (errorMessage.includes("initialized once")) {
-            setErrorMessage("Authentication session conflict. Please refresh the page to retry.");
-          } else if (!serverRunning) {
-            setErrorMessage("Authentication service is unavailable. Please try again later.");
-          } else {
-            setErrorMessage("Login failed. Please try again.");
-          }
-        }
-        
-        return false;
-      })
-      .finally(() => {
-        if (!onLoad) {
-          setIsLoading(false);
-        }
-      });
+    return authenticated;
   };
 
   const login = async () => {
     // Clear previous error
     setErrorMessage(null);
-    
+
     // Check if server is available first
     const serverRunning = await isServerRunning();
-    
     if (!serverRunning) {
       console.error("Cannot login - Keycloak server is not available");
       setKeycloakAvailable(false);
       setErrorMessage("Authentication service is unavailable. Please try again later.");
-      initState.current = "idle"; // Reset state to prevent redirect
       return;
     }
-    
-    // If already authenticated or ready, just trigger login
-    if (client.authenticated || initState.current === "ready") {
+
+    // If the client was already initialized (by any useAuth instance), a plain
+    // client.login() redirect is all that is needed - same as the user menu.
+    if (client.didInitialize || client.authenticated) {
       client.login();
       return;
     }
-    
-    // Try to initialize with login-required
-    initAuth("login-required");
+
+    // First init ever with login-required: keycloak redirects during init.
+    const ok = await initAuth("login-required");
+    if (!ok && !client.authenticated) {
+      setErrorMessage("Login failed. Please try again.");
+    }
   };
-
-  useEffect(() => {
-    // Initialize without auto-redirect - user must manually click "Sign In"
-    initAuth();
-    
-    return () => {
-      if (initTimeoutRef.current) {
-        clearTimeout(initTimeoutRef.current);
-      }
-    };
-  }, []);
-
 
   const logout = () => {
     client.logout({
-      redirectUri: window.location.origin
+      redirectUri: window.location.origin,
     });
   };
 
   const retryLogin = async () => {
     // Clear previous error
     setErrorMessage(null);
-    
+
     // If already authenticated, just update the state
     if (client.authenticated) {
-      initState.current = "ready";
       setKeycloakAvailable(true);
       setLogin(true);
       setToken(client.token ?? null);
-      
       try {
-        const info = await client.loadUserInfo();
-        setUserInfo(info as UserInfo);
-      } catch (error) {
-        console.warn("Could not load user info", error);
+        const info = (await client.loadUserInfo()) as UserInfo | null;
+        if (info) setUserInfo(info);
+      } catch {
+        setUserInfo(userInfoFromToken());
       }
-      
       setIsLoading(false);
       return;
     }
-    
-    // Only reset if not already initialized
-    if (initState.current !== "ready") {
-      initState.current = "idle";
-    }
-    
+
     setKeycloakAvailable(null);
     setIsLoading(true);
-    
-    // Try to initialize again
-    await initAuth();
+
+    // Try to initialize again (no-op if init already happened) or send the
+    // user to the login page when the client is initialized but has no session.
+    const ok = await runSharedInit();
+    setIsLoading(false);
+    if (ok) {
+      await syncFromClient();
+    } else if (client.didInitialize) {
+      client.login();
+    }
   };
+
+  useEffect(() => {
+    // Initialize without auto-redirect - user must manually click "Sign In".
+    // The setState calls happen after the shared keycloak init resolves (an
+    // async external-system subscription), not synchronously in the effect.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    void initAuth();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     if (!isLogin) return;
     const interval = setInterval(() => {
-      client.updateToken(60)
+      client
+        .updateToken(60)
         .then((refreshed) => {
           if (refreshed) {
             setToken(client.token ?? null);

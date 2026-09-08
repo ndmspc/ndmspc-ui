@@ -1,5 +1,6 @@
 import { brokerManagerGet } from "@ndmspc/ndmvr";
 import { useGeneralSettingsStore } from "@/store/useGeneralSettingsStore";
+import { wsAuthManager } from "@/lib/wsAuthManager";
 
 interface NgntReply {
   event: string;
@@ -64,21 +65,45 @@ export interface WsReply<T = unknown> {
  * Sends a request/reply message over the existing broker websocket, matching
  * NWsHandler's WS_DATA protocol (see NWsHandler.h / NWsHandler.cxx).
  */
-export function wsRequest<T = unknown>(apiUrl: string, options: WsRequestOptions): Promise<WsReply<T>> {
+export async function wsRequest<T = unknown>(apiUrl: string, options: WsRequestOptions): Promise<WsReply<T>> {
   const { method = "POST", path, query, payload, headers } = options;
   const timeoutMs = options.timeoutMs ?? useGeneralSettingsStore.getState().wsRequestTimeoutMs;
   const wsUrl = getWsUrl(apiUrl);
 
   const status = brokerManagerGet().getBrokerStatus(wsUrl);
-  if (!status.connected) {
-    return Promise.reject(new Error(`WebSocket not connected to ${wsUrl}`));
+  if (!status.exists || !status.connected) {
+    throw new Error(`WebSocket not connected to ${wsUrl}`);
+  }
+
+  // Never send request/reply traffic before the server auth handshake (if any)
+  // completed: an auth-enabled server closes pending sockets otherwise.
+  const authState = wsAuthManager.getState(wsUrl);
+  if (authState.phase === "auth_error") {
+    const code = authState.error?.code ?? "authentication_required";
+    const message =
+      authState.error?.message ?? "WebSocket authentication failed. Please sign in and reconnect.";
+    throw new Error(`${message} (${code})`);
+  }
+  if (authState.phase !== "ready") {
+    // Socket may still be within the anonymous grace period / authenticating.
+    // Manage the url (safe, idempotent) and wait briefly for readiness.
+    wsAuthManager.manage(wsUrl);
+    const authReady = await awaitAuthReady(wsUrl, timeoutMs);
+    if (!authReady) {
+      const st = wsAuthManager.getState(wsUrl);
+      if (st.phase === "auth_error") {
+        const message = st.error?.message ?? "WebSocket authentication failed";
+        throw new Error(`${message} (${st.error?.code ?? "unknown"})`);
+      }
+      throw new Error(`WebSocket authentication to ${wsUrl} did not complete in time`);
+    }
   }
 
   ensureSubscribed();
 
   const broker = brokerManagerGet().getBrokerByUrl(wsUrl, true);
   if (!broker) {
-    return Promise.reject(new Error(`WebSocket broker not found for ${wsUrl}`));
+    throw new Error(`WebSocket broker not found for ${wsUrl}`);
   }
   const requestId = crypto.randomUUID();
 
@@ -101,6 +126,35 @@ export function wsRequest<T = unknown>(apiUrl: string, options: WsRequestOptions
       pending.delete(requestId);
       reject(err instanceof Error ? err : new Error(String(err)));
     }
+  });
+}
+
+/** Waits until wsAuthManager reports the url ready (or errors) for the url. */
+function awaitAuthReady(wsUrl: string, timeoutMs: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const state = wsAuthManager.getState(wsUrl);
+    if (state.phase === "ready") {
+      resolve(true);
+      return;
+    }
+    if (state.phase === "auth_error") {
+      resolve(false);
+      return;
+    }
+    let settled = false;
+    const finish = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      unsubscribe();
+      resolve(ok);
+    };
+    const unsubscribe = wsAuthManager.subscribe((nextState, changedUrl) => {
+      if (changedUrl !== wsUrl) return;
+      if (nextState.phase === "ready") finish(true);
+      else if (nextState.phase === "auth_error") finish(false);
+    });
+    const timer = window.setTimeout(() => finish(false), Math.min(timeoutMs, 8_000));
   });
 }
 
