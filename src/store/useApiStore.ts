@@ -44,14 +44,12 @@ const DEFAULT_SERVERS = parseDefaultServers();
 interface ApiState {
   servers: ApiServer[];
   activeServerId: string;
-  skipServerSelectorPrompt: boolean;
   addServer: (name: string, url: string) => void;
   removeServer: (id: string) => void;
   clearServers: () => void;
   loadDefaultServers: () => void;
   setActiveServer: (id: string) => void;
   updateServer: (id: string, updates: Partial<Omit<ApiServer, 'id'>>) => void;
-  setSkipServerSelectorPrompt: (skip: boolean) => void;
   getActiveServer: () => ApiServer | undefined;
 }
 
@@ -60,7 +58,6 @@ export const useApiStore = create<ApiState>()(
     (set, get) => ({
       servers: DEFAULT_SERVERS,
       activeServerId: DEFAULT_SERVERS[0].id,
-      skipServerSelectorPrompt: false,
 
       addServer: (name, url) => set((state) => {
         // Auto-activate when added to an emptied list, since nothing else can be active
@@ -111,10 +108,6 @@ export const useApiStore = create<ApiState>()(
         servers: state.servers.map((server) =>
           server.id === id ? { ...server, ...updates } : server
         ),
-      })),
-
-      setSkipServerSelectorPrompt: (skip) => set(() => ({
-        skipServerSelectorPrompt: skip,
       })),
 
       getActiveServer: () => {

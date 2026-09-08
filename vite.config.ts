@@ -3,9 +3,19 @@ import tailwindcss from "@tailwindcss/vite"
 import react, { reactCompilerPreset } from "@vitejs/plugin-react";
 import { defineConfig } from "vite"
 import babel from "@rolldown/plugin-babel";
+import { readFileSync } from "node:fs";
+
+// Expose the UI package version to the client as import.meta.env.VITE_APP_VERSION.
+const pkg = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf-8")) as {
+  version?: string;
+};
+const appVersion = pkg.version ?? "0.0.0";
 
 // https://vite.dev/config/
 export default defineConfig({
+  define: {
+    "import.meta.env.VITE_APP_VERSION": JSON.stringify(appVersion),
+  },
   plugins: [
     react(),
     babel({
