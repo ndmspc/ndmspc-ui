@@ -26,3 +26,22 @@ export const generateDefaults = (properties: any) => {
   });
   return defaults;
 };
+
+// Structural (order-independent for object keys) comparison of two config
+// values, used to tell an untouched value (still equal to the previous
+// schema's default) apart from a user-edited one.
+export const isDeepEqual = (a: any, b: any): boolean => {
+  if (a === b) return true;
+  if (typeof a !== typeof b) return false;
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+    return a.every((item, index) => isDeepEqual(item, b[index]));
+  }
+  if (a && b && typeof a === "object") {
+    const aKeys = Object.keys(a);
+    const bKeys = Object.keys(b);
+    if (aKeys.length !== bKeys.length) return false;
+    return aKeys.every((key) => isDeepEqual(a[key], b[key]));
+  }
+  return false;
+};
