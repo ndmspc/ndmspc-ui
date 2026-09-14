@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { DEFAULT_SCHEMAS } from '../data/schemas';
-import { generateDefaults } from '../lib/schemaDefaults';
+import { generateDefaults, isDeepEqual } from '../lib/schemaDefaults';
 import type { WorkspaceFormConfig } from '../types/forms';
 
 export { generateDefaults };
@@ -69,9 +69,6 @@ export const useStore = create<AppState>()(
       }),
 
       updateConfig: (id, data) => set((state) => {
-        // Update liveConfigs
-        const newLiveConfigs = { ...state.liveConfigs, [id]: data };
-
         // Helper: clean nested arrays like 'levels'
         const cleanLevels = (levels: any) =>
           Array.isArray(levels)
@@ -126,9 +123,23 @@ export const useStore = create<AppState>()(
           };
         });
 
+        // The inspector renders the inspector values (liveConfigs) while the
+        // registry renders the schema, so derive the former from the latter the
+        // schema just became the source of truth. Anything the form submitted has
+        // already been merged into the schema above, so nothing is lost.
+        const updatedWorkspace = newWorkspaces.find((ws) => ws.id === id);
+        const previousLive = state.liveConfigs[id];
+        const nextLive = {
+          ...generateDefaults(updatedWorkspace?.inspector?.properties),
+          ...(previousLive?.form ? { form: previousLive.form } : {}),
+        };
+
         return {
           workspaces: newWorkspaces,
-          liveConfigs: newLiveConfigs
+          liveConfigs: {
+            ...state.liveConfigs,
+            [id]: previousLive && isDeepEqual(previousLive, nextLive) ? previousLive : nextLive,
+          }
         };
       }),
 
@@ -149,21 +160,13 @@ export const useStore = create<AppState>()(
       })),
 
       updateWorkspace: (id, workspace) => set((state) => {
-        const existingConfig = state.liveConfigs[id] || {};
         const previousWorkspace = state.workspaces.find((ws) => ws.id === id);
         const selectedForm = getSelectedForm(workspace);
         const formConfigChanged =
           previousWorkspace?.form?.selectedFormId !== workspace.form?.selectedFormId ||
           previousWorkspace?.form?.location !== workspace.form?.location;
-        const { form: existingForm, ...existingConfigWithoutForm } = existingConfig;
+        const existingForm = state.liveConfigs[id]?.form;
         const schemaDefaults = generateDefaults(workspace.inspector?.properties);
-        // Do not retain values for steps no longer present in the workspace
-        // schema (for example after deleting a history step).
-        const retainedConfig = Object.fromEntries(
-          Object.entries(existingConfigWithoutForm).filter(([key]) =>
-            Object.prototype.hasOwnProperty.call(schemaDefaults, key)
-          )
-        );
         const nextFormConfig = selectedForm?.properties
           ? {
               form: formConfigChanged || !existingForm
@@ -171,6 +174,12 @@ export const useStore = create<AppState>()(
                 : existingForm,
             }
           : {};
+        // Take the incoming (server) defaults verbatim: the schema is the single
+        // source of truth, so the inspector can never disagree with the registry
+        // and a stale value can never shadow a server default. Value identity is
+        // preserved when nothing changed, to avoid spurious form resets.
+        const previousLive = state.liveConfigs[id];
+        const nextLive = { ...schemaDefaults, ...nextFormConfig };
 
         return {
           workspaces: state.workspaces.map((ws) =>
@@ -178,11 +187,7 @@ export const useStore = create<AppState>()(
           ),
           liveConfigs: {
             ...state.liveConfigs,
-            [id]: {
-              ...schemaDefaults,
-              ...retainedConfig,
-              ...nextFormConfig,
-            }
+            [id]: previousLive && isDeepEqual(previousLive, nextLive) ? previousLive : nextLive,
           }
         };
       }),
