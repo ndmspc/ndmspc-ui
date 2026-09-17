@@ -6,7 +6,8 @@ import tseslint from 'typescript-eslint'
 import { defineConfig, globalIgnores } from 'eslint/config'
 
 export default defineConfig([
-  globalIgnores(['dist']),
+  // src/app_old is the legacy application, kept frozen as the demo page.
+  globalIgnores(['dist', 'src/app_old']),
   {
     files: ['**/*.{ts,tsx}'],
     extends: [

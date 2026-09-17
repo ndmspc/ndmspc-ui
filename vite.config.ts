@@ -1,92 +1,69 @@
-import path from "path"
+import { dirname, resolve } from "path"
+import { fileURLToPath } from "url"
 import tailwindcss from "@tailwindcss/vite"
 import react, { reactCompilerPreset } from "@vitejs/plugin-react";
 import { defineConfig } from "vite"
 import babel from "@rolldown/plugin-babel";
-import { readFileSync } from "node:fs";
+import dts from "vite-plugin-dts"
 
-// Expose the UI package version to the client as import.meta.env.VITE_APP_VERSION.
-const pkg = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf-8")) as {
-  version?: string;
-};
-const appVersion = pkg.version ?? "0.0.0";
+const __dirname = dirname(fileURLToPath(import.meta.url))
 
-// https://vite.dev/config/
+// Library build config (default).
+//
+// Builds the publishable NDMSPC UI library from `src/lib`. The legacy app used
+// as the demo page lives under `src/app_old` and is built by `vite.config.app.ts`
+// instead (see `npm run dev`, `npm run build:app`, `npm run preview`).
 export default defineConfig({
-  define: {
-    "import.meta.env.VITE_APP_VERSION": JSON.stringify(appVersion),
-  },
+  // The library must not publish the demo's static assets.
+  publicDir: false,
   plugins: [
     react(),
     babel({
-      presets: [reactCompilerPreset()],
+      presets: [
+        // React Compiler is enforced for library code: a component that cannot
+        // be compiled fails the build instead of silently shipping uncompiled.
+        // The demo/app config keeps the default lax behaviour for src/app_old.
+        reactCompilerPreset({
+          target: "19",
+          panicThreshold: "all_errors",
+        }),
+      ],
     }),
     tailwindcss(),
+    dts({
+      tsconfigPath: "./tsconfig.app.json",
+      include: ["src/lib"],
+      insertTypesEntry: true,
+      bundleTypes: true,
+    }),
   ],
+  build: {
+    chunkSizeWarningLimit: 1000,
+    lib: {
+      entry: resolve(__dirname, "src/lib/index.ts"),
+      name: "NdmspcUI",
+      formats: ["es"],
+      fileName: (format) => `ndmspc-ui.${format}.js`,
+      // Emitted alongside the JS as dist/ndmspc-ui.css and re-exported from
+      // package.json as "@ndmspc/ndmspc-ui/styles.css".
+      cssFileName: "ndmspc-ui",
+    },
+    rollupOptions: {
+      // Keep runtime peers out of the bundle so consuming apps provide them.
+      external: (id) =>
+        !!id &&
+        (/^react($|\/)/.test(id) ||
+          /^react-dom($|\/)/.test(id) ||
+          /^three($|\/)/.test(id) ||
+          /^@react-three\//.test(id) ||
+          /^@ndmspc\//.test(id)),
+    },
+  },
   resolve: {
     alias: {
-      "@": path.resolve(import.meta.dirname, "./src"),
-      "@resvg/resvg-js": path.resolve(import.meta.dirname, "./src/lib/resvg-browser-stub.ts"),
+      "@": resolve(__dirname, "./src"),
+      "@resvg/resvg-js": resolve(__dirname, "./src/app_old/lib/resvg-browser-stub.ts"),
     },
-  },
-  server: {
-    port: 5173,
-    proxy: {
-      '/realms': {
-        target: 'http://localhost:4000',
-        changeOrigin: true,
-        secure: false,
-        ws: true
-      },
-      '/resources': {
-        target: 'http://localhost:4000',
-        changeOrigin: true,
-        secure: false,
-      }
-    }
-  },
-  build: {
-    // Suppress chunk size warnings
-    chunkSizeWarningLimit: 1000,
-    // Use esbuild for lightweight minification
-    minify: 'esbuild',
-    // Disable source maps in production to save memory
-    sourcemap: false,
-    // Reduce peak memory during bundling
-    rollupOptions: {
-      output: {
-        manualChunks(id) {
-          if (id.includes('node_modules/react')) {
-            return 'react-vendor';
-          }
-          if (id.includes('node_modules/three')) {
-            return 'three-vendor';
-          }
-          if (id.includes('node_modules/@react-three')) {
-            return 'react-three-vendor';
-          }
-        },
-      },
-    },
-  },
-  optimizeDeps: {
-    exclude: [
-      '@resvg/resvg-js',
-    ],
-    // Pre-bundle large dependencies to reduce memory usage during build
-    include: [
-      'react',
-      'react-dom',
-      'three',
-      'zustand',
-      'axios',
-      '@ndmspc/ndmvr',
-    ],
-  },
-  ssr: {
-    // Skip node modules that cause OOM
-    noExternal: [],
+    dedupe: ["three"],
   },
 })
-
-

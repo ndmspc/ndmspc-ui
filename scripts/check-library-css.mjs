@@ -1,0 +1,56 @@
+#!/usr/bin/env node
+/**
+ * Post-build guard for the published library stylesheet.
+ *
+ * `npm run build` emits the library's Tailwind CSS to `dist/ndmspc-ui.css` and
+ * `package.json` exposes it as `@ndmspc/ndmspc-ui/styles.css`. Nothing else in
+ * this repo renders that file — the demo app has its own Tailwind root — so a
+ * broken stylesheet (an `@source` typo, a missing theme token, a Tailwind
+ * upgrade that changes the shape of the output) would only surface once a
+ * consuming app installed the package.
+ *
+ * This walks the emitted CSS for the pieces a consumer cannot do without and
+ * exits non-zero if any are missing. It is wired as `postbuild` so it runs on
+ * every `npm run build`.
+ */
+import { readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const cssPath = resolve(root, "dist/ndmspc-ui.css");
+
+// Keep in sync with `src/lib/index.css`. Each check is a substring that must
+// appear in the minified stylesheet.
+const checks = [
+  ["Tailwind output", "tailwindcss v"],
+  ["preflight", "box-sizing:border-box"],
+  ["light theme tokens", ":root{--radius:"],
+  ["dark theme tokens", ".dark{--background:"],
+  ["primary token", "--primary:"],
+  ["background token", "--background:"],
+  ["utility wired to theme", ".bg-primary{background-color:var(--primary)}"],
+  ["opacity-modifier utility", ".bg-muted\\/20{"],
+];
+
+let css;
+try {
+  css = readFileSync(cssPath, "utf-8");
+} catch {
+  console.error(`[check-css] ${cssPath} is missing — run "npm run build" first.`);
+  process.exit(1);
+}
+
+const missing = checks.filter(([, needle]) => !css.includes(needle));
+
+if (missing.length > 0) {
+  console.error(`[check-css] dist/ndmspc-ui.css is missing ${missing.length} expected piece(s):`);
+  for (const [label, needle] of missing) {
+    console.error(`  - ${label}: looked for ${JSON.stringify(needle)}`);
+  }
+  console.error("[check-css] the published stylesheet would render incorrectly in consuming apps.");
+  process.exit(1);
+}
+
+const kb = (Buffer.byteLength(css) / 1024).toFixed(1);
+console.log(`[check-css] dist/ndmspc-ui.css ok (${kb} kB, ${checks.length} checks).`);
