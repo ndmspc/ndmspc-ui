@@ -1,6 +1,10 @@
 {
   "name": "@ndmspc/ndmspc-ui",
   "version": "0.0.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://gitlab.com/ndmspc/ndmspc-ui.git"
+  },
   "files": [
     "dist"
   ],
