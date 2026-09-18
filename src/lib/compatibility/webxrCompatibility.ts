@@ -14,20 +14,21 @@ if (isLocalDevHost && typeof (Material.prototype as { onBuild?: unknown }).onBui
 export function isLegacyWebXRRuntime() {
   const xr =
     typeof navigator !== "undefined"
-      ? (navigator as Navigator & {
-          xr?: XRSystem & {
-            requestDevice?: unknown;
-          };
-        }).xr
+      ? (
+          navigator as Navigator & {
+            xr?: XRSystem & {
+              requestDevice?: unknown;
+            };
+          }
+        ).xr
       : undefined;
 
   const requestSession = xr?.requestSession;
   const requestSessionSource =
-    typeof requestSession === "function"
-      ? Function.prototype.toString.call(requestSession)
-      : "";
-  const xrConstructorSource =
-    xr?.constructor ? Function.prototype.toString.call(xr.constructor) : "";
+    typeof requestSession === "function" ? Function.prototype.toString.call(requestSession) : "";
+  const xrConstructorSource = xr?.constructor
+    ? Function.prototype.toString.call(xr.constructor)
+    : "";
   const lowerRequestSessionSource = requestSessionSource.toLowerCase();
   const lowerConstructorSource = xrConstructorSource.toLowerCase();
   const isNativeRequestSession = requestSessionSource.includes("[native code]");

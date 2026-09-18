@@ -1,12 +1,12 @@
-import { dirname, resolve } from "path"
-import { fileURLToPath } from "url"
-import tailwindcss from "@tailwindcss/vite"
+import { dirname, resolve } from "path";
+import { fileURLToPath } from "url";
+import tailwindcss from "@tailwindcss/vite";
 import react, { reactCompilerPreset } from "@vitejs/plugin-react";
-import { defineConfig } from "vite"
+import { defineConfig } from "vite";
 import babel from "@rolldown/plugin-babel";
-import dts from "vite-plugin-dts"
+import dts from "vite-plugin-dts";
 
-const __dirname = dirname(fileURLToPath(import.meta.url))
+const __dirname = dirname(fileURLToPath(import.meta.url));
 
 // Library build config (default).
 //
@@ -66,4 +66,4 @@ export default defineConfig({
     },
     dedupe: ["three"],
   },
-})
+});

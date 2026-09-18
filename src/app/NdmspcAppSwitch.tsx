@@ -67,7 +67,7 @@ export default function NdmspcAppSwitch() {
                   "rounded-full px-3 py-1 text-xs font-medium transition-colors",
                   isActive
                     ? "bg-primary text-primary-foreground shadow-sm"
-                    : "text-muted-foreground hover:text-foreground"
+                    : "text-muted-foreground hover:text-foreground",
                 )}
               >
                 {label}
