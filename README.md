@@ -52,7 +52,8 @@ npm run dev
 npm run build:page   # -> page-dist/ (index.html, assets/, vite.svg)
 ```
 
-On every git tag the `release-page` CI job builds this page, tars it, and
+On every git tag the `build-page` job builds this page, tars it, and uploads it
+to the Generic Package Registry under the tag; the `release-page` job then
 attaches it to the tag's GitLab Release. ndmspc's CMake consumes it instead of
 running the npm builds, from the stable URL:
 
@@ -60,7 +61,25 @@ running the npm builds, from the stable URL:
 https://gitlab.com/ndmspc/ndmspc-ui/-/releases/<tag>/downloads/ndmspc-ui-page.tar.gz
 ```
 
+That URL redirects to the package it was built from, which is downloadable
+directly if you prefer:
+
+```
+https://gitlab.com/api/v4/projects/ndmspc%2Fndmspc-ui/packages/generic/ndmspc-ui-page/<tag>/ndmspc-ui-page.tar.gz
+```
+
 (use `permalink/latest` in place of `<tag>` to always follow the newest release)
+
+For a rolling development pointer, every build of `main` is published by the
+`release-next` job to a single over-writable `next` slot in the Generic Package
+Registry, so the URL always serves the latest `main` page:
+
+```
+https://gitlab.com/api/v4/projects/ndmspc%2Fndmspc-ui/packages/generic/ndmspc-ui-page/next/ndmspc-ui-page.tar.gz
+```
+
+Point `_ui_url` above at that URL instead of the release downloads path to track
+`main` (substitute the numeric project id for `ndmspc%2Fndmspc-ui` if you prefer).
 
 The archive extracts to a ready-to-serve web root (`index.html` + `assets/`).
 A minimal CMake consumption looks like:
