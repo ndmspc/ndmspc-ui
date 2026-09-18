@@ -52,6 +52,15 @@ export default defineConfig({
     }
   },
   build: {
+    // The app is emitted into the shared `dist` next to the library build
+    // (`vite.config.ts`). The ndmspc ui CMake runs `npm run build` (library)
+    // and then `npm run build:app` (this config) into the same dist, which the
+    // image installs as the server's static root — so dist must contain the
+    // app's `index.html` + `assets/`. The library files alone have no page and
+    // the server answers `/` with 404. Do not empty the dir here or the library
+    // output (ndmspc-ui.es.js/.css, index.d.ts) from the first build is wiped.
+    outDir: "dist",
+    emptyOutDir: false,
     // Suppress chunk size warnings
     chunkSizeWarningLimit: 1000,
     // Use esbuild for lightweight minification
