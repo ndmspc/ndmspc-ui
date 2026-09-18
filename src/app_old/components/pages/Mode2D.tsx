@@ -364,7 +364,7 @@ export default function Mode2D({
 
       {/* 2. MAIN VIEWPORT */}
       <main
-        className="flex-1 relative bg-muted/20 md:ml-0"
+        className="flex-1 min-w-0 relative bg-muted/20 md:ml-0"
         onClick={() => {
           if (isMobileSidebarOpen && window.innerWidth < 768) {
             setIsMobileSidebarOpen(false);

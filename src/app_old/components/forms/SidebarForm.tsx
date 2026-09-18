@@ -9,7 +9,7 @@ import { FormProvider, FormControl, FormField, FormItem, FormLabel } from "../ui
 import { Input } from "../ui/input";
 import { Slider } from "../ui/slider";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select";
-import { Switch } from "../ui/switch";
+import { Switch } from "@/components/ui/switch";
 import { Button } from "../ui/button";
 import {
   DropdownMenu,

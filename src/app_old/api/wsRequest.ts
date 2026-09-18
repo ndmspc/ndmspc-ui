@@ -1,4 +1,5 @@
 import { brokerManagerGet } from "@ndmspc/ndmvr";
+import { randomUUID } from "@/lib";
 import { useGeneralSettingsStore } from "@/app_old/store/useGeneralSettingsStore";
 import { wsAuthManager } from "@/app_old/lib/wsAuthManager";
 
@@ -105,7 +106,7 @@ export async function wsRequest<T = unknown>(apiUrl: string, options: WsRequestO
   if (!broker) {
     throw new Error(`WebSocket broker not found for ${wsUrl}`);
   }
-  const requestId = crypto.randomUUID();
+  const requestId = randomUUID();
 
   return new Promise<WsReply<T>>((resolve, reject) => {
     const timer = setTimeout(() => {

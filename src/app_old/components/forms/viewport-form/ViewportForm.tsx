@@ -5,7 +5,7 @@ import { FormProvider, FormControl, FormField, FormItem, FormLabel } from "@/app
 import { Input } from "@/app_old/components/ui/input";
 import { Slider } from "@/app_old/components/ui/slider";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/app_old/components/ui/select";
-import { Switch } from "@/app_old/components/ui/switch";
+import { Switch } from "@/components/ui/switch";
 import { Button } from "@/app_old/components/ui/button";
 import { generateDefaults } from "@/app_old/lib/schemaDefaults";
 import type { FormProperties, QuestionnaireSchema } from "@/app_old/types/forms";

@@ -19,3 +19,12 @@ if (
     },
   });
 }
+
+/**
+ * `crypto.randomUUID()` with the polyfill above applied. Importing this keeps
+ * the polyfill in the bundle: browsers only expose `randomUUID` in secure
+ * contexts, so plain-HTTP deployments would otherwise fail at runtime.
+ */
+export function randomUUID(): string {
+  return browserCrypto.randomUUID();
+}

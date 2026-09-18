@@ -3,7 +3,7 @@ import { View } from "@react-three/drei";
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { Scene, type SceneProps, xrStore } from "./Scene";
 import { useCanvasStore } from "../../store/useCanvasStore";
-import { isLegacyWebXRRuntime } from "../../lib/webxrCompatibility";
+import { isLegacyWebXRRuntime } from "@/lib";
 
 interface CanvasManagerProps {
   sceneProps: SceneProps;

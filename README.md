@@ -41,3 +41,52 @@ npm install
 ```bash
 npm run dev
 ```
+
+## Prebuilt page (release artifact)
+
+`npm run build` produces the publishable **library** (`dist/ndmspc-ui.es.js`,
+`dist/ndmspc-ui.css`, `dist/index.d.ts`) but no page. The servable page
+(`index.html` + `assets/`) is built separately:
+
+```bash
+npm run build:page   # -> page-dist/ (index.html, assets/, vite.svg)
+```
+
+On every git tag the `release-page` CI job builds this page, tars it, and
+attaches it to the tag's GitLab Release. ndmspc's CMake consumes it instead of
+running the npm builds, from the stable URL:
+
+```
+https://gitlab.com/ndmspc/ndmspc-ui/-/releases/<tag>/downloads/ndmspc-ui-page.tar.gz
+```
+
+(use `permalink/latest` in place of `<tag>` to always follow the newest release)
+
+The archive extracts to a ready-to-serve web root (`index.html` + `assets/`).
+A minimal CMake consumption looks like:
+
+```cmake
+set(NDMSPC_UI_TAG "v1.0.0" CACHE STRING "ndmspc-ui release tag")
+
+set(_ui_url
+  "https://gitlab.com/ndmspc/ndmspc-ui/-/releases/${NDMSPC_UI_TAG}/downloads/ndmspc-ui-page.tar.gz")
+set(_ui_archive "${CMAKE_BINARY_DIR}/ndmspc-ui-page.tar.gz")
+set(_ui_dir     "${CMAKE_BINARY_DIR}/ndmspc-ui-page")
+
+file(DOWNLOAD "${_ui_url}" "${_ui_archive}" SHOW_PROGRESS STATUS _dl_status TLS_VERIFY ON)
+list(GET _dl_status 0 _dl_code)
+if(NOT _dl_code EQUAL 0)
+  message(FATAL_ERROR "Failed to download ndmspc-ui page from ${_ui_url}: ${_dl_status}")
+endif()
+
+file(MAKE_DIRECTORY "${_ui_dir}")
+execute_process(
+  COMMAND ${CMAKE_COMMAND} -E tar xzf "${_ui_archive}"
+  WORKING_DIRECTORY "${_ui_dir}"
+  RESULT_VARIABLE _untar)
+if(NOT _untar EQUAL 0)
+  message(FATAL_ERROR "Failed to extract ndmspc-ui page")
+endif()
+
+install(DIRECTORY "${_ui_dir}/" DESTINATION <web-root>)
+```
