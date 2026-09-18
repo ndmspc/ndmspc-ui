@@ -4,7 +4,7 @@ import { Glasses } from "lucide-react";
 import { useSyncExternalStore, useCallback, useState } from "react";
 import { flushSync } from "react-dom";
 import { useCanvasStore } from "../../store/useCanvasStore";
-import { isLegacyWebXRRuntime } from "../../lib/webxrCompatibility";
+import { isLegacyWebXRRuntime } from "@/lib";
 
 function isSecureWebXRContext() {
   return (

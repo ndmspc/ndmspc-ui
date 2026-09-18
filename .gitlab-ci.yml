@@ -61,3 +61,35 @@ publish:
     - if [ -n "$MY_VER_RELEASE" ];then CI=true npm publish --access public --tag rc; fi
   only:
     - tags
+
+# Builds the static page (index.html + assets/) and attaches it to the git tag's
+# GitLab Release as a tarball, so ndmspc's CMake can download and install it
+# instead of running the library/app builds itself. The stable URL is
+#   $CI_PROJECT_URL/-/releases/<tag>/downloads/ndmspc-ui-page.tar.gz
+# Keep the artifact forever: the release asset points at it.
+release-page:
+  stage: deploy
+  image: $IMAGE
+  tags:
+    - ndmspc-hosted
+  script:
+    - "sed -i -e 's/^  \\\"version\\\".*/  \\\"version\\\": \\\"'${CI_COMMIT_REF_NAME/v/}'\\\",/g' package.json"
+    - CI=true npm install
+    - CI=true npm run build:page
+    - tar -czf "ndmspc-ui-page-${CI_COMMIT_TAG}.tar.gz" -C page-dist .
+  artifacts:
+    name: "ndmspc-ui-page-${CI_COMMIT_TAG}"
+    expire_in: never
+    paths:
+      - "ndmspc-ui-page-*.tar.gz"
+  release:
+    tag_name: "$CI_COMMIT_TAG"
+    name: "NDMSPC UI $CI_COMMIT_TAG"
+    description: "Prebuilt NDMSPC UI page ($CI_COMMIT_TAG). Extract and install as the web root."
+    assets:
+      links:
+        - name: "ndmspc-ui-page.tar.gz"
+          url: "$CI_PROJECT_URL/-/jobs/$CI_JOB_ID/artifacts/raw/ndmspc-ui-page-${CI_COMMIT_TAG}.tar.gz"
+          direct_asset_path: "/ndmspc-ui-page.tar.gz"
+  only:
+    - tags
