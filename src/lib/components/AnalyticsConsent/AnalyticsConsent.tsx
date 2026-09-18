@@ -1,5 +1,11 @@
-import { useEffect, useState, type CSSProperties } from 'react';
-import { isAnalyticsConfigured, loadGtag, isAnalyticsGranted, setAnalyticsConsent, hasAnalyticsConsent } from '../../utils/analytics';
+import { useEffect, useState, type CSSProperties } from "react";
+import {
+  isAnalyticsConfigured,
+  loadGtag,
+  isAnalyticsGranted,
+  setAnalyticsConsent,
+  hasAnalyticsConsent,
+} from "../../utils/analytics";
 
 export default function AnalyticsConsent() {
   const [visible, setVisible] = useState(() => isAnalyticsConfigured() && !hasAnalyticsConsent());
@@ -15,7 +21,7 @@ export default function AnalyticsConsent() {
       // if consent already saved (granted or denied) we should not show the dialog
       if (hasAnalyticsConsent()) {
         // if granted, load gtag; either way hide the dialog
-        if (typeof granted === 'boolean' ? granted : isAnalyticsGranted()) {
+        if (typeof granted === "boolean" ? granted : isAnalyticsGranted()) {
           loadGtag();
         }
         setVisible(false);
@@ -34,7 +40,7 @@ export default function AnalyticsConsent() {
       // cannot compile value blocks (conditional/logical/optional chaining)
       // inside a try/catch statement.
       const detail = (ev as CustomEvent | undefined)?.detail;
-      const granted = typeof detail?.granted === 'boolean' ? detail.granted : undefined;
+      const granted = typeof detail?.granted === "boolean" ? detail.granted : undefined;
       try {
         updateVisible(granted);
       } catch {
@@ -42,7 +48,7 @@ export default function AnalyticsConsent() {
       }
     };
 
-    window.addEventListener('analytics-consent', handler as EventListener);
+    window.addEventListener("analytics-consent", handler as EventListener);
     const openHandler = (ev: Event) => {
       const detail = (ev as CustomEvent)?.detail;
       if (detail && detail.rect) {
@@ -58,19 +64,19 @@ export default function AnalyticsConsent() {
       // fallback: make visible according to existing logic
       updateVisible();
     };
-    window.addEventListener('analytics-open', openHandler as EventListener);
+    window.addEventListener("analytics-open", openHandler as EventListener);
     // also listen to storage events (other tabs)
     const storageHandler = (e: StorageEvent) => {
-      if (e.key === 'analytics_consent') {
+      if (e.key === "analytics_consent") {
         updateVisible();
       }
     };
-    window.addEventListener('storage', storageHandler);
+    window.addEventListener("storage", storageHandler);
 
     return () => {
-      window.removeEventListener('analytics-consent', handler as EventListener);
-      window.removeEventListener('storage', storageHandler);
-      window.removeEventListener('analytics-open', openHandler as EventListener);
+      window.removeEventListener("analytics-consent", handler as EventListener);
+      window.removeEventListener("storage", storageHandler);
+      window.removeEventListener("analytics-open", openHandler as EventListener);
     };
   }, []);
 
@@ -88,7 +94,7 @@ export default function AnalyticsConsent() {
   if (!visible) return null;
 
   const styleBase: CSSProperties = {
-    position: 'fixed',
+    position: "fixed",
     zIndex: 9999,
     maxWidth: 360,
   };
@@ -106,16 +112,16 @@ export default function AnalyticsConsent() {
     if (left + dlgMaxWidth + margin > winW) {
       left = Math.max(margin, winW - dlgMaxWidth - margin) + window.scrollX;
     }
-    styleBase.left = left + 'px';
+    styleBase.left = left + "px";
 
     // compute top: prefer below anchor, but if it would overflow, place above
     const belowTop = anchorRect.bottom + window.scrollY + 8;
     if (belowTop + estHeight + margin > window.scrollY + winH) {
       // place above
       const aboveTop = anchorRect.top + window.scrollY - estHeight - 8;
-      styleBase.top = Math.max(margin + window.scrollY, aboveTop) + 'px';
+      styleBase.top = Math.max(margin + window.scrollY, aboveTop) + "px";
     } else {
-      styleBase.top = belowTop + 'px';
+      styleBase.top = belowTop + "px";
     }
   } else {
     styleBase.right = 16;
@@ -124,12 +130,20 @@ export default function AnalyticsConsent() {
 
   return (
     <div style={styleBase} className="rounded-md p-4 bg-white shadow-lg border border-gray-200">
-      <div style={{display: 'flex', flexDirection: 'column', gap: 8}}>
-        <div style={{fontSize: 14, color: '#111'}}>Allow anonymous usage analytics?</div>
-        <div style={{fontSize: 12, color: '#444'}}>We collect only anonymous, aggregated usage statistics (no personal data, no user tracking). This helps improve the app and lets the ROOT team gather JSROOT usage metrics. Allow anonymous analytics?</div>
-        <div style={{display: 'flex', gap: 8, justifyContent: 'flex-end'}}>
-          <button onClick={decline} className="px-3 py-1 rounded-md bg-muted/20">Decline</button>
-          <button onClick={accept} className="px-3 py-1 rounded-md bg-primary text-white">Accept</button>
+      <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+        <div style={{ fontSize: 14, color: "#111" }}>Allow anonymous usage analytics?</div>
+        <div style={{ fontSize: 12, color: "#444" }}>
+          We collect only anonymous, aggregated usage statistics (no personal data, no user
+          tracking). This helps improve the app and lets the ROOT team gather JSROOT usage metrics.
+          Allow anonymous analytics?
+        </div>
+        <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
+          <button onClick={decline} className="px-3 py-1 rounded-md bg-muted/20">
+            Decline
+          </button>
+          <button onClick={accept} className="px-3 py-1 rounded-md bg-primary text-white">
+            Accept
+          </button>
         </div>
       </div>
     </div>

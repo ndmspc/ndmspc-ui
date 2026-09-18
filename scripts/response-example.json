@@ -3,12 +3,8 @@
     "Do_you_agree_that_the_data_You_entered_in_this_questionnare_can_be_used_in_anonymized_form_in_publications_of_the_NDMVR_authors": "0",
     "Age": "",
     "Gender": "0",
-    "What_is_Your_relation_to_ROOT": [
-      "0"
-    ],
-    "How_do_you_browseview_ROOT_files": [
-      "0", "1"
-    ],
+    "What_is_Your_relation_to_ROOT": ["0"],
+    "How_do_you_browseview_ROOT_files": ["0", "1"],
     "Your_virtual_reality_experience_with_NDMVR": {
       "I_understood_histogram_visualisation_in_NDMVR": "1",
       "The_display_of_bin_information_is_welldesigned": "1",

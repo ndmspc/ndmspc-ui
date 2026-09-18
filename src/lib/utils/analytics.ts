@@ -39,13 +39,13 @@ export function loadGtag(trackingId?: string) {
     dataLayer.push(arguments);
   }
   w.gtag = gtag;
-  w.gtag('js', new Date());
-  w.gtag('config', id);
+  w.gtag("js", new Date());
+  w.gtag("config", id);
 }
 
 export function isAnalyticsGranted() {
   try {
-    return localStorage.getItem('analytics_consent') === 'granted';
+    return localStorage.getItem("analytics_consent") === "granted";
   } catch {
     return false;
   }
@@ -53,7 +53,7 @@ export function isAnalyticsGranted() {
 
 export function hasAnalyticsConsent() {
   try {
-    return localStorage.getItem('analytics_consent') !== null;
+    return localStorage.getItem("analytics_consent") !== null;
   } catch {
     return false;
   }
@@ -61,9 +61,9 @@ export function hasAnalyticsConsent() {
 
 export function clearAnalyticsConsent() {
   try {
-    localStorage.removeItem('analytics_consent');
+    localStorage.removeItem("analytics_consent");
     try {
-      window.dispatchEvent(new CustomEvent('analytics-consent'));
+      window.dispatchEvent(new CustomEvent("analytics-consent"));
     } catch {
       // ignore
     }
@@ -74,9 +74,9 @@ export function clearAnalyticsConsent() {
 
 export function setAnalyticsConsent(granted: boolean) {
   try {
-    localStorage.setItem('analytics_consent', granted ? 'granted' : 'denied');
+    localStorage.setItem("analytics_consent", granted ? "granted" : "denied");
     try {
-      window.dispatchEvent(new CustomEvent('analytics-consent', { detail: { granted } }));
+      window.dispatchEvent(new CustomEvent("analytics-consent", { detail: { granted } }));
     } catch {
       // ignore if dispatch fails
     }
