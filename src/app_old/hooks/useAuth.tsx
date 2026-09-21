@@ -34,7 +34,17 @@ export interface UserInfo {
   gender?: string;
 }
 
+/**
+ * The Keycloak/OAuth flow is owned by the library's NdmspcAuthService
+ * (src/lib/auth) now. The legacy app must not initialize a second keycloak-js
+ * client: both would share the OAuth redirect URI and fight over the
+ * authorization code. The UI (and its "Guest" state) is kept, but Keycloak is
+ * not initialized from here.
+ */
+const LEGACY_KEYCLOAK_ENABLED = false;
+
 const hasConfig =
+  LEGACY_KEYCLOAK_ENABLED &&
   Boolean(import.meta.env.VITE_KEYCLOAK_URL) &&
   Boolean(import.meta.env.VITE_KEYCLOAK_REALM) &&
   Boolean(import.meta.env.VITE_KEYCLOAK_CLIENT);
@@ -184,6 +194,10 @@ const useAuth = (): AuthTuple => {
   };
 
   const login = async () => {
+    // Keycloak is owned by the library's NdmspcAuthService; this legacy hook is
+    // a no-op while legacy Keycloak is disabled.
+    if (!hasConfig) return;
+
     // Clear previous error
     setErrorMessage(null);
 

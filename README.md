@@ -30,6 +30,81 @@ without Keycloak keep working with no code change. When a server demands
 sign-in and no valid session exists, the UI shows a **Sign in to connect**
 action and starts the Keycloak login flow.
 
+## Library authentication
+
+`@ndmspc/ndmspc-ui` ships a modular authentication layer supporting Keycloak
+(including **brokered** identity providers), **direct OIDC** providers and x509
+client certificates. The parts can be imported independently:
+
+- `NdmspcAuthService` — framework-agnostic service, usable without React via
+  `getState()` / `subscribe()`.
+- `NdmspcAuthProvider` + `useNdmspcAuth()` — React bindings; the hook exposes
+  `options` (the sign-in choices) alongside the state.
+- `NdmspcLogin` — full-page sign-in gate that lists the configured options.
+- `NdmspcUserInfo` — component that renders the current user / sign-in actions.
+- `NdmspcApp` — the Next app shell; pass it an `auth` config to gate it behind
+  `NdmspcLogin`.
+
+The library reads **no** environment variables; the application passes its
+configuration in. Provider setup (Keycloak brokering, direct CERN SSO, Google,
+x509) is documented in [`src/lib/auth/README.md`](src/lib/auth/README.md).
+
+```tsx
+import { NdmspcAuthProvider, NdmspcLogin } from "@ndmspc/ndmspc-ui";
+
+<NdmspcAuthProvider
+  config={{
+    providers: [
+      // Official ndmspc Keycloak. `identityProviders` are IdPs already brokered
+      // in the realm; each becomes an extra button (kc_idp_hint) and still
+      // yields a token issued by this Keycloak.
+      {
+        id: "ndmspc",
+        label: "NDMSPC",
+        kind: "keycloak",
+        url: "http://keycloak.127.0.0.1.sslip.io:8009",
+        realm: "ndmspc-dev",
+        clientId: "ndmspc-dev-client",
+        identityProviders: [
+          { alias: "cern", label: "CERN" },
+          { alias: "google", label: "Google" },
+        ],
+      },
+      // Direct OIDC (e.g. CERN SSO), bypassing the broker. The code→token
+      // exchange happens in the browser, so the client must allow CORS for this
+      // app's origin.
+      {
+        id: "cern",
+        label: "CERN",
+        kind: "oidc",
+        issuer: "https://auth.cern.ch/auth/realms/cern",
+        clientId: "ndmspc-ui",
+      },
+      // x509: an HTTPS endpoint that requires the client certificate.
+      { id: "x509", label: "X.509", kind: "x509", probeUrl: "https://host/api/auth/x509" },
+    ],
+  }}
+>
+  <NdmspcLogin />
+</NdmspcAuthProvider>;
+```
+
+`init()` performs **no** automatic redirect (`keycloak.onLoad` is unset), so the
+user signs in explicitly. Set `keycloak.onLoad` to `"check-sso"` (add
+`silentCheckSsoRedirectUri` to avoid a full redirect) or `"login-required"` to
+opt into automatic SSO. x509 is probed on load only when `x509.autoProbe` is
+set. A direct-OIDC redirect is completed automatically when the browser returns
+with a `?code=` / `?state=` callback — direct providers use the URL **query**
+while Keycloak uses the **fragment**, so the two never interfere.
+
+In this repo the demo derives that config from `.env.local`: `VITE_KEYCLOAK_*`
+plus `VITE_KEYCLOAK_IDPS="cern|CERN,google|Google"` for brokered buttons, direct
+CERN via `VITE_CERN_OIDC_ISSUER` / `VITE_CERN_OIDC_CLIENT` (optional
+`VITE_CERN_OIDC_TOKEN_ENDPOINT` to route the exchange through a proxy), and
+`VITE_X509_PROBE_URL`. The Next view (`NdmspcApp`) is gated behind
+`NdmspcLogin`, and Keycloak in the legacy `src/app_old` app is disabled so only
+one `keycloak-js` client owns the OAuth redirect.
+
 ## Install dependencies
 
 ```bash
