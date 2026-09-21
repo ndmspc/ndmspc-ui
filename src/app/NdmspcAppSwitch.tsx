@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 
 import { cn } from "@/lib/utils";
-import { NdmspcApp } from "@/lib";
+import { NdmspcBootSplash } from "@/lib";
+import NdmspcNextApp from "./NdmspcNextApp";
 import NdmspcNgntAppOld from "@/app_old/components/pages/NdmspcNgntAppOld";
 
 type UiVariant = "classic" | "next";
@@ -44,7 +45,7 @@ export default function NdmspcAppSwitch() {
           <NdmspcNgntAppOld />
         </div>
         <div className={cn("absolute inset-0", variant === "classic" && "hidden")}>
-          <NdmspcApp />
+          <NdmspcNextApp />
         </div>
       </div>
 
@@ -76,6 +77,11 @@ export default function NdmspcAppSwitch() {
           })}
         </div>
       </div>
+
+      {/* App-wide startup overlay; any boot work can drive it via the library's
+          showBootSplash/hideBootSplash (the auth service does, around the
+          sign-in and sign-out redirects). */}
+      <NdmspcBootSplash />
     </>
   );
 }

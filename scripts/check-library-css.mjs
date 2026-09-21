@@ -20,8 +20,9 @@ import { fileURLToPath } from "node:url";
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const cssPath = resolve(root, "dist/ndmspc-ui.css");
 
-// Keep in sync with `src/lib/index.css`. Each check is a substring that must
-// appear in the minified stylesheet.
+// Keep in sync with `src/lib/index.css`. Each check is a substring (or RegExp)
+// that must match the minified stylesheet. Regexes are used where Tailwind may
+// group several selectors into one rule (e.g. `.bg-primary,.bg-primary\/10{…}`).
 const checks = [
   ["Tailwind output", "tailwindcss v"],
   ["preflight", "box-sizing:border-box"],
@@ -29,7 +30,7 @@ const checks = [
   ["dark theme tokens", ".dark{--background:"],
   ["primary token", "--primary:"],
   ["background token", "--background:"],
-  ["utility wired to theme", ".bg-primary{background-color:var(--primary)}"],
+  ["utility wired to theme", /\.bg-primary(?:,[^{}]*)?\{background-color:var\(--primary\)\}/],
   ["opacity-modifier utility", ".bg-muted\\/20{"],
 ];
 
@@ -41,12 +42,15 @@ try {
   process.exit(1);
 }
 
-const missing = checks.filter(([, needle]) => !css.includes(needle));
+const missing = checks.filter(([, matcher]) =>
+  matcher instanceof RegExp ? !matcher.test(css) : !css.includes(matcher),
+);
 
 if (missing.length > 0) {
   console.error(`[check-css] dist/ndmspc-ui.css is missing ${missing.length} expected piece(s):`);
-  for (const [label, needle] of missing) {
-    console.error(`  - ${label}: looked for ${JSON.stringify(needle)}`);
+  for (const [label, matcher] of missing) {
+    const expected = matcher instanceof RegExp ? matcher.source : JSON.stringify(matcher);
+    console.error(`  - ${label}: looked for ${expected}`);
   }
   console.error("[check-css] the published stylesheet would render incorrectly in consuming apps.");
   process.exit(1);
