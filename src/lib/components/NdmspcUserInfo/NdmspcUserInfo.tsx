@@ -23,7 +23,13 @@ export interface NdmspcUserInfoProps {
   showProvider?: boolean;
   /** Show when the access token expires. Defaults to `true`. */
   showTokenExpiry?: boolean;
-  /** Show when the user has to sign in again. Defaults to `true`. */
+  /**
+   * Show when the provider session has to be re-authenticated. Defaults to
+   * `false`: it is not actionable for the user — for a brokered login the session
+   * belongs to the broker (Keycloak), not to the provider they interact with, so
+   * it does not tell them when they will be asked to sign in again. The value is
+   * still in the auth state (`sessionExpiresAt`) for callers that want it.
+   */
   showSession?: boolean;
 }
 
@@ -33,7 +39,7 @@ export default function NdmspcUserInfo({
   showRoles = true,
   showProvider = true,
   showTokenExpiry = true,
-  showSession = true,
+  showSession = false,
 }: NdmspcUserInfoProps) {
   const {
     status,
