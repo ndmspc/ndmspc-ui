@@ -1,6 +1,7 @@
 import type { NdmspcAuthConfig } from "../../auth/types";
 import NdmspcAuthProvider from "../../react/NdmspcAuthProvider";
 import NdmspcLogin from "../NdmspcLogin/NdmspcLogin";
+import NdmspcRooms from "../NdmspcRooms/NdmspcRooms";
 
 export interface NdmspcAppProps {
   /**
@@ -10,14 +11,40 @@ export interface NdmspcAppProps {
    * reads no environment variables.
    */
   auth?: NdmspcAuthConfig;
+  /**
+   * Room router base URL for the room management view (e.g.
+   * `http://localhost:8080`). Defaults to the UI's own origin.
+   */
+  roomsBaseUrl?: string;
+  /** Seconds between automatic room-list refreshes (`0` = manual only). */
+  roomsRefreshSeconds?: number;
+  /**
+   * Identities that may see every room, not only their own (emails or user names), spelled the way
+   * the router's own `NDMSPC_ROOM_ADMINS` spells them. This decides what the view *shows* - the
+   * owner column, whether it is looking at its own rooms - while the router is what enforces it.
+   */
+  roomsAdmins?: string[];
+  /**
+   * The identity the room view acts as while nobody is signed in, so a deployment with no login still
+   * has rooms that belong to someone. The app feeds it `VITE_NDMSPC_ANONYMOUS_USER`. See
+   * `NdmspcRooms.currentUser`.
+   */
+  roomsUser?: string;
 }
 
-export default function NdmspcApp({ auth }: NdmspcAppProps) {
+export default function NdmspcApp({
+  auth,
+  roomsBaseUrl,
+  roomsRefreshSeconds,
+  roomsAdmins,
+}: NdmspcAppProps) {
   const content = (
-    <div className="flex h-full w-full flex-col items-center justify-center gap-1 bg-background text-foreground">
-      <h1 className="text-lg font-semibold tracking-tight">NDMSPC UI</h1>
-      <p className="text-xs text-muted-foreground">Next UI — under construction</p>
-    </div>
+    <NdmspcRooms
+      baseUrl={roomsBaseUrl}
+      refreshSeconds={roomsRefreshSeconds}
+      admins={roomsAdmins}
+      title="NDMSPC Rooms"
+    />
   );
 
   if (!auth) return content;

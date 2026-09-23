@@ -1,9 +1,10 @@
-import { clsx, type ClassValue } from "clsx"
-import { twMerge } from "tailwind-merge"
-
-export function cn(...inputs: ClassValue[]) {
-  return twMerge(clsx(inputs))
-}
+/**
+ * Legacy-app utilities.
+ *
+ * `cn` now lives in the library (`@/lib/utils`) and is re-exported here so there
+ * is a single implementation; the rest is specific to `src/app_old`.
+ */
+export { cn } from "@/lib/utils";
 
 export function parseWebsocketMessage(input: unknown) {
   const rawEnvelope = Array.isArray(input) ? input[0] : input;

@@ -30,8 +30,16 @@ const checks = [
   ["dark theme tokens", ".dark{--background:"],
   ["primary token", "--primary:"],
   ["background token", "--background:"],
+  ["popover token", "--popover:"],
+  ["accent token", "--accent:"],
   ["utility wired to theme", /\.bg-primary(?:,[^{}]*)?\{background-color:var\(--primary\)\}/],
+  ["popover utility wired to theme", /\.bg-popover\{background-color:var\(--popover\)\}/],
   ["opacity-modifier utility", ".bg-muted\\/20{"],
+  // The shadcn (Base UI) primitives animate through the `data-open`/`data-closed`
+  // variants, which come from `shadcn/tailwind.css`, and the animation utilities
+  // themselves from `tw-animate-css`. Missing either makes the dialogs and the
+  // tooltip appear instantly with no transition — no error, just no motion.
+  ["dialog animation utility", ".data-open\\:animate-in"],
 ];
 
 let css;

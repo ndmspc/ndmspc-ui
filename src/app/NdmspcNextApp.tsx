@@ -23,5 +23,30 @@ const AUTH_CONFIG = buildNdmspcAuthConfig({
 });
 
 export default function NdmspcNextApp() {
-  return <NdmspcApp auth={AUTH_CONFIG} />;
+  return (
+    <NdmspcApp
+      auth={AUTH_CONFIG}
+      roomsBaseUrl={import.meta.env.VITE_NDMSPC_ROOM_URL}
+      roomsRefreshSeconds={numberFromEnv(import.meta.env.VITE_NDMSPC_ROOM_REFRESH_SECONDS)}
+      roomsAdmins={listFromEnv(import.meta.env.VITE_NDMSPC_ROOM_ADMINS)}
+      roomsUser={import.meta.env.VITE_NDMSPC_ANONYMOUS_USER}
+    />
+  );
+}
+
+/** Parses an optional numeric env var; `undefined` keeps the library default. */
+function numberFromEnv(value: string | undefined): number | undefined {
+  if (value === undefined || value.trim() === "") return undefined;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : undefined;
+}
+
+/** Parses an optional comma-separated env var; `undefined` keeps the library default. */
+function listFromEnv(value: string | undefined): string[] | undefined {
+  if (value === undefined) return undefined;
+  const entries = value
+    .split(",")
+    .map((entry) => entry.trim())
+    .filter((entry) => entry !== "");
+  return entries.length === 0 ? undefined : entries;
 }
