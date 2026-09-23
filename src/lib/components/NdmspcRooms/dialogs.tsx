@@ -30,22 +30,48 @@ import {
 } from "../ui/dialog";
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select";
+import type { NdmspcRoomProfile } from "../../rooms/types";
+import { profileResources, profilesBySize } from "./format";
 
 export interface CreateRoomDialogProps {
   busy: boolean;
   busyLabel: string;
-  onCreate: (room: string) => void;
+  /**
+   * The pod profiles the deployment offers, by name, with what each one grants; empty (or absent)
+   * when it offers none, and then there is nothing to choose.
+   */
+  profiles?: Record<string, NdmspcRoomProfile>;
+  /** The profile to preselect. */
+  defaultProfile?: string;
+  /** Called with the room id and the profile it should be created at ("" when none was chosen). */
+  onCreate: (room: string, profile: string) => void;
   onClose: () => void;
 }
 
-/** Prompts for a room id and creates it. */
-export function CreateRoomDialog({ busy, busyLabel, onCreate, onClose }: CreateRoomDialogProps) {
+/** Prompts for a room id and a size, and creates it. */
+export function CreateRoomDialog({
+  busy,
+  busyLabel,
+  profiles,
+  defaultProfile,
+  onCreate,
+  onClose,
+}: CreateRoomDialogProps) {
   const [value, setValue] = useState("");
+  const [chosen, setChosen] = useState(defaultProfile ?? "");
   const room = value.trim();
   const canSubmit = room !== "" && !busy;
 
+  // Smallest first: a size list reads as a ramp, not alphabetically.
+  const names = profilesBySize(profiles);
+  // The choice is shown only when there is one to make: a deployment that defines no profiles gets
+  // rooms whatever their own spec declares, and the dialog says nothing about size.
+  const showProfiles = names.length > 0;
+  const profile = showProfiles ? (chosen !== "" ? chosen : (defaultProfile ?? names[0])) : "";
+
   const submit = () => {
-    if (canSubmit) onCreate(room);
+    if (canSubmit) onCreate(room, profile);
   };
 
   return (
@@ -78,6 +104,41 @@ export function CreateRoomDialog({ busy, busyLabel, onCreate, onClose }: CreateR
             disabled={busy}
           />
         </div>
+
+        {showProfiles ? (
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="ndmspc-room-profile">Size</Label>
+            <Select
+              value={profile}
+              onValueChange={(next) => {
+                if (next !== null) setChosen(next);
+              }}
+            >
+              {/* The value *is* the profile's name, so the trigger shows it as it is. */}
+              <SelectTrigger id="ndmspc-room-profile" aria-label="Room size">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {names.map((name) => (
+                  <SelectItem key={name} value={name} label={name}>
+                    {name}
+                    {profileResources(profiles, name) !== "" ? (
+                      <span className="ml-2 text-muted-foreground">
+                        {profileResources(profiles, name)}
+                      </span>
+                    ) : null}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            {/* What the chosen size means, spelled out: the numbers are the point of choosing. */}
+            {profileResources(profiles, profile) !== "" ? (
+              <p className="text-[11px] text-muted-foreground">
+                {profile}: {profileResources(profiles, profile)}
+              </p>
+            ) : null}
+          </div>
+        ) : null}
 
         {busy ? (
           <p className="text-xs text-amber-600">

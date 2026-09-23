@@ -59,15 +59,19 @@ export {
   roomServingWsUrl,
 } from "./rooms";
 export type {
+  NdmspcRoomAccess,
+  NdmspcRoomAccessLevel,
   NdmspcRoomBackup,
   NdmspcRoomBackupEntry,
   NdmspcRoomClientOptions,
   NdmspcRoomClose,
   NdmspcRoomCode,
+  NdmspcRoomEntry,
   NdmspcRoomInfo,
   NdmspcRoomList,
   NdmspcRoomOpen,
   NdmspcRoomPhase,
+  NdmspcRoomResources,
   NdmspcRoomRestoreEntry,
   NdmspcRoomRestoreResult,
   NdmspcRoomServiceOptions,
@@ -80,6 +84,61 @@ export type { NdmspcRoomsApi } from "./react";
 export { useOptionalNdmspcAuth } from "./react";
 export { NdmspcRooms } from "./components/NdmspcRooms";
 export type { NdmspcRoomsProps } from "./components/NdmspcRooms";
+
+// Single room: one NDMSPC room's API + websocket, its MCP tool list and the
+// component that ties them together. `rooms/` above drives the room *router*
+// (many rooms); `room/` drives one room.
+export { NdmspcWsClient, NdmspcWsRequestError } from "./room";
+export { NdmspcRoomSession } from "./room";
+export type { NdmspcRoomSessionOptions, NdmspcRoomSnapshot } from "./room";
+export { defaultHandlers, roomApiBase, roomMcpUrl, roomWsUrl } from "./room";
+export type {
+  NdmspcClientSample,
+  NdmspcHandlerContext,
+  NdmspcLogEntry,
+  NdmspcMessageHandler,
+  NdmspcRoomUrlOptions,
+  NdmspcServerStats,
+  NdmspcWsClientInfo,
+  NdmspcWsClientOptions,
+  NdmspcWsError,
+  NdmspcWsFrame,
+  NdmspcWsPhase,
+  NdmspcWsReply,
+  NdmspcWsRequestOptions,
+  NdmspcWsState,
+} from "./room";
+export { NdmspcMcpClient, NdmspcMcpError } from "./mcp";
+export type { NdmspcMcpClientOptions, NdmspcMcpTool, NdmspcMcpToolResult } from "./mcp";
+export { useNdmspcRoom } from "./react";
+export type { NdmspcRoomApi, UseNdmspcRoomOptions } from "./react";
+export { NDMSPC_ROOM_DEFAULT_API_URL, NdmspcRoom, RoomMessageLog } from "./components/NdmspcRoom";
+export type { NdmspcRoomProps, RoomMessageLogProps } from "./components/NdmspcRoom";
+
+// Tool panels: the room's MCP tools either as one flat list (`NdmspcMcpTools`)
+// or grouped by name prefix behind a group picker (`NdmspcGroupTools`). Each is
+// self-contained — give it an `apiUrl` and it opens its own connection — or hand
+// it a room's session (`session=`) to share the room's one websocket. `mode`
+// picks the transport: `"ws"` (default) or `"http"` (the MCP endpoint).
+export { NdmspcGroupTools, NdmspcMcpTools } from "./components/NdmspcTools";
+export type {
+  NdmspcGroupToolsProps,
+  NdmspcMcpToolsProps,
+  NdmspcToolsBaseProps,
+} from "./components/NdmspcTools";
+export { NdmspcMcpToolsStore, UNGROUPED_LABEL, groupTools, splitToolName } from "./tools";
+export type {
+  NdmspcMcpToolsSnapshot,
+  NdmspcMcpToolsStoreOptions,
+  NdmspcToolEntry,
+  NdmspcToolGroup,
+  NdmspcToolsMode,
+  NdmspcToolsSource,
+  NdmspcToolsStatus,
+  NdmspcToolsView,
+} from "./tools";
+export { useHttpTools, useOwnedRoomTools, useProvidedRoomTools } from "./react";
+export type { NdmspcToolsApi, UseHttpToolsOptions } from "./react";
 
 // Boot splash: an app-wide startup overlay driven by a small store, so any boot
 // work — the auth redirect round-trip among others — can cover the viewport.

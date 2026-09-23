@@ -8,15 +8,23 @@
  * {@link NdmspcRoomError} for a failure, so callers work with payloads.
  */
 import type {
+  NdmspcProfileFit,
+  NdmspcProfileFits,
+  NdmspcResourceAmounts,
+  NdmspcResourceSide,
   NdmspcRoomAccess,
   NdmspcRoomBackup,
   NdmspcRoomBackupEntry,
+  NdmspcRoomCapacity,
   NdmspcRoomClientOptions,
   NdmspcRoomClose,
   NdmspcRoomInfo,
+  NdmspcRoomLastError,
   NdmspcRoomList,
   NdmspcRoomOpen,
   NdmspcRoomPhase,
+  NdmspcRoomProfile,
+  NdmspcRoomResources,
   NdmspcRoomRestoreEntry,
   NdmspcRoomRestoreResult,
   NdmspcRoomState,
@@ -97,6 +105,9 @@ export class NdmspcRoomClient {
       ttl: asNumber(payload["ttl"]),
       // Absent means the router did not say - an older one - which is not the same as "no".
       admin: payload["admin"] === undefined ? undefined : payload["admin"] === true,
+      // The sizes this deployment offers, when it offers any: what the create dialog lists.
+      profiles: toRoomProfiles(payload["profiles"]),
+      defaultProfile: asString(payload["defaultProfile"]) || undefined,
     };
   }
 
@@ -107,13 +118,51 @@ export class NdmspcRoomClient {
    * answers at once with `state: "preparing"`, so the UI stays responsive and can
    * create several rooms one after another — the same behaviour as the TUI.
    */
-  async open(room: string, options: { wait?: boolean } = {}): Promise<NdmspcRoomOpen> {
+  async open(
+    room: string,
+    options: { wait?: boolean; profile?: string } = {},
+  ): Promise<NdmspcRoomOpen> {
     const payload = await this.callTool("room_open", {
       method: "POST",
       room,
       wait: options.wait ?? false,
+      // Only sent when asked for: without it the router keeps the profile the room already has, and
+      // a room that has none takes the deployment's default.
+      ...(options.profile === undefined || options.profile === ""
+        ? {}
+        : { profile: options.profile }),
     });
     return toRoomOpen(payload, room);
+  }
+
+  /**
+   * Reports what the cluster has for rooms, what they and everything else reserve, and what is left.
+   *
+   * These are the scheduler's own numbers, not live usage: what a room's containers request, which is
+   * what decides whether the next room can start.
+   */
+  async capacity(): Promise<NdmspcRoomCapacity> {
+    const payload = await this.callTool("room_capacity", { method: "GET" });
+    return toCapacity(payload);
+  }
+
+  /**
+   * The session a room would be restored from: exactly what `room/backup` stores for it - the file,
+   * the navigator, the drill-down - or `null` when it has stored none.
+   *
+   * `room/backup` is the router's reader for that snapshot (its own `room/state` endpoint is internal
+   * and not reachable over MCP), so this reads the document the Backup button produces and picks this
+   * room out of it: what the pane shows is literally what a backup would write.
+   */
+  async session(room: string): Promise<unknown | null> {
+    const payload = await this.callTool("room_backup", { method: "GET" });
+    for (const entry of asArray(payload["rooms"])) {
+      const record = asRecord(entry);
+      if (asString(record["room"]) !== room) continue;
+      const snapshot = record["snapshot"];
+      return snapshot === undefined || snapshot === null ? null : snapshot;
+    }
+    return null; // the router does not track it: there is nothing to restore it from
   }
 
   /** Reports a room's state, revision and creation phase. */
@@ -279,6 +328,153 @@ function toRoomAccess(value: unknown): NdmspcRoomAccess | undefined {
   return { rw, ro };
 }
 
+/** The profiles a `room_list` reported, keeping the resources each one declares. */
+function toRoomProfiles(value: unknown): Record<string, NdmspcRoomProfile> | undefined {
+  const object = asRecord(value);
+  const names = Object.keys(object);
+  if (names.length === 0) return undefined;
+
+  const profiles: Record<string, NdmspcRoomProfile> = {};
+  for (const name of names) {
+    const resources = toRoomResources(asRecord(object[name])["resources"]);
+    profiles[name] = resources === undefined ? {} : { resources };
+  }
+  return profiles;
+}
+
+/** The amounts a payload reports, or `undefined` when it reports none. */
+function toAmounts(value: unknown): NdmspcResourceAmounts | undefined {
+  const object = asRecord(value);
+  if (Object.keys(object).length === 0) return undefined;
+  return { cpuMillis: asNumber(object["cpuMillis"]), memBytes: asNumber(object["memBytes"]) };
+}
+
+/** What the cluster has for rooms, and what they cost - tolerating the parts the router could not read. */
+function toCapacity(value: unknown): NdmspcRoomCapacity {
+  const object = asRecord(value);
+  const capacity: NdmspcRoomCapacity = { complete: object["complete"] === true };
+
+  if (object["nodes"] !== undefined) capacity.nodes = asNumber(object["nodes"]);
+  const allocatable = toAmounts(object["allocatable"]);
+  if (allocatable !== undefined) capacity.allocatable = allocatable;
+  const requests = toAmounts(object["requests"]);
+  if (requests !== undefined) capacity.requests = requests;
+  const limits = toAmounts(object["limits"]);
+  if (limits !== undefined) capacity.limits = limits;
+  const free = toAmounts(object["free"]);
+  if (free !== undefined) capacity.free = free;
+
+  // The groups carry both sides of what their pods declare; the totals above are the cluster's.
+  const other = toSides(object["other"]);
+  if (other !== undefined) capacity.other = other;
+  const rooms = toSides(object["rooms"]);
+  if (rooms !== undefined) {
+    capacity.rooms = { ...rooms, count: asNumber(asRecord(object["rooms"])["count"]) };
+  }
+
+  const perNode = asArray(object["perNode"]);
+  if (perNode.length > 0) {
+    capacity.perNode = perNode.map((entry) => {
+      const node = asRecord(entry);
+      const empty = { cpuMillis: 0, memBytes: 0 };
+      return {
+        name: asString(node["name"]),
+        allocatable: toAmounts(node["allocatable"]) ?? empty,
+        requests: toAmounts(node["requests"]) ?? empty,
+        free: toAmounts(node["free"]) ?? empty,
+      };
+    });
+  }
+
+  const fits = toFits(object["fits"]);
+  if (fits !== undefined) capacity.fits = fits;
+
+  return capacity;
+}
+
+/** One fit per profile, as the router reports it. */
+function toFitMap(value: unknown): Record<string, NdmspcProfileFit> | undefined {
+  const object = asRecord(value);
+  const names = Object.keys(object);
+  if (names.length === 0) return undefined;
+
+  const fits: Record<string, NdmspcProfileFit> = {};
+  for (const name of names) {
+    const fit = asRecord(object[name]);
+    fits[name] = {
+      count: asNumber(fit["count"]),
+      limitedBy: fit["limitedBy"] === "memory" ? "memory" : "cpu",
+    };
+  }
+  return fits;
+}
+
+/**
+ * The fits `room/capacity` reports: how many more rooms of each profile fit. Per side when the router
+ * says so (`{requests, limits}`), and — for a router that predates that — one map, which both sides
+ * then read rather than the panel going blank.
+ */
+function toFits(value: unknown): NdmspcProfileFits | undefined {
+  const object = asRecord(value);
+  if (Object.keys(object).length === 0) return undefined;
+
+  const requests = toFitMap(object["requests"]);
+  const limits = toFitMap(object["limits"]);
+  if (requests !== undefined || limits !== undefined) return { requests, limits };
+
+  const single = toFitMap(object);
+  return single === undefined ? undefined : { requests: single, limits: single };
+}
+
+/** The two sides of a group's declaration, or `undefined` when it declared neither. */
+function toSides(value: unknown): NdmspcResourceSide | undefined {
+  const object = asRecord(value);
+  const requests = toAmounts(object["requests"]);
+  const limits = toAmounts(object["limits"]);
+  if (requests === undefined && limits === undefined) return undefined;
+  return {
+    ...(requests === undefined ? {} : { requests }),
+    ...(limits === undefined ? {} : { limits }),
+  };
+}
+
+/** Why a room's container last died, or `undefined` for a room that has never died. */
+function toRoomLastError(value: unknown): NdmspcRoomLastError | undefined {
+  const object = asRecord(value);
+  const reason = asString(object["reason"]);
+  if (reason === "") return undefined;
+
+  return {
+    reason,
+    exitCode: asNumber(object["exitCode"]),
+    at: asNumber(object["at"]),
+    restarts: asNumber(object["restarts"]),
+    message: asString(object["message"]),
+  };
+}
+
+/** The `requests`/`limits` a room's Service declares; `undefined` when it declares none. */
+function toRoomResources(value: unknown): NdmspcRoomResources | undefined {
+  const object = asRecord(value);
+  const requests = toResourceValues(object["requests"]);
+  const limits = toResourceValues(object["limits"]);
+  if (requests === undefined && limits === undefined) return undefined;
+
+  const resources: NdmspcRoomResources = {};
+  if (requests !== undefined) resources.requests = requests;
+  if (limits !== undefined) resources.limits = limits;
+  return resources;
+}
+
+/** One side of a declaration (`requests` or `limits`): what it names, as Kubernetes spells it. */
+function toResourceValues(value: unknown): { cpu?: string; memory?: string } | undefined {
+  const object = asRecord(value);
+  const cpu = asString(object["cpu"]);
+  const memory = asString(object["memory"]);
+  if (cpu === "" && memory === "") return undefined;
+  return { ...(cpu === "" ? {} : { cpu }), ...(memory === "" ? {} : { memory }) };
+}
+
 function toRoomInfo(value: unknown): NdmspcRoomInfo {
   const object = asRecord(value);
   const replicas = asNumber(object["replicas"]);
@@ -301,6 +497,12 @@ function toRoomInfo(value: unknown): NdmspcRoomInfo {
     access: toRoomAccess(object["access"]),
     // Same for the owner, which the view shows for the rooms of others.
     owner: asString(object["owner"]),
+    // And the profile, which says what size the room was created at.
+    profile: asString(object["profile"]),
+    // And what that size allows, so a view can show the numbers rather than only the name.
+    resources: toRoomResources(object["resources"]),
+    // And why it died last, if it did: the one thing the room itself can no longer report.
+    lastError: toRoomLastError(object["lastError"]),
   };
 }
 
@@ -314,6 +516,9 @@ function toRoomStatus(value: Record<string, unknown>, room: string): NdmspcRoomS
     exists: value["exists"] === true,
     access: toRoomAccess(value["access"]),
     owner: asString(value["owner"]),
+    profile: asString(value["profile"]),
+    resources: toRoomResources(value["resources"]),
+    lastError: toRoomLastError(value["lastError"]),
   } as NdmspcRoomStatus;
 }
 
@@ -324,6 +529,8 @@ function toRoomOpen(value: Record<string, unknown>, room: string): NdmspcRoomOpe
     name: asString(value["name"]),
     access: toRoomAccess(value["access"]),
     owner: asString(value["owner"]),
+    // A room opened again carries what its predecessor died of, when the router still knows.
+    lastError: toRoomLastError(value["lastError"]),
     // Absent means the router did not say, which is not the same as "it already existed".
     created: value["created"] === undefined ? undefined : value["created"] === true,
   } as NdmspcRoomOpen;

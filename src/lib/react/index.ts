@@ -5,3 +5,7 @@ export type { NdmspcAuthApi } from "./useNdmspcAuth";
 export { useOptionalNdmspcAuth } from "./useOptionalNdmspcAuth";
 export { useNdmspcRooms } from "./useNdmspcRooms";
 export type { NdmspcRoomsApi } from "./useNdmspcRooms";
+export { useNdmspcRoom } from "./useNdmspcRoom";
+export type { NdmspcRoomApi, UseNdmspcRoomOptions } from "./useNdmspcRoom";
+export { useHttpTools, useOwnedRoomTools, useProvidedRoomTools } from "./useNdmspcTools";
+export type { NdmspcToolsApi, UseHttpToolsOptions } from "./useNdmspcTools";

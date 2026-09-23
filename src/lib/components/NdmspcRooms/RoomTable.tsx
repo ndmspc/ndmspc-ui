@@ -4,11 +4,11 @@
  * Presentational: rows are clickable and reflect the router's state, including
  * the creation phases a room goes through while the router prepares it.
  */
-import { Loader2 } from "lucide-react";
+import { AlertTriangle, Loader2 } from "lucide-react";
 
 import type { NdmspcRoomInfo } from "../../rooms/types";
 import { cn } from "../../utils";
-import { formatAge } from "./format";
+import { formatAge, formatExpiry, resourcesLabel, resourcesTitle } from "./format";
 
 export interface RoomTableProps {
   rooms: NdmspcRoomInfo[];
@@ -20,6 +20,8 @@ export interface RoomTableProps {
    * that are not theirs, so a view of one's own rooms leaves the column out.
    */
   showOwner?: boolean;
+  /** The router's idle TTL in seconds (`0` = rooms are kept indefinitely), for the expiry tooltip. */
+  ttl?: number;
 }
 
 export default function RoomTable({
@@ -28,10 +30,9 @@ export default function RoomTable({
   now,
   onSelect,
   showOwner = false,
+  ttl = 0,
 }: RoomTableProps) {
-  const columns = showOwner
-    ? "grid-cols-[1.3fr_1.3fr_1fr_0.5fr_0.8fr]"
-    : "grid-cols-[1.7fr_1.1fr_0.5fr_0.9fr]";
+  const columns = columnTemplate(showOwner);
   return (
     <div className="flex min-h-0 w-full flex-col">
       <div
@@ -44,7 +45,13 @@ export default function RoomTable({
         {showOwner ? <span>Owner</span> : null}
         <span>State</span>
         <span>Pods</span>
-        <span>Seen</span>
+        <span title="The pod profile the room was created at">Profile</span>
+        <span title="The most the room's containers may use: their limits">Resources max</span>
+        {/* When the idle sweep takes a room is what a user acts on; how long ago the router was last
+            asked about it is the tooltip. */}
+        <span title="When the idle sweep takes the room, unless something asks about it again">
+          Expires
+        </span>
       </div>
       <div className="min-h-0 flex-1 overflow-auto">
         {rooms.length === 0 ? (
@@ -57,6 +64,7 @@ export default function RoomTable({
               key={room.name || room.room}
               room={room}
               now={now}
+              ttl={ttl}
               selected={index === selected}
               showOwner={showOwner}
               onClick={() => onSelect(index)}
@@ -68,15 +76,29 @@ export default function RoomTable({
   );
 }
 
+/**
+ * The grid the header and every row share: one track per column, in the order
+ * they render — room, [owner], state, pods, profile, resources, seen. Kept in one
+ * place because a track that only one of the two knows about shifts every cell
+ * after it.
+ */
+function columnTemplate(showOwner: boolean): string {
+  return showOwner
+    ? "grid-cols-[1.3fr_1.2fr_1fr_0.4fr_0.6fr_1fr_0.6fr]"
+    : "grid-cols-[1.7fr_1.1fr_0.4fr_0.6fr_1fr_0.7fr]";
+}
+
 function RoomRow({
   room,
   now,
+  ttl,
   selected,
   showOwner,
   onClick,
 }: {
   room: NdmspcRoomInfo;
   now: number;
+  ttl: number;
   selected: boolean;
   showOwner: boolean;
   onClick: () => void;
@@ -90,9 +112,7 @@ function RoomRow({
       onClick={onClick}
       className={cn(
         "grid w-full items-center gap-2 px-3 py-1.5 text-left text-xs transition-colors",
-        showOwner
-          ? "grid-cols-[1.3fr_1.3fr_1fr_0.5fr_0.8fr]"
-          : "grid-cols-[1.7fr_1.1fr_0.5fr_0.9fr]",
+        columnTemplate(showOwner),
         selected ? "bg-accent text-accent-foreground" : "hover:bg-muted/60",
       )}
     >
@@ -104,7 +124,7 @@ function RoomRow({
           {room.owner ? room.owner : "-"}
         </span>
       ) : null}
-      <RoomState room={room} />
+      <RoomState room={room} now={now} />
       <span
         className={cn(
           "tabular-nums",
@@ -113,12 +133,60 @@ function RoomRow({
       >
         {room.preparing ? "–" : room.replicas}
       </span>
-      <span className="tabular-nums text-muted-foreground">{formatAge(seenAt, now)}</span>
+      {/* The size the room was created at. A deployment that offers no profiles says nothing rather
+          than leaving the cell looking truncated, and the column stays for the one that does. */}
+      <span
+        className="truncate text-muted-foreground"
+        title={
+          room.profile !== undefined && room.profile !== "" ? resourcesTitle(room.resources) : ""
+        }
+      >
+        {room.profile !== undefined && room.profile !== "" ? room.profile : "–"}
+      </span>
+      {/* What the room may use, from its Service: known while it is scaled to
+          zero too, which is when the number matters most. */}
+      <span className="truncate text-muted-foreground" title={resourcesTitle(room.resources)}>
+        {resourcesLabel(room.resources)}
+      </span>
+      {/* When the router sweeps it, unless something asks about it again. A room being created is
+          never swept, so that cell keeps saying how long its creation has been running. */}
+      <span
+        className={cn("truncate", room.preparing ? "text-muted-foreground" : "text-foreground")}
+        title={room.preparing ? "creating" : `last seen ${formatAge(room.lastSeen, now)}`}
+      >
+        {room.preparing ? formatAge(seenAt, now) : formatExpiry(room.lastSeen, ttl, now)}
+      </span>
     </button>
   );
 }
 
-function RoomState({ room }: { room: NdmspcRoomInfo }) {
+/**
+ * A room's state, and why its container last died when it did: a room the kernel killed is worth
+ * telling apart from one that merely went idle, and the state column is where a user looks. The
+ * marker rides inside this cell — the grid has no track of its own for it, and a cell only a row
+ * knows about would shift every cell after it.
+ */
+function RoomState({ room, now }: { room: NdmspcRoomInfo; now: number }) {
+  return (
+    <span className="inline-flex items-center gap-1">
+      <StateOf room={room} />
+      {room.lastError !== undefined ? (
+        <span className="text-destructive" title={lastErrorTitle(room, now)}>
+          <AlertTriangle className="h-3 w-3" />
+        </span>
+      ) : null}
+    </span>
+  );
+}
+
+/** What a killed room's marker says: the router's sentence, and how long ago it happened. */
+function lastErrorTitle(room: NdmspcRoomInfo, now: number): string {
+  const noted = room.lastError;
+  if (noted === undefined) return "";
+  return noted.at > 0 ? `${noted.message} (${formatAge(noted.at, now)})` : noted.message;
+}
+
+function StateOf({ room }: { room: NdmspcRoomInfo }) {
   if (room.preparing) {
     return (
       <span className="inline-flex items-center gap-1 text-amber-600">
@@ -128,10 +196,15 @@ function RoomState({ room }: { room: NdmspcRoomInfo }) {
     );
   }
   if (room.error !== "" || room.state === "failed") {
-    // The scheduler refusing the pod is worth naming: "failed" hides the cause.
+    // Both causes are worth naming: "failed" hides the scheduler refusing the pod as well as a
+    // container that keeps dying, and the second one is a room that needs a bigger profile.
     return (
       <span className="text-destructive">
-        {room.code === "no_capacity" ? "no capacity" : "failed"}
+        {room.code === "no_capacity"
+          ? "no capacity"
+          : room.code === "container_error"
+            ? "killed"
+            : "failed"}
       </span>
     );
   }

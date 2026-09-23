@@ -1,0 +1,446 @@
+/**
+ * NDMSPC UI — `NdmspcRoom`.
+ *
+ * A single NDMSPC room: point it at a room's `/api` URL and it opens the
+ * websocket, reports the connection, lists the room's MCP tools and lets the
+ * user pick one and invoke it (over the websocket). Incoming websocket messages
+ * are dispatched through a handler registry — the generic ones (welcome,
+ * heartbeat, clients) are built in, and a tool that needs its own handling
+ * contributes a handler through `handlers`.
+ *
+ * The tool panel itself is `NdmspcGroupTools` (grouped by name prefix, the
+ * default) or `NdmspcMcpTools` (a flat list) — see `toolsView`. Both are handed
+ * this room's session, so the panel and the toolbar read one connection.
+ *
+ * It can be mounted on its own (`<NdmspcRoom apiUrl="…" />`) or inside
+ * `NdmspcAuthProvider`, where the bearer token is supplied automatically.
+ */
+import {
+  ArrowLeft,
+  Eye,
+  Loader2,
+  PenLine,
+  Plug,
+  RefreshCw,
+  ScrollText,
+  Server,
+  Unplug,
+} from "lucide-react";
+import { useState } from "react";
+
+import { useNdmspcRoom } from "../../react/useNdmspcRoom";
+import { useOptionalNdmspcAuth } from "../../react/useOptionalNdmspcAuth";
+import type { NdmspcMessageHandler, NdmspcWsPhase } from "../../room";
+import type { NdmspcRoomAccess, NdmspcRoomAccessLevel } from "../../rooms/types";
+import { roomUrlWithToken } from "../../rooms/url";
+import type { NdmspcToolsView } from "../../tools";
+import { cn } from "../../utils";
+import { NdmspcGroupTools, NdmspcMcpTools } from "../NdmspcTools";
+import { Button } from "../ui/button";
+import { Input } from "../ui/input";
+import { TooltipProvider } from "../ui/tooltip";
+import RoomInfoPanel from "./RoomInfoPanel";
+import RoomMessageLog from "./RoomMessageLog";
+
+/** Default `/api` endpoint, matching `ndmspc-server`'s own default port. */
+export const NDMSPC_ROOM_DEFAULT_API_URL = "http://localhost:8080/api";
+
+export interface NdmspcRoomProps {
+  /** Room API base URL, e.g. `http://localhost:8080/api`. */
+  apiUrl?: string;
+  /** Explicit websocket URL; derived from `apiUrl` when omitted. */
+  wsUrl?: string;
+  /** Room id (`?room=<id>`), for a server fronted by the room router. */
+  room?: string;
+  /** Room access token (`?token=<hex>`), for a room that enforces one. */
+  token?: string;
+  /** Supplies the `Authorization` header; defaults to the auth context. */
+  getAuthHeaders?: () => Record<string, string>;
+  /** Extra websocket message handlers, tried before the built-in ones. */
+  handlers?: NdmspcMessageHandler[];
+  /**
+   * Which tool panel the room shows: `"group"` (`NdmspcGroupTools`, tools
+   * picked by name-prefix group) or `"mcp"` (`NdmspcMcpTools`, one flat list).
+   * Defaults to `"group"`.
+   */
+  toolsView?: NdmspcToolsView;
+  /**
+   * Whether to open the websocket as soon as the room is rendered. Defaults to
+   * `true`; `false` leaves the first connect to the user's `Connect`, which the
+   * URL field stays editable until.
+   */
+  autoConnect?: boolean;
+  /**
+   * The level the room was entered at, when it came from the room list: `"rw"`
+   * (read-write) or `"ro"` (read-only). Shown beside the title. Omitted for a
+   * room that enforces nothing, which has no levels to tell apart.
+   */
+  accessLevel?: NdmspcRoomAccessLevel;
+  /**
+   * Both tokens that open the room, when it enforces access. Given them, the room
+   * switches levels from its toolbar — reopening itself with the other token, and
+   * reconnecting if it was connected. Without them, `accessLevel` is only a label.
+   * Defaults to `"rw"` when no `accessLevel` says where to start.
+   */
+  access?: NdmspcRoomAccess;
+  /**
+   * Whether to show the `/api` URL field. Defaults to `true`. A caller that has
+   * already chosen the room — the room list hands over its id, name and level —
+   * turns it off: there is nothing left to point anywhere, and the field would
+   * only offer to connect somewhere else.
+   */
+  showUrl?: boolean;
+  /**
+   * Returns to wherever the room was entered from (e.g. the room list). When
+   * given, a "Back" button is shown in the toolbar.
+   */
+  onExit?: () => void;
+  /** Heading shown in the toolbar. Defaults to `"Room"`. */
+  title?: string;
+  className?: string;
+}
+
+export default function NdmspcRoom({
+  apiUrl = NDMSPC_ROOM_DEFAULT_API_URL,
+  wsUrl,
+  room,
+  token,
+  getAuthHeaders,
+  handlers,
+  toolsView = "group",
+  autoConnect = true,
+  accessLevel,
+  access,
+  showUrl = true,
+  onExit,
+  title = "Room",
+  className,
+}: NdmspcRoomProps) {
+  const auth = useOptionalNdmspcAuth();
+  const bearerToken = auth?.token ?? null;
+  const authHeaders = getAuthHeaders ?? auth?.getAuthHeaders;
+  const onSignIn = auth !== null ? () => void auth.login() : undefined;
+  const [draftUrl, setDraftUrl] = useState(apiUrl);
+  const [activeUrl, setActiveUrl] = useState(apiUrl);
+  /** Which floating window is open; they share one overlay and never stack. */
+  const [panel, setPanel] = useState<"none" | "info" | "logs">("none");
+  /**
+   * Whether the socket should be open: the initial `autoConnect`, plus every time
+   * the user asks for one. A URL applied while connected carries the wish into
+   * the rebuilt session, so it reconnects instead of sitting idle.
+   */
+  const [wantConnected, setWantConnected] = useState(autoConnect);
+  /** The level the session is at; it only moves when both tokens are known. */
+  const [level, setLevel] = useState<NdmspcRoomAccessLevel>(accessLevel ?? "rw");
+
+  // A read-only link may not list the room's tools at all: `tools/list` is a POST,
+  // and the room refuses those. The session says so instead of being refused.
+  const readOnly = level === "ro";
+  const room$ = useNdmspcRoom({
+    apiUrl: activeUrl,
+    autoConnect: wantConnected,
+    readOnly,
+    wsUrl,
+    room,
+    token,
+    bearerToken,
+    getAuthHeaders: authHeaders,
+    handlers,
+  });
+
+  const { connected, messages } = room$;
+
+  // A live connection, or one being established: the toolbar shows `Disconnect`
+  // and the URL field is locked, so it can only be changed once disconnected.
+  const connectionActive =
+    connected || room$.phase === "connecting" || room$.phase === "authenticating";
+
+  const applyUrl = () => {
+    const next = draftUrl.trim();
+    setWantConnected(true);
+    if (next === activeUrl) room$.connect();
+    else setActiveUrl(next);
+  };
+
+  const disconnect = () => {
+    setWantConnected(false);
+    room$.disconnect();
+  };
+
+  /**
+   * Moves the session to the other level: the room is opened with that level's
+   * token, so switching is opening it again with the other one. A live connection
+   * follows the switch (the session is rebuilt for the new URL) and a parked one
+   * stays parked.
+   */
+  const switchLevel = (next: NdmspcRoomAccessLevel) => {
+    if (access === undefined || next === level) return;
+    setLevel(next);
+    const nextUrl = roomUrlWithToken(activeUrl, access[next]);
+    setDraftUrl(nextUrl);
+    setActiveUrl(nextUrl);
+  };
+
+  return (
+    <TooltipProvider delay={300}>
+      <div
+        className={cn(
+          "relative flex h-full w-full flex-col overflow-hidden bg-background text-foreground",
+          className,
+        )}
+        role="region"
+        aria-label={title}
+      >
+        <header className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-border px-3 py-2">
+          {onExit ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={onExit}
+              title="Back to the room list"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Back</span>
+            </Button>
+          ) : null}
+          <h1 className="flex items-center gap-1.5 text-sm font-semibold">
+            <Server className="h-4 w-4 text-primary" />
+            {title}
+          </h1>
+          {access !== undefined || accessLevel !== undefined ? (
+            <LevelControl level={level} onChange={access === undefined ? undefined : switchLevel} />
+          ) : null}
+          {/* The connection state sits on the right and is the info panel's opener; the
+              details it used to spell out (endpoint, user, clients, heartbeat) are in the
+              panel itself. */}
+          <div className="ml-auto">
+            <StatusChip
+              phase={room$.phase}
+              clients={room$.clients}
+              onClick={() => setPanel((open) => (open === "info" ? "none" : "info"))}
+            />
+          </div>
+        </header>
+
+        <div className="flex items-center gap-2 border-b border-border px-3 py-2">
+          {showUrl ? (
+            <Input
+              value={draftUrl}
+              disabled={connectionActive}
+              onChange={(event) => setDraftUrl(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") applyUrl();
+              }}
+              placeholder={NDMSPC_ROOM_DEFAULT_API_URL}
+              aria-label="Room API URL"
+              className="max-w-md"
+            />
+          ) : null}
+          {connectionActive ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={disconnect}
+              title="Disconnect"
+            >
+              <Unplug className="h-3.5 w-3.5" />
+              Disconnect
+            </Button>
+          ) : (
+            <Button type="button" size="sm" onClick={applyUrl} title="Connect">
+              <Plug className="h-3.5 w-3.5" />
+              Connect
+            </Button>
+          )}
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => setPanel((open) => (open === "logs" ? "none" : "logs"))}
+            title="Show the websocket messages"
+            aria-pressed={panel === "logs"}
+          >
+            <ScrollText className="h-3.5 w-3.5" />
+            Logs
+          </Button>
+          {/* A read-only link has no list to refresh, so the button is not offered. */}
+          {readOnly ? null : (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={!connected || room$.toolsLoading}
+              onClick={() => void room$.refreshTools()}
+              title="Refresh the tool list"
+            >
+              {room$.toolsLoading ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <RefreshCw className="h-3.5 w-3.5" />
+              )}
+              Tools
+            </Button>
+          )}
+          {room$.error !== null ? (
+            <span className="truncate text-[11px] text-destructive" title={room$.error.message}>
+              {room$.error.message}
+              {room$.error.code !== "" ? ` (${room$.error.code})` : ""}
+            </span>
+          ) : null}
+        </div>
+
+        {/* The tools live in their own component; handing it this room's session
+            keeps both the panel and the toolbar's refresh on one connection, so
+            the panel shows no refresh button of its own. */}
+        {toolsView === "group" ? (
+          <NdmspcGroupTools apiUrl={activeUrl} session={room$.session} title="Tools" />
+        ) : (
+          <NdmspcMcpTools apiUrl={activeUrl} session={room$.session} title="Tools" />
+        )}
+
+        {/* The info floats over the view; the log is a modal dialog with its own backdrop. */}
+        {panel === "info" ? (
+          <>
+            <div
+              className="absolute inset-0 z-30"
+              onClick={() => setPanel("none")}
+              aria-hidden="true"
+            />
+            <RoomInfoPanel
+              room={room$}
+              apiUrl={activeUrl}
+              onSignIn={onSignIn}
+              onClose={() => setPanel("none")}
+            />
+          </>
+        ) : null}
+        {panel === "logs" ? (
+          <RoomMessageLog messages={messages} onClose={() => setPanel("none")} />
+        ) : null}
+      </div>
+    </TooltipProvider>
+  );
+}
+
+/** How each level reads: its icon, its short label and what it means. */
+const LEVELS: Record<NdmspcRoomAccessLevel, { Icon: typeof Eye; label: string; title: string }> = {
+  rw: {
+    Icon: PenLine,
+    label: "RW",
+    title: "Read-write session: this link may change the room.",
+  },
+  ro: {
+    Icon: Eye,
+    label: "RO",
+    title: "Read-only session: this link may not change the room.",
+  },
+};
+
+/**
+ * The level the session is at — read-write, or read-only. With an `onChange` it
+ * is a switch between the two (the room handed over both tokens); without one it
+ * only says which level the room was entered at.
+ */
+function LevelControl({
+  level,
+  onChange,
+}: {
+  level: NdmspcRoomAccessLevel;
+  onChange?: (next: NdmspcRoomAccessLevel) => void;
+}) {
+  if (onChange === undefined) {
+    const { Icon, label, title } = LEVELS[level];
+    return (
+      <span
+        className="inline-flex shrink-0 items-center gap-1 rounded-md border border-border/40 bg-muted/40 px-2 py-0.5 text-[11px] text-muted-foreground"
+        title={title}
+      >
+        <Icon className="h-3 w-3" />
+        {label}
+      </span>
+    );
+  }
+
+  return (
+    <div className="flex shrink-0 items-center gap-1" role="group" aria-label="Room access level">
+      {(["rw", "ro"] as const).map((option) => {
+        const { Icon, label, title } = LEVELS[option];
+        return (
+          <Button
+            key={option}
+            type="button"
+            size="sm"
+            variant={level === option ? "default" : "outline"}
+            aria-pressed={level === option}
+            onClick={() => onChange(option)}
+            title={title}
+          >
+            <Icon className="h-3.5 w-3.5" />
+            {label}
+          </Button>
+        );
+      })}
+    </div>
+  );
+}
+
+/**
+ * The connection state as a chip, doubling as the info panel's opener (as the
+ * legacy header's status did): dot, label and, when connected, the client count.
+ */
+function StatusChip({
+  phase,
+  clients,
+  onClick,
+}: {
+  phase: NdmspcWsPhase;
+  clients: number | null;
+  onClick: () => void;
+}) {
+  const ready = phase === "ready";
+  const busy = phase === "connecting" || phase === "authenticating";
+  const label = busy
+    ? phase
+    : ready
+      ? "connected"
+      : phase === "auth_error"
+        ? "sign-in required"
+        : "disconnected";
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      title="Server info"
+      aria-label="Server info"
+      className={cn(
+        "inline-flex items-center gap-1 rounded-md border border-border/40 bg-muted/40 px-2 py-0.5 text-[11px] transition-colors hover:bg-muted/60",
+        ready
+          ? "text-emerald-600"
+          : phase === "auth_error"
+            ? "text-destructive"
+            : "text-muted-foreground",
+      )}
+    >
+      <span
+        className={cn(
+          "h-2 w-2 rounded-full",
+          ready
+            ? "bg-emerald-500"
+            : busy
+              ? "bg-amber-500"
+              : phase === "auth_error"
+                ? "bg-destructive"
+                : "bg-muted-foreground",
+        )}
+      />
+      {label}
+      {ready && clients !== null ? (
+        <span className="ml-1 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-emerald-500/15 px-1 text-[9px] font-bold text-emerald-600">
+          {clients}
+        </span>
+      ) : null}
+    </button>
+  );
+}

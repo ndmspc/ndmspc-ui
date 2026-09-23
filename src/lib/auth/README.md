@@ -228,7 +228,8 @@ const auth = buildNdmspcAuthConfig({
 });
 ```
 
-`src/app/NdmspcAppSwitch.tsx` uses exactly that with `.env.local`:
+`src/app/services.ts` uses exactly that with `.env.local` (one `NdmspcAuthService` built from
+it is shared by every view in `src/app/ServiceViews.tsx`):
 
 | Variable                         | Provider                                         |
 | -------------------------------- | ------------------------------------------------ |

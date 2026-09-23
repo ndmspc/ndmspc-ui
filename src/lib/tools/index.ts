@@ -1,0 +1,19 @@
+/**
+ * NDMSPC UI — tool core barrel.
+ *
+ * What the tool panels (`NdmspcMcpTools`, `NdmspcGroupTools`) are built on:
+ * the shared types, the group/action name rule and the HTTP MCP tools store.
+ * Framework-agnostic.
+ */
+export { UNGROUPED_LABEL, groupTools, splitToolName } from "./grouping";
+export { NdmspcMcpToolsStore } from "./NdmspcMcpToolsStore";
+export type { NdmspcMcpToolsSnapshot, NdmspcMcpToolsStoreOptions } from "./NdmspcMcpToolsStore";
+export { defaultArguments, formatToolResult, messageOf } from "./schema";
+export type {
+  NdmspcToolEntry,
+  NdmspcToolGroup,
+  NdmspcToolsMode,
+  NdmspcToolsSource,
+  NdmspcToolsStatus,
+  NdmspcToolsView,
+} from "./types";

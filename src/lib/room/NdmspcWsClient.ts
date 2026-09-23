@@ -1,0 +1,526 @@
+/**
+ * NDMSPC UI — single-room websocket client.
+ *
+ * Owns one connection to an NDMSPC room: it opens the socket, runs the
+ * first-frame authentication handshake (`ndmspc/http/server/NWsHandler.h`),
+ * reports connection info (phase, heartbeat, clients), sends `WS_DATA`
+ * requests and resolves their `ngnt_reply`, and dispatches inbound frames to a
+ * handler registry.
+ *
+ * Framework-agnostic: usable without React via `getState()` / `subscribe()`.
+ * React binds to it through `useNdmspcRoom`.
+ */
+import { randomUUID } from "../compatibility/cryptoCompatibility";
+import { defaultHandlers } from "./handlers";
+import type {
+  NdmspcHandlerContext,
+  NdmspcLogEntry,
+  NdmspcMessageHandler,
+  NdmspcWsClientOptions,
+  NdmspcWsFrame,
+  NdmspcWsPhase,
+  NdmspcWsReply,
+  NdmspcWsRequestOptions,
+  NdmspcWsState,
+} from "./types";
+
+/** How long to wait for an anonymous `welcome` before assuming auth is required. */
+const CONNECTED_GRACE_MS = 2_500;
+const DEFAULT_AUTH_TIMEOUT_MS = 10_000;
+const DEFAULT_REQUEST_TIMEOUT_MS = 15_000;
+const DEFAULT_MAX_LOG_ENTRIES = 200;
+/** Cap on one logged frame's text, so a big payload cannot flood the log. */
+const MAX_LOG_TEXT = 20_000;
+
+/** Events an anonymous server sends right after the socket opens. */
+const ANONYMOUS_EVENTS = new Set(["welcome", "heartbeat", "clients"]);
+
+/** A request/reply failure (transport, timeout, or a `_404_` reply). */
+export class NdmspcWsRequestError extends Error {
+  /** Stable code, when one applies (`not_found`, …). */
+  readonly code: string;
+
+  constructor(message: string, code = "") {
+    super(message);
+    this.name = "NdmspcWsRequestError";
+    this.code = code;
+  }
+}
+
+interface PendingRequest {
+  resolve: (reply: NdmspcWsReply) => void;
+  reject: (error: Error) => void;
+  timer: ReturnType<typeof setTimeout>;
+}
+
+export class NdmspcWsClient {
+  private readonly wsUrl: string;
+  private readonly endpoint: string;
+  private readonly authTimeoutMs: number;
+  private readonly maxLogEntries: number;
+  private getToken: () => string | null;
+  private handlers: NdmspcMessageHandler[];
+
+  private socket: WebSocket | null = null;
+  private snapshot: NdmspcWsState;
+  private readonly listeners = new Set<() => void>();
+  private readonly pending = new Map<string, PendingRequest>();
+  private graceTimer: ReturnType<typeof setTimeout> | null = null;
+  private ackTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Token of the last `authenticate`, so a re-auth with the same one is skipped. */
+  private attemptToken: string | null = null;
+  /**
+   * Whether a connection is wanted: set by `connect()`, cleared by
+   * `disconnect()`. Only a wanted socket is re-opened when a token arrives, so a
+   * session told not to connect — or one the user disconnected — is not brought
+   * back up by the next token refresh.
+   */
+  private wanted = false;
+
+  constructor(options: NdmspcWsClientOptions) {
+    this.wsUrl = options.wsUrl;
+    this.endpoint = displayEndpoint(options.wsUrl);
+    this.getToken = options.getToken ?? (() => null);
+    this.authTimeoutMs = options.authTimeoutMs ?? DEFAULT_AUTH_TIMEOUT_MS;
+    this.maxLogEntries = options.maxLogEntries ?? DEFAULT_MAX_LOG_ENTRIES;
+    this.handlers = [...(options.handlers ?? []), ...defaultHandlers()];
+    this.snapshot = Object.freeze({ ...INITIAL_STATE, endpoint: this.endpoint });
+  }
+
+  /** The websocket URL in use (for display). */
+  get url(): string {
+    return this.wsUrl;
+  }
+
+  /** Stable snapshot for `useSyncExternalStore` and manual subscription. */
+  getState = (): NdmspcWsState => this.snapshot;
+
+  /** Subscribes to state changes; returns an unsubscribe function. */
+  subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  };
+
+  /** Replaces the token provider, e.g. when the signed-in user changes. */
+  setTokenProvider = (provider: (() => string | null) | undefined): void => {
+    this.getToken = provider ?? (() => null);
+  };
+
+  /** Replaces the caller-supplied handlers (built-ins always follow them). */
+  setHandlers = (handlers: NdmspcMessageHandler[] | undefined): void => {
+    this.handlers = [...(handlers ?? []), ...defaultHandlers()];
+  };
+
+  /** Opens the socket (idempotent while connecting or connected). */
+  connect = (): void => {
+    this.wanted = true;
+    if (this.isOpen() || this.socket?.readyState === WebSocket.CONNECTING) return;
+    this.clearTimers();
+    this.attemptToken = null;
+    this.setPhase("connecting", {
+      authEnabled: null,
+      username: "",
+      error: null,
+    });
+    this.logEntry("info", "connect", `connecting to ${this.endpoint}`);
+
+    let socket: WebSocket;
+    try {
+      socket = new WebSocket(this.wsUrl);
+    } catch (error) {
+      this.fail("connect", messageOf(error));
+      return;
+    }
+    this.socket = socket;
+    socket.onopen = () => this.onOpen();
+    socket.onmessage = (event) => this.onMessage(event.data);
+    socket.onerror = () => this.onError();
+    socket.onclose = () => this.onClose();
+  };
+
+  /** Closes the socket and drops every in-flight request. */
+  disconnect = (): void => {
+    this.wanted = false;
+    this.clearTimers();
+    this.attemptToken = null;
+    const socket = this.socket;
+    this.socket = null;
+    if (socket) {
+      socket.onopen = null;
+      socket.onmessage = null;
+      socket.onerror = null;
+      socket.onclose = null;
+      try {
+        socket.close();
+      } catch {
+        // Already closing: nothing to do.
+      }
+    }
+    this.rejectPending("Disconnected");
+    this.logEntry("info", "disconnect", "disconnected");
+    this.setPhase("idle", { authEnabled: this.snapshot.authEnabled, username: "", error: null });
+  };
+
+  /** Closes the socket and drops all listeners (a later `connect()` still works). */
+  dispose = (): void => {
+    this.disconnect();
+    this.listeners.clear();
+  };
+
+  /**
+   * Re-runs the authentication handshake with the current (or given) token — used
+   * when the auth service refreshes it, or when a sign-in follows an auth error.
+   */
+  reauthenticate = (token?: string): void => {
+    const next = (token ?? this.currentToken()).trim();
+    if (next === "") return;
+    if (this.snapshot.phase === "ready" && this.attemptToken === next) return;
+    if (this.isOpen()) {
+      this.authenticate(next);
+      return;
+    }
+    // Reconnecting here is only right for a connection that was asked for: a
+    // manual disconnect, or a session that never connected, must stay down.
+    if (this.wanted) this.connect();
+  };
+
+  /** Sends a raw frame; returns whether it was handed to the socket. */
+  send = (frame: Record<string, unknown>): boolean => {
+    const ok = this.sendRaw(frame);
+    if (ok) this.logEntry("out", "frame", summarize(frame));
+    return ok;
+  };
+
+  /**
+   * Sends a `WS_DATA` request and resolves with the matching `ngnt_reply`.
+   *
+   * @throws {NdmspcWsRequestError} when not connected/ready, or on timeout.
+   */
+  request = <T = unknown>(options: NdmspcWsRequestOptions): Promise<NdmspcWsReply<T>> => {
+    const { method = "POST", path, query, payload, headers } = options;
+    if (!this.isOpen()) {
+      return Promise.reject(new NdmspcWsRequestError(`Not connected to ${this.endpoint}`));
+    }
+    if (this.snapshot.phase !== "ready") {
+      return Promise.reject(
+        new NdmspcWsRequestError(
+          this.snapshot.error?.message ?? "The connection is not ready",
+          this.snapshot.error?.code,
+        ),
+      );
+    }
+
+    const timeoutMs = options.timeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
+    const requestId = randomUUID();
+    return new Promise<NdmspcWsReply<T>>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pending.delete(requestId);
+        reject(new NdmspcWsRequestError(`No reply for ${method} ${path} within ${timeoutMs} ms`));
+      }, timeoutMs);
+
+      this.pending.set(requestId, {
+        resolve: resolve as (reply: NdmspcWsReply) => void,
+        reject,
+        timer,
+      });
+
+      const frame: Record<string, unknown> = { requestId, method, path };
+      if (query !== undefined) frame["query"] = query;
+      if (payload !== undefined) frame["payload"] = payload;
+      if (headers !== undefined) frame["headers"] = headers;
+
+      if (!this.sendRaw(frame)) {
+        clearTimeout(timer);
+        this.pending.delete(requestId);
+        reject(new NdmspcWsRequestError(`Cannot send ${method} ${path}`));
+        return;
+      }
+      this.logEntry("out", "request", `${method} ${path}`);
+    });
+  };
+
+  // -------------------------------------------------------------------------
+  // Socket events
+  // -------------------------------------------------------------------------
+
+  private onOpen(): void {
+    this.clearTimers();
+    this.setPhase("connecting", { authEnabled: null, username: "", error: null });
+    // An anonymous server welcomes us at once; an auth-enabled one stays silent,
+    // so the grace period is what tells the two apart without an HTTP probe.
+    this.graceTimer = setTimeout(() => {
+      this.graceTimer = null;
+      this.afterGrace();
+    }, CONNECTED_GRACE_MS);
+  }
+
+  private afterGrace(): void {
+    if (this.snapshot.phase !== "connecting") return;
+    const token = this.currentToken();
+    if (token !== "") {
+      this.authenticate(token);
+      return;
+    }
+    this.setPhase("auth_error", {
+      authEnabled: true,
+      error: {
+        code: "authentication_required",
+        message: "This server requires sign-in. Sign in to connect.",
+        retryable: true,
+      },
+    });
+  }
+
+  private onMessage(data: unknown): void {
+    if (typeof data !== "string" || data === "") return;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(data);
+    } catch {
+      this.logEntry("in", "raw", data);
+      return;
+    }
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return;
+    const raw = parsed as Record<string, unknown>;
+
+    const event = typeof raw["event"] === "string" ? raw["event"] : "";
+    const requestId = typeof raw["requestId"] === "string" ? raw["requestId"] : null;
+    const contentType = typeof raw["contentType"] === "string" ? raw["contentType"] : "";
+    const frame: NdmspcWsFrame = { event, requestId, contentType, payload: raw["payload"], raw };
+
+    this.logEntry("in", event || "frame", summarize(raw));
+
+    // Authentication transitions are the client's own, before dispatch.
+    if (event === "authenticated") {
+      this.clearTimers();
+      const payload = objectOf(frame.payload);
+      const username = typeof payload["username"] === "string" ? payload["username"] : "";
+      this.setPhase("ready", {
+        authEnabled: true,
+        error: null,
+        ...(username === "" ? {} : { username }),
+      });
+    } else if (event === "authentication_error") {
+      this.clearTimers();
+      const payload = objectOf(frame.payload);
+      this.setPhase("auth_error", {
+        authEnabled: true,
+        error: {
+          code: typeof payload["code"] === "string" ? payload["code"] : "unknown",
+          message:
+            typeof payload["message"] === "string" ? payload["message"] : "Authentication failed",
+          retryable: payload["retryable"] === true,
+        },
+      });
+    } else if (event !== "" && ANONYMOUS_EVENTS.has(event) && this.snapshot.phase !== "ready") {
+      // A welcome/heartbeat/clients before `ready` means the server has no auth.
+      this.clearTimers();
+      this.setPhase("ready", { authEnabled: false, error: null });
+    }
+
+    if (event === "ngnt_reply") this.settle(requestId, frame);
+
+    this.dispatch(frame);
+  }
+
+  private onError(): void {
+    this.logEntry("error", "error", "websocket error");
+    const phase = this.snapshot.phase;
+    if (phase === "ready" || phase === "idle" || phase === "auth_error") return;
+    this.setPhase("auth_error", {
+      error: { code: "unknown", message: "WebSocket error.", retryable: false },
+    });
+  }
+
+  private onClose(): void {
+    this.clearTimers();
+    this.socket = null;
+    this.rejectPending("Connection closed");
+    this.logEntry("info", "close", "connection closed");
+    // An authentication failure stays on screen; a plain close goes idle.
+    if (this.snapshot.phase === "auth_error") return;
+    this.setPhase("idle", { username: "" });
+  }
+
+  // -------------------------------------------------------------------------
+  // Internals
+  // -------------------------------------------------------------------------
+
+  private authenticate(token: string): void {
+    if (!this.isOpen()) return;
+    this.clearTimers();
+    // A second authenticate with a different token is the token-refresh path the
+    // server documents; the first one is the initial handshake.
+    const refreshing = this.attemptToken !== null && this.attemptToken !== token;
+    this.attemptToken = token;
+    // Keep a live connection in `ready` (don't flicker to `authenticating` on a refresh).
+    if (this.snapshot.phase !== "ready") {
+      this.setPhase("authenticating", { authEnabled: true, error: null });
+    }
+    this.logEntry("out", "authenticate", refreshing ? "token refreshed" : "token sent");
+    this.ackTimer = setTimeout(() => {
+      this.ackTimer = null;
+      if (this.snapshot.phase === "authenticating") {
+        this.setPhase("auth_error", {
+          error: {
+            code: "authentication_timeout",
+            message: "Authentication timed out.",
+            retryable: true,
+          },
+        });
+      }
+    }, this.authTimeoutMs);
+    this.sendRaw({ event: "authenticate", token });
+  }
+
+  private settle(requestId: string | null, frame: NdmspcWsFrame): void {
+    if (requestId === null) return;
+    const entry = this.pending.get(requestId);
+    if (entry === undefined) return;
+    clearTimeout(entry.timer);
+    this.pending.delete(requestId);
+    // The server echoes `_404_` as the content type when the handler set 404.
+    if (frame.contentType === "_404_") {
+      entry.reject(new NdmspcWsRequestError("The room answered 404 for that request", "not_found"));
+      return;
+    }
+    entry.resolve({ payload: frame.payload, contentType: frame.contentType });
+  }
+
+  private dispatch(frame: NdmspcWsFrame): void {
+    const ctx: NdmspcHandlerContext = {
+      state: this.snapshot,
+      patch: (patch) => this.setState(patch),
+      log: (entry: NdmspcLogEntry) => this.appendLog(entry),
+    };
+    for (const handler of this.handlers) {
+      if (!handler.match(frame)) continue;
+      try {
+        handler.handle(frame, ctx);
+      } catch (error) {
+        this.logEntry("error", handler.name, messageOf(error));
+      }
+      return;
+    }
+  }
+
+  private rejectPending(message: string): void {
+    for (const [id, entry] of this.pending) {
+      clearTimeout(entry.timer);
+      entry.reject(new NdmspcWsRequestError(message));
+      this.pending.delete(id);
+    }
+  }
+
+  private currentToken(): string {
+    try {
+      return (this.getToken() ?? "").trim();
+    } catch {
+      return "";
+    }
+  }
+
+  private isOpen(): boolean {
+    return this.socket !== null && this.socket.readyState === WebSocket.OPEN;
+  }
+
+  private sendRaw(frame: Record<string, unknown>): boolean {
+    if (!this.isOpen()) return false;
+    try {
+      this.socket!.send(JSON.stringify(frame));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  private clearTimers(): void {
+    if (this.graceTimer !== null) {
+      clearTimeout(this.graceTimer);
+      this.graceTimer = null;
+    }
+    if (this.ackTimer !== null) {
+      clearTimeout(this.ackTimer);
+      this.ackTimer = null;
+    }
+  }
+
+  private fail(event: string, message: string): void {
+    this.logEntry("error", event, message);
+    this.setPhase("auth_error", {
+      error: { code: "unknown", message, retryable: true },
+    });
+  }
+
+  private appendLog = (entry: NdmspcLogEntry): void => {
+    const messages = [...this.snapshot.messages, entry];
+    const overflow = messages.length - this.maxLogEntries;
+    if (overflow > 0) messages.splice(0, overflow);
+    this.setState({ messages });
+  };
+
+  private logEntry = (kind: NdmspcLogEntry["kind"], event: string, text: string): void => {
+    this.appendLog({ at: Date.now(), kind, event, text });
+  };
+
+  private setPhase(phase: NdmspcWsPhase, patch: Partial<NdmspcWsState> = {}): void {
+    this.setState({ ...patch, phase });
+  }
+
+  private setState(patch: Partial<NdmspcWsState>): void {
+    const next = { ...this.snapshot, ...patch };
+    if (patch.phase !== undefined) next.connected = patch.phase === "ready";
+    this.snapshot = Object.freeze(next);
+    for (const listener of this.listeners) listener();
+  }
+}
+
+const INITIAL_STATE: NdmspcWsState = {
+  phase: "idle",
+  authEnabled: null,
+  username: "",
+  connected: false,
+  endpoint: "",
+  lastHeartbeat: null,
+  heartbeat: null,
+  clients: null,
+  clientList: [],
+  clientHistory: [],
+  selfId: null,
+  serverStartedAt: null,
+  error: null,
+  messages: [],
+};
+
+/** `host/path` of a websocket URL, for a compact display. */
+function displayEndpoint(wsUrl: string): string {
+  try {
+    const parsed = new URL(wsUrl, globalThis.location?.origin ?? "http://localhost");
+    return `${parsed.host}${parsed.pathname}`;
+  } catch {
+    return wsUrl;
+  }
+}
+
+function objectOf(value: unknown): Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
+}
+
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : "Unknown error";
+}
+
+/** Compact JSON for the message log, truncated so one big frame cannot flood it. */
+function summarize(value: unknown): string {
+  let text: string;
+  try {
+    text = JSON.stringify(value) ?? String(value);
+  } catch {
+    text = String(value);
+  }
+  return text.length > MAX_LOG_TEXT ? `${text.slice(0, MAX_LOG_TEXT)}…` : text;
+}

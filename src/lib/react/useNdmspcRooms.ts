@@ -26,7 +26,12 @@ export interface NdmspcRoomsApi extends NdmspcRoomStateSnapshot {
   /** Automatic refresh interval in seconds (`0` = manual only). */
   refreshIntervalSeconds: number;
   refresh: () => Promise<void>;
-  open: (room: string) => Promise<void>;
+  /** Ensures a room, optionally at one of the deployment's pod profiles. */
+  open: (room: string, profile?: string) => Promise<void>;
+  /** Reads the cluster's capacity (what the rooms cost, and what is left) into the snapshot. */
+  refreshCapacity: () => Promise<void>;
+  /** Reads one room's session - what a backup would store for it - into the snapshot. */
+  readSession: (room: string) => Promise<void>;
   status: (room: string) => Promise<void>;
   close: (room: string) => Promise<void>;
   backup: () => Promise<NdmspcRoomBackup | null>;
@@ -74,6 +79,8 @@ export function useNdmspcRooms(options: NdmspcRoomServiceOptions): NdmspcRoomsAp
     refreshIntervalSeconds: service.refreshIntervalSeconds,
     refresh: service.refresh,
     open: service.open,
+    refreshCapacity: service.refreshCapacity,
+    readSession: service.readSession,
     status: service.status,
     close: service.close,
     backup: service.backup,

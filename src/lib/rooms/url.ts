@@ -40,6 +40,27 @@ function withToken(url: string, token?: string): string {
 }
 
 /**
+ * A room URL opened at another level: its access token is replaced — added, to a
+ * URL that carries none — and everything else is left as it was.
+ *
+ * A room URL carries the token of the level it was handed out for, so switching
+ * between a room's read-write and read-only links is this same URL with the other
+ * token. A relative URL stays relative, as it does everywhere else here.
+ */
+export function roomUrlWithToken(url: string, token: string): string {
+  if (url.trim() === "") return url;
+  const absolute = /^[a-z][a-z0-9+.-]*:\/\//i.test(url);
+  let parsed: URL;
+  try {
+    parsed = new URL(url, globalThis.location?.origin ?? "http://localhost");
+  } catch {
+    return url;
+  }
+  parsed.searchParams.set(ROOM_ACCESS_PARAM, token);
+  return absolute ? parsed.toString() : `${parsed.pathname}${parsed.search}`;
+}
+
+/**
  * The room's API endpoint: what an API client points at to talk to the room.
  */
 export function roomServingUrl(url: string, roomId: string, token?: string): string {
