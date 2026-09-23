@@ -1,6 +1,119 @@
 /**
  * NDMSPC UI — formatting helpers for the room views.
  */
+import type { NdmspcRoomProfile, NdmspcRoomResources } from "../../rooms/types";
+
+/** The ceiling a room declares: its limits, or else the requests. The rooms table shows these. */
+function declared(resources: NdmspcRoomResources | undefined): {
+  cpu?: string;
+  memory?: string;
+} {
+  if (resources === undefined) return {};
+  const requests = resources.requests ?? {};
+  const limits = resources.limits ?? {};
+  // The limit is the most the room may reach, which is the cell's question; a room that declares
+  // only requests still reads as what it is guaranteed.
+  return { cpu: limits.cpu ?? requests.cpu, memory: limits.memory ?? requests.memory };
+}
+
+/** A room's declared ceiling as one compact cell (`2 · 2Gi`); `–` when it declares none. */
+export function resourcesLabel(resources: NdmspcRoomResources | undefined): string {
+  const { cpu, memory } = declared(resources);
+  const parts = [cpu, memory].filter(
+    (value): value is string => value !== undefined && value !== "",
+  );
+  return parts.length === 0 ? "–" : parts.join(" · ");
+}
+
+/**
+ * One resource as the range a room may use for it (`500m → 2`), or the single
+ * value a room declares on one side only; `–` when it declares none.
+ */
+export function resourceRange(
+  resources: NdmspcRoomResources | undefined,
+  name: "cpu" | "memory",
+): string {
+  const request = resources?.requests?.[name];
+  const limit = resources?.limits?.[name];
+  if (request !== undefined && limit !== undefined) return `${request} → ${limit}`;
+  if (request !== undefined) return `${request} (requested)`;
+  if (limit !== undefined) return `≤ ${limit}`;
+  return "–";
+}
+
+/**
+ * The same resources in full, for a tooltip: each one as the range it may use
+ * (`cpu 500m → 2`), or the single value a room declares on one side only.
+ */
+export function resourcesTitle(resources: NdmspcRoomResources | undefined): string {
+  if (resources === undefined) return "";
+  return (["cpu", "memory"] as const)
+    .map((name) => ({ name, value: resourceRange(resources, name) }))
+    .filter(({ value }) => value !== "–")
+    .map(({ name, value }) => `${name} ${value}`)
+    .join("\n");
+}
+
+/**
+ * A profile's numbers as `requests / limits` (`250m · 256Mi / 1 · 1Gi`), with only the sides it
+ * declares. Empty for a profile that declares none, so a caller can leave the line out.
+ */
+export function profileResources(
+  profiles: Record<string, NdmspcRoomProfile> | undefined,
+  name: string,
+): string {
+  const resources = profiles?.[name]?.resources;
+  if (resources === undefined) return "";
+
+  const side = (values?: { cpu?: string; memory?: string }): string =>
+    [values?.cpu, values?.memory]
+      .filter((value): value is string => value !== undefined && value !== "")
+      .join(" · ");
+
+  const requests = side(resources.requests);
+  const limits = side(resources.limits);
+  if (requests === "" && limits === "") return "";
+  if (requests !== "" && limits !== "") return `${requests} / ${limits}`;
+  return requests !== "" ? `${requests} requested` : `up to ${limits}`;
+}
+
+/** A Kubernetes CPU quantity in milli-cores, for ordering sizes: `250m` → 250, `1` → 1000. */
+export function cpuMillis(quantity: string): number {
+  const value = Number.parseFloat(quantity);
+  if (!Number.isFinite(value)) return 0;
+  return quantity.trim().endsWith("m") ? value : value * 1000;
+}
+
+/**
+ * The profiles a deployment offers, smallest CPU first.
+ *
+ * The router answers with an object, and JSON objects come back alphabetically (`large` before
+ * `small`), which is the opposite of how a user reads sizes. Ties fall back to memory and then to the
+ * name, so the order is always the same for the same deployment.
+ */
+export function profilesBySize(profiles: Record<string, NdmspcRoomProfile> | undefined): string[] {
+  if (profiles === undefined) return [];
+  return Object.keys(profiles).sort((left, right) => {
+    const byCpu = profileCpu(profiles, left) - profileCpu(profiles, right);
+    if (byCpu !== 0) return byCpu;
+    const byMemory = profileMemory(profiles, left) - profileMemory(profiles, right);
+    if (byMemory !== 0) return byMemory;
+    return left.localeCompare(right);
+  });
+}
+
+function profileCpu(profiles: Record<string, NdmspcRoomProfile>, name: string): number {
+  return cpuMillis(profiles[name]?.resources?.requests?.cpu ?? "");
+}
+
+function profileMemory(profiles: Record<string, NdmspcRoomProfile>, name: string): number {
+  const memory = profiles[name]?.resources?.requests?.memory ?? "";
+  const value = Number.parseFloat(memory);
+  if (!Number.isFinite(value)) return 0;
+  const unit = memory.trim().slice(-2);
+  const scale: Record<string, number> = { Ki: 1024, Mi: 1024 ** 2, Gi: 1024 ** 3, Ti: 1024 ** 4 };
+  return unit in scale ? value * scale[unit] : value;
+}
 
 /**
  * Renders an epoch-seconds timestamp as a short age (`12s ago`, `3m ago`),
@@ -14,6 +127,52 @@ export function formatAge(epochSeconds: number, nowMs: number): string {
   if (age < 3600) return `${Math.floor(age / 60)}m ago`;
   if (age < 86400) return `${Math.floor(age / 3600)}h ago`;
   return `${Math.floor(age / 86400)}d ago`;
+}
+
+/**
+ * How long a room has left before the router sweeps it, as a phrase that follows "expires":
+ * `in 42m`, `now`, `not swept`, `unknown`.
+ *
+ * The router's `lastSeen` moves whenever it is asked about the room (an open, or a status of the room
+ * someone is looking at), and its sweep deletes a room whose `lastSeen` is older than the idle TTL —
+ * so this reads "expires …, unless something asks about it again". A countdown rather than a
+ * timestamp: it says whether anything needs doing, and the browser's clock is not the cluster's.
+ */
+export function formatExpiry(lastSeen: number, ttlSeconds: number, nowMs: number): string {
+  if (ttlSeconds <= 0) return "not swept"; // this deployment keeps rooms until they are closed
+  if (lastSeen <= 0) return "unknown"; // never stamped: a room still being created
+  const remaining = lastSeen + ttlSeconds - Math.floor(nowMs / 1000);
+  return remaining <= 0 ? "now" : `in ${formatSeconds(remaining)}`;
+}
+
+/**
+ * The instant a room's idle TTL runs out, or 0 when there is none to compute (no sweep, or a room the
+ * router has never stamped).
+ */
+export function expiryTime(lastSeen: number, ttlSeconds: number): number {
+  return ttlSeconds > 0 && lastSeen > 0 ? lastSeen + ttlSeconds : 0;
+}
+
+/**
+ * The local wall-clock time of an instant, as `16:40:00`.
+ *
+ * Built from the parts rather than `toLocaleTimeString`, so it is the same 24-hour shape whatever the
+ * browser's locale is — and the seconds are there because a countdown the user is watching (or an
+ * expiry that has just passed) is checked against a clock that shows them.
+ */
+export function formatClock(epochSeconds: number): string {
+  const at = new Date(epochSeconds * 1000);
+  const pad = (value: number): string => String(value).padStart(2, "0");
+  return `${pad(at.getHours())}:${pad(at.getMinutes())}:${pad(at.getSeconds())}`;
+}
+
+/** A duration in words: `45s`, `12m`, `1h 5m`, `2d 3h`. */
+function formatSeconds(seconds: number): string {
+  if (seconds < 60) return `${seconds}s`;
+  if (seconds < 3600) return `${Math.floor(seconds / 60)}m`;
+  if (seconds < 86400)
+    return `${Math.floor(seconds / 3600)}h ${Math.floor((seconds % 3600) / 60)}m`;
+  return `${Math.floor(seconds / 86400)}d ${Math.floor((seconds % 86400) / 3600)}h`;
 }
 
 /** Copies text to the clipboard; returns `false` when the API is unavailable. */

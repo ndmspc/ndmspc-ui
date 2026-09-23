@@ -35,6 +35,81 @@ export interface NdmspcRoomAccess {
   ro: string;
 }
 
+/**
+ * Which of a room's two links a session was opened with: one may do anything in the room (`rw`), the
+ * other may only read it (`ro`).
+ */
+export type NdmspcRoomAccessLevel = "rw" | "ro";
+
+/**
+ * The container resources a room's Service declares, as Kubernetes spells them (`500m`, `2`, `512Mi`).
+ *
+ * What the room is *allowed*, not what it is using: the values come from the room skeleton the router
+ * stamped onto the Service, so they are known even when the room is scaled to zero — and they are what
+ * a room profile would set.
+ */
+export interface NdmspcRoomResources {
+  /** What the room is guaranteed; the scheduler places a pod against these. */
+  requests?: {
+    cpu?: string;
+    memory?: string;
+  };
+  /** The ceiling the room may reach. */
+  limits?: {
+    cpu?: string;
+    memory?: string;
+  };
+}
+
+/**
+ * One pod profile a deployment offers, as the room skeleton declares it.
+ *
+ * Profiles are named sets of container resources (`small`, `medium`, `large` in the shipped
+ * skeleton, but the names are the deployment's): a room is created at one, and keeps it.
+ */
+export interface NdmspcRoomProfile {
+  /** What a room created at this profile may use; absent when the profile declares none. */
+  resources?: NdmspcRoomResources;
+}
+
+/**
+ * Why a room's container last died, as the router read it off the pod.
+ *
+ * A room that runs out of memory is killed by the kernel, so it never says anything itself: this is
+ * the only account of it. The router keeps it on the room's Service, because the pod that carried it
+ * goes away when the room scales to zero.
+ */
+export interface NdmspcRoomLastError {
+  /** The container's own reason, e.g. `OOMKilled`, `Error`, `Evicted`. */
+  reason: string;
+  /** The code it exited with (137 is a kill, usually out of memory). */
+  exitCode: number;
+  /** Epoch seconds it terminated (0 when the cluster did not say). */
+  at: number;
+  /** How many times the container had been restarted by then. */
+  restarts: number;
+  /** The router's sentence: what happened, in the room's own terms. */
+  message: string;
+}
+
+/** What a room list knows about a room a caller is entering. */
+export interface NdmspcRoomEntry {
+  /** Client-chosen room id (the `?room=` value), e.g. `test`. */
+  id: string;
+  /** Kubernetes resource name, e.g. `ndmspc-room-test`. */
+  name: string;
+  /**
+   * The level of the link being entered — `rw` or `ro` — or `null` for a room the router gave no
+   * tokens to, which enforces nothing and has no levels to choose between.
+   */
+  level: NdmspcRoomAccessLevel | null;
+  /**
+   * Both tokens that open the room, when it enforces access. Handed over so the session can switch
+   * between the levels; a caller that only wants to open the link it chose can ignore it.
+   */
+  access?: NdmspcRoomAccess;
+}
+
 /** One room as returned by `room_list` (and embedded in `room_open`). */
 export interface NdmspcRoomInfo {
   /** Kubernetes resource name, e.g. `ndmspc-room-test`. */
@@ -65,6 +140,12 @@ export interface NdmspcRoomInfo {
   startedAt: number;
   /** The tokens that open the room; absent for a room that enforces nothing. */
   access?: NdmspcRoomAccess;
+  /** What the room's Service declares it may use; absent for one that declares nothing. */
+  resources?: NdmspcRoomResources;
+  /** The pod profile the room was created at; absent for a deployment that offers none. */
+  profile?: string;
+  /** Why its container last died; absent for a room that has never died. */
+  lastError?: NdmspcRoomLastError;
   /**
    * Who created the room, when the router knows: an email address or a user name. Absent for a room
    * created before ownership existed, or by a caller that identified itself to nobody.
@@ -72,11 +153,85 @@ export interface NdmspcRoomInfo {
   owner?: string;
 }
 
+/** An amount of CPU and memory in the base units a sum is exact in. */
+export interface NdmspcResourceAmounts {
+  /** CPU in milli-cores: 250 is a quarter of a core. */
+  cpuMillis: number;
+  /** Memory in bytes. */
+  memBytes: number;
+}
+
+/** The two sides of what something on the cluster has been promised: reserved, and the ceiling. */
+export interface NdmspcResourceSide {
+  requests?: NdmspcResourceAmounts;
+  limits?: NdmspcResourceAmounts;
+}
+
+/** One node's share of the cluster, as `room/capacity` reports it. */
+export interface NdmspcNodeCapacity {
+  name: string;
+  allocatable: NdmspcResourceAmounts;
+  requests: NdmspcResourceAmounts;
+  free: NdmspcResourceAmounts;
+}
+
+/** How many more rooms of one profile could start, and what runs out first. */
+export interface NdmspcProfileFit {
+  count: number;
+  limitedBy: "cpu" | "memory";
+}
+
+/**
+ * Those counts per side of the declaration: how many more rooms fit by what they reserve, and how
+ * many by the ceilings they may reach. A router that reports only one map has both sides read from it.
+ */
+export interface NdmspcProfileFits {
+  requests?: Record<string, NdmspcProfileFit>;
+  limits?: Record<string, NdmspcProfileFit>;
+}
+
+/**
+ * Payload of `room/capacity`: what the cluster has, what the rooms cost, and what is left.
+ *
+ * These are **reservations**, not live usage - the requests the scheduler weighs, which is what
+ * decides whether another room can start. Every member is optional because the router reports what it
+ * was allowed to read: `complete` says whether that was everything.
+ */
+export interface NdmspcRoomCapacity {
+  /** How many nodes were counted; absent when the router could not read them. */
+  nodes?: number;
+  /** What those nodes can give in total. */
+  allocatable?: NdmspcResourceAmounts;
+  /** What everything on the cluster already reserves - what the scheduler places against. */
+  requests?: NdmspcResourceAmounts;
+  /** The most it may reach: the same pods' limits, which is what they can burst into. */
+  limits?: NdmspcResourceAmounts;
+  /** What the rooms reserve and may reach, and how many of them there are. */
+  rooms?: NdmspcResourceSide & { count: number };
+  /** What is not a room: the platform, and the router itself. */
+  other?: NdmspcResourceSide;
+  /** `allocatable - requests`, floored at zero; absent when either side is unknown. */
+  free?: NdmspcResourceAmounts;
+  /** Per node, because free across the cluster is not free on a node. */
+  perNode?: NdmspcNodeCapacity[];
+  /** How many more rooms of each profile could start on the biggest free node, per side. */
+  fits?: NdmspcProfileFits;
+  /** Whether these numbers cover the whole cluster. */
+  complete: boolean;
+}
+
 /** Payload of `room_list`. */
 export interface NdmspcRoomList {
   rooms: NdmspcRoomInfo[];
   /** Idle TTL in seconds, after which a room is deleted. */
   ttl: number;
+  /**
+   * The pod profiles this deployment offers, by name, with what each one grants. Absent for a
+   * deployment that offers none, in which case there is nothing to choose.
+   */
+  profiles?: Record<string, NdmspcRoomProfile>;
+  /** The profile a room gets when `room/open` names none; absent when there are no profiles. */
+  defaultProfile?: string;
   /**
    * Whether the router answered this caller as an admin (its `NDMSPC_ROOM_ADMINS`), which is why the
    * list may hold rooms that are not theirs.
@@ -111,6 +266,12 @@ export interface NdmspcRoomStatus {
   code?: string;
   /** The tokens that open the room; absent for a room that enforces nothing. */
   access?: NdmspcRoomAccess;
+  /** What the room's Service declares it may use (see {@link NdmspcRoomResources}). */
+  resources?: NdmspcRoomResources;
+  /** The pod profile the room was created at (see {@link NdmspcRoomProfile}). */
+  profile?: string;
+  /** Why its container last died (see {@link NdmspcRoomLastError}). */
+  lastError?: NdmspcRoomLastError;
   /** Who the room belongs to, when the router knows (see {@link NdmspcRoomInfo.owner}). */
   owner?: string;
   [key: string]: unknown;
@@ -135,6 +296,11 @@ export interface NdmspcRoomOpen {
   access?: NdmspcRoomAccess;
   /** Who the room belongs to, when the router knows (see {@link NdmspcRoomInfo.owner}). */
   owner?: string;
+  /**
+   * Why its container last died, when the router knows: a room opened again says what its
+   * predecessor died of, which is how a repeat offender explains itself.
+   */
+  lastError?: NdmspcRoomLastError;
   /**
    * Whether this call created the room, or found it already there.
    *
@@ -258,6 +424,24 @@ export interface NdmspcRoomStateSnapshot {
   rooms: NdmspcRoomInfo[];
   /** Idle TTL in seconds. */
   ttl: number;
+  /** The pod profiles a room can be created as; absent/empty when the deployment offers none. */
+  profiles?: Record<string, NdmspcRoomProfile>;
+  /** The profile a room gets when none is chosen. */
+  defaultProfile?: string;
+  /**
+   * The session a room would be restored from - what a backup stores for it - once one has been read.
+   * `null` means the room has stored none, `undefined` that none has been read yet.
+   */
+  session?: unknown | null;
+  /** Which room {@link session} belongs to, so a view never shows one room's state for another. */
+  sessionRoom?: string;
+  /**
+   * What the cluster has for rooms and what they cost, once a panel has asked for it. Absent until
+   * then: the router reads the whole cluster to answer, so it is asked for, not polled with the list.
+   */
+  capacity?: NdmspcRoomCapacity;
+  /** Why the last capacity read failed; empty when it did not. */
+  capacityError: string;
   /**
    * Whether the router answered this view as an admin, when it has said so.
    *

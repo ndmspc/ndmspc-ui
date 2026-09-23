@@ -1,0 +1,188 @@
+/**
+ * NDMSPC UI — single-room websocket types.
+ *
+ * These mirror the server's websocket protocol (`ndmspc/http/server/NWsHandler.h`):
+ * the first-frame `authenticate` handshake, the `welcome`/`heartbeat`/`clients`
+ * broadcasts, and the `WS_DATA` request/reply carried as an `ngnt_reply`.
+ */
+
+/** Lifecycle the websocket client reports. */
+export type NdmspcWsPhase =
+  | "idle" // not connected / intentionally disconnected
+  | "connecting" // socket open, waiting to learn the server's auth mode
+  | "authenticating" // authenticate frame sent, awaiting the server's ack
+  | "ready" // traffic allowed: authenticated, or an anonymous server
+  | "auth_error"; // authentication failed / sign-in required
+
+/** An authentication failure, as the server reports it. */
+export interface NdmspcWsError {
+  /** Stable code, e.g. `authentication_required`, `invalid_token`, `token_expired`. */
+  code: string;
+  /** Human-readable message. */
+  message: string;
+  /** Whether retrying (with a fresh token) may succeed. */
+  retryable: boolean;
+}
+
+/** One connected client, as reported by `heartbeat`/`clients`. */
+export interface NdmspcWsClientInfo {
+  wsId: number;
+  username: string;
+  connectedAt?: number;
+}
+
+/** One connected-client count sample, for the info panel's trend line. */
+export interface NdmspcClientSample {
+  /** Wall-clock milliseconds the count was reported. */
+  timestamp: number;
+  /** Connected client count at that moment. */
+  count: number;
+}
+
+/**
+ * Server resource usage derived from successive `heartbeat` payloads.
+ *
+ * The server reports CPU as cumulative seconds, so percentages and the core count
+ * in use are deltas over the time between samples — hence {@link dtMs}. Absent
+ * (`null`) until two heartbeats with a `system` block have arrived.
+ */
+export interface NdmspcServerStats {
+  /**
+   * The CPUs the server may use, as it reports them (`cpu_count`) or the browser's estimate.
+   *
+   * Inside a container that is the cgroup's quota, so it can be fractional (a room limited to 250m
+   * reports 0.25) and often far below the machine's core count — which is what makes the percentages
+   * below mean "of what this room was given" rather than "of the node".
+   */
+  numCpus: number;
+  /** Cores in use over the sample, against those (`1.4/8`, `0.2/0.25`). */
+  coresUsed: string;
+  /** Total CPU usage, normalized by the CPU count (e.g. `37.2%`). */
+  cpuTotal: string;
+  /** User-space CPU usage. */
+  cpuUser: string;
+  /** Kernel-space CPU usage. */
+  cpuSys: string;
+  /** Milliseconds between the two samples the percentages were computed from. */
+  dtMs: number;
+}
+
+/** A line in the room's message log. */
+export interface NdmspcLogEntry {
+  /** Wall-clock milliseconds. */
+  at: number;
+  /** `in` (received), `out` (sent), `info` or `error`. */
+  kind: "in" | "out" | "info" | "error";
+  /** Event name, or a short label for a non-frame entry. */
+  event: string;
+  /** Display text (usually compact JSON). */
+  text: string;
+}
+
+/** Immutable snapshot returned by {@link NdmspcWsClient.getState}. */
+export interface NdmspcWsState {
+  /** Connection lifecycle. */
+  phase: NdmspcWsPhase;
+  /** Whether the server proved it requires authentication (null until known). */
+  authEnabled: boolean | null;
+  /** Username the server reported (`welcome`/`authenticated`). */
+  username: string;
+  /** `phase === "ready"`. */
+  connected: boolean;
+  /** Host:port the socket is pointed at, for display. */
+  endpoint: string;
+  /** Epoch-ms of the last heartbeat. */
+  lastHeartbeat: number | null;
+  /** Last heartbeat payload. */
+  heartbeat: Record<string, unknown> | null;
+  /** Connected client count, when reported. */
+  clients: number | null;
+  /** Connected clients, when reported. */
+  clientList: NdmspcWsClientInfo[];
+  /** Connected-client count over time (newest last), for the info panel's trend. */
+  clientHistory: NdmspcClientSample[];
+  /** This client's `wsId`, from `welcome`. */
+  selfId: number | null;
+  /** Server start time (epoch ms), when reported. */
+  serverStartedAt: number | null;
+  /** Last failure; cleared by the next success. */
+  error: NdmspcWsError | null;
+  /** Capped, newest-last message log. */
+  messages: NdmspcLogEntry[];
+}
+
+/** A parsed inbound websocket frame. */
+export interface NdmspcWsFrame {
+  /** The frame's `event`, or `""` when it carries none. */
+  event: string;
+  /** `requestId` echoed by an `ngnt_reply`. */
+  requestId: string | null;
+  /** `contentType` of an `ngnt_reply`. */
+  contentType: string;
+  /** The frame payload (already JSON-parsed). */
+  payload: unknown;
+  /** The whole frame, for a handler that needs more than the fields above. */
+  raw: Record<string, unknown>;
+}
+
+/** Reply to a `WS_DATA` request. */
+export interface NdmspcWsReply<T = unknown> {
+  payload: T;
+  contentType: string;
+}
+
+/** Options for {@link NdmspcWsClient.request}. */
+export interface NdmspcWsRequestOptions {
+  /** HTTP verb the server should route with (default `POST`). */
+  method?: string;
+  /** Handler path, e.g. `ngnt/open` (i.e. the tool name with `/` instead of `_`). */
+  path: string;
+  /** Raw query string. */
+  query?: string;
+  /** JSON request body. */
+  payload?: unknown;
+  /** Extra request headers (string values). */
+  headers?: Record<string, string>;
+  /** Reply timeout in milliseconds. */
+  timeoutMs?: number;
+}
+
+/** What a message handler may do with the client while handling a frame. */
+export interface NdmspcHandlerContext {
+  /** The client's state as the frame arrived (read-only). */
+  state: NdmspcWsState;
+  /** Merges a patch into the client's state (and notifies subscribers). */
+  patch: (patch: Partial<NdmspcWsState>) => void;
+  /** Appends a line to the message log. */
+  log: (entry: NdmspcLogEntry) => void;
+}
+
+/**
+ * A websocket message handler.
+ *
+ * The built-in handlers cover the generic events (`welcome`, `heartbeat`,
+ * `clients`); a tool that needs its own handling contributes a handler whose
+ * `match` selects its frames.
+ */
+export interface NdmspcMessageHandler {
+  /** Short name, for debugging. */
+  name: string;
+  /** Whether this handler owns the frame. */
+  match: (frame: NdmspcWsFrame) => boolean;
+  /** Handles a frame this handler matched. */
+  handle: (frame: NdmspcWsFrame, ctx: NdmspcHandlerContext) => void;
+}
+
+/** Options for {@link NdmspcWsClient}. */
+export interface NdmspcWsClientOptions {
+  /** The full websocket URL (see `roomWsUrl`). */
+  wsUrl: string;
+  /** Supplies the bearer token for the `authenticate` frame, read at connect time. */
+  getToken?: () => string | null;
+  /** Extra handlers, tried before the built-in ones. */
+  handlers?: NdmspcMessageHandler[];
+  /** How long to wait for the server's authentication ack. Defaults to `10000`. */
+  authTimeoutMs?: number;
+  /** Cap on the message log. Defaults to `200`. */
+  maxLogEntries?: number;
+}

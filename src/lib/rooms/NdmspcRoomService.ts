@@ -34,6 +34,9 @@ const INITIAL_STATE: NdmspcRoomStateSnapshot = Object.freeze({
   error: "",
   detailRoom: "",
   detail: null,
+  session: null,
+  capacity: undefined,
+  capacityError: "",
   lastUpdated: "",
 });
 
@@ -158,12 +161,34 @@ export class NdmspcRoomService {
     await this.loadList();
   };
 
-  /** Ensures a room exists (created in the background, as the TUI does). */
-  open = async (room: string): Promise<void> => {
+  /**
+   * Reads the cluster's capacity: what it has, what the rooms cost, and what is left.
+   *
+   * Deliberately not part of the list's refresh - it reads every node and every pod - so the view
+   * asks for it while its capacity panel is open and stops when it closes. It never sets `busy`: a
+   * figure that refreshes quietly in the background must not disable the toolbar.
+   */
+  refreshCapacity = async (): Promise<void> => {
+    try {
+      const capacity = await this.client.capacity();
+      this.setState({ capacity, capacityError: "" });
+    } catch (error) {
+      // The panel says why rather than showing a figure it can no longer vouch for.
+      this.setState({ capacity: undefined, capacityError: messageOf(error) });
+    }
+  };
+
+  /**
+   * Ensures a room exists (created in the background, as the TUI does).
+   *
+   * `profile` picks one of the deployment's pod sizes; leaving it out keeps the one the room
+   * already has, and gives a room that has none the deployment's default.
+   */
+  open = async (room: string, profile?: string): Promise<void> => {
     if (this.refuseWhileBusy()) return;
     this.asked.set(room, false);
     await this.run(`creating ${room}`, async () => {
-      const result = await this.client.open(room, { wait: false });
+      const result = await this.client.open(room, { wait: false, profile });
       // The router names a room after whoever creates it, so what it answers with is the id worth
       // following - including the entry that announces a creation that failed later on.
       const id = result.room === "" ? room : result.room;
@@ -190,13 +215,41 @@ export class NdmspcRoomService {
     await this.run(`reading ${room}`, async () => {
       const detail = await this.client.status(room);
       const state = detail.state ?? (detail.ready === true ? "ready" : "not ready");
+      // The session a backup would store for this room: reading a room's state is exactly when a
+      // client wants to see what it would be restored from. A failure leaves it `undefined`, which
+      // the pane tells apart from "nothing stored"; it must not cost the status we already have.
+      let session: unknown;
+      try {
+        session = await this.client.session(room);
+      } catch {
+        session = undefined;
+      }
       this.setState({
         error: "",
         detailRoom: room,
         detail,
+        session,
+        sessionRoom: room,
         message: `status for ${room} - ${state}`,
       });
     });
+  };
+
+  /**
+   * Reads the session a room would be restored from: what a backup would store for it.
+   *
+   * Kept apart from {@link status} because a view calls it with every list refresh, so the pane shows
+   * a room's state as soon as the room is selected (and keeps up with it afterwards) rather than
+   * waiting for someone to press refresh. It never sets `busy`, for the same reason.
+   */
+  readSession = async (room: string): Promise<void> => {
+    try {
+      const session = await this.client.session(room);
+      this.setState({ session, sessionRoom: room });
+    } catch {
+      // Read but unknown: the pane says so rather than claiming the room has stored nothing.
+      this.setState({ session: undefined, sessionRoom: room });
+    }
   };
 
   /** Deletes a room. */
@@ -283,6 +336,10 @@ export class NdmspcRoomService {
         rooms: this.visibleRooms(list.rooms),
         ttl: list.ttl,
         admin: list.admin,
+        // What a room can be created as: the view offers these when it creates one, and shows none
+        // when the deployment defines no profiles.
+        profiles: list.profiles,
+        defaultProfile: list.defaultProfile,
         connected: true,
         error: "",
         message,

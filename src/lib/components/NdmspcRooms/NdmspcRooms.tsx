@@ -25,13 +25,19 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { useNdmspcRooms } from "../../react/useNdmspcRooms";
 import { useOptionalNdmspcAuth } from "../../react/useOptionalNdmspcAuth";
-import type { NdmspcRoomBackup, NdmspcRoomInfo, NdmspcRoomViewer } from "../../rooms/types";
+import type {
+  NdmspcRoomBackup,
+  NdmspcRoomEntry,
+  NdmspcRoomInfo,
+  NdmspcRoomViewer,
+} from "../../rooms/types";
 import { cn } from "../../utils";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
 import { ConfirmCloseDialog, CreateRoomDialog } from "./dialogs";
 import { downloadJson } from "./format";
 import RoomDetail from "./RoomDetail";
+import RoomRouterPanel from "./RoomRouterPanel";
 import RoomTable from "./RoomTable";
 
 export interface NdmspcRoomsProps {
@@ -64,6 +70,14 @@ export interface NdmspcRoomsProps {
    * nothing about the viewer, which the router answers with every room.
    */
   currentUser?: string;
+  /**
+   * Enters a room: called with the room's `/api` URL (carrying `?room=<id>` and,
+   * for a room that enforces access, the token of the selected link level) and
+   * the room it is for. The caller decides what "entering" means — the app loads
+   * the single-room view, which can then name the room and its level rather than
+   * asking for a URL. When omitted, no enter action is offered.
+   */
+  onEnterRoom?: (apiUrl: string, room: NdmspcRoomEntry) => void;
   /** Heading shown in the toolbar. Defaults to `"Rooms"`. */
   title?: string;
   className?: string;
@@ -77,6 +91,7 @@ export default function NdmspcRooms({
   getAuthHeaders,
   admins,
   currentUser,
+  onEnterRoom,
   title = "Rooms",
   className,
 }: NdmspcRoomsProps) {
@@ -131,6 +146,8 @@ export default function NdmspcRooms({
 
   const [selected, setSelected] = useState(0);
   const [dialog, setDialog] = useState<DialogKind>("none");
+  /** Whether the router's own panel (cluster capacity) is open; it reads the cluster while it is. */
+  const [showRouter, setShowRouter] = useState(false);
   const [notice, setNotice] = useState("");
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -139,17 +156,30 @@ export default function NdmspcRooms({
   const current: NdmspcRoomInfo | null = index >= 0 && index < count ? rooms.rooms[index] : null;
 
   const now = useNow(count > 0);
-  const detail = current !== null && rooms.detailRoom === current.room ? rooms.detail : null;
+
+  // The selected room's session - what a backup would store for it - is read with the list, so the
+  // pane shows it as soon as a room is selected and keeps up with the room afterwards, rather than
+  // waiting for someone to press refresh. `lastUpdated` is the list's own heartbeat, and `readSession`
+  // is stable, so this runs once per refresh and per selection change.
+  const selectedRoom = current?.room ?? "";
+  const readSession = rooms.readSession;
+  const lastUpdated = rooms.lastUpdated;
+  useEffect(() => {
+    if (selectedRoom === "") return;
+    void readSession(selectedRoom);
+  }, [readSession, selectedRoom, lastUpdated]);
 
   const openCreate = () => {
     setNotice("");
     setDialog("create");
   };
 
-  const create = (room: string) => {
+  // `profile` here is the pod size the dialog offered, which is what the room is created at; the
+  // auth profile of the same name belongs to the caller, not the room.
+  const create = (room: string, profile: string) => {
     setDialog("none");
     setNotice("");
-    void rooms.open(room);
+    void rooms.open(room, profile);
   };
 
   const remove = () => {
@@ -206,7 +236,25 @@ export default function NdmspcRooms({
             <Server className="h-4 w-4 text-primary" />
             {title}
           </h1>
-          <ConnectionDot connected={rooms.connected} />
+          {/* The panel hangs off the status button itself: what the view is talking to is explained
+              where it says whether it is talking to anything. */}
+          <div className="relative">
+            <ConnectionDot
+              connected={rooms.connected}
+              expanded={showRouter}
+              onClick={() => setShowRouter((wasOpen) => !wasOpen)}
+            />
+            {showRouter ? (
+              <RoomRouterPanel
+                capacity={rooms.capacity}
+                profiles={rooms.profiles}
+                error={rooms.capacityError}
+                refreshSeconds={rooms.refreshIntervalSeconds}
+                onRefresh={rooms.refreshCapacity}
+                onClose={() => setShowRouter(false)}
+              />
+            ) : null}
+          </div>
           {/* These two drive the polling loop - the info - not a room, so they sit
               with the connection status instead of the room actions on the right. */}
           <div className="flex items-center gap-1">
@@ -294,6 +342,7 @@ export default function NdmspcRooms({
               rooms={rooms.rooms}
               selected={index}
               now={now}
+              ttl={rooms.ttl}
               showOwner={showOwner}
               onSelect={(next) => {
                 setNotice("");
@@ -305,12 +354,14 @@ export default function NdmspcRooms({
             <RoomDetail
               room={current}
               baseUrl={baseUrl}
-              detail={detail}
+              session={rooms.sessionRoom === selectedRoom ? rooms.session : undefined}
               now={now}
+              ttl={rooms.ttl}
               busy={rooms.busy}
               showOwner={showOwner}
               onStatus={showStatus}
               onDelete={() => setDialog("delete")}
+              onEnter={onEnterRoom}
             />
           </div>
         </div>
@@ -331,6 +382,8 @@ export default function NdmspcRooms({
           <CreateRoomDialog
             busy={rooms.busy}
             busyLabel={rooms.busyLabel}
+            profiles={rooms.profiles}
+            defaultProfile={rooms.defaultProfile}
             onCreate={create}
             onClose={() => setDialog("none")}
           />
@@ -343,6 +396,16 @@ export default function NdmspcRooms({
             busyLabel={rooms.busyLabel}
             onConfirm={remove}
             onClose={() => setDialog("none")}
+          />
+        ) : null}
+
+        {/* Clicking anywhere else closes the panel, which hangs off the status button itself (see
+            the header): this is only the overlay behind it. */}
+        {showRouter ? (
+          <div
+            className="absolute inset-0 z-30"
+            onClick={() => setShowRouter(false)}
+            aria-hidden="true"
           />
         ) : null}
       </div>
@@ -375,11 +438,28 @@ function AdminBadge({ owner }: { owner: string }) {
   );
 }
 
-function ConnectionDot({ connected }: { connected: boolean }) {
+/**
+ * The view's connection status, and the way into the router's own panel: the room view opens its
+ * server info from the same place, so a status that says whether this view is live is also where
+ * what the view is talking to is explained.
+ */
+function ConnectionDot({
+  connected,
+  expanded,
+  onClick,
+}: {
+  connected: boolean;
+  expanded: boolean;
+  onClick: () => void;
+}) {
   return (
-    <span
+    <button
+      type="button"
+      onClick={onClick}
+      aria-expanded={expanded}
+      title="Cluster capacity"
       className={cn(
-        "inline-flex items-center gap-1 text-[11px]",
+        "inline-flex items-center gap-1 rounded px-1 py-0.5 text-[11px] transition-colors hover:bg-muted/60",
         connected ? "text-emerald-600" : "text-destructive",
       )}
     >
@@ -387,7 +467,7 @@ function ConnectionDot({ connected }: { connected: boolean }) {
         className={cn("h-2 w-2 rounded-full", connected ? "bg-emerald-500" : "bg-destructive")}
       />
       {connected ? "connected" : "disconnected"}
-    </span>
+    </button>
   );
 }
 

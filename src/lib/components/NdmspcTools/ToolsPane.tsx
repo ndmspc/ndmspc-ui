@@ -1,0 +1,266 @@
+/**
+ * NDMSPC UI — the tool panel both components render.
+ *
+ * Two panes: the tools on the left (flat, or one group at a time with a group
+ * picker) and the invoke form on the right. Presentation only — the tools come
+ * from the `api` its parent was handed by `ToolsSource`.
+ */
+import { Loader2, Play, RefreshCw, Wrench } from "lucide-react";
+import { useState } from "react";
+
+import type { NdmspcToolsApi } from "../../react";
+import { defaultArguments, formatToolResult, groupTools, messageOf } from "../../tools";
+import type { NdmspcToolEntry, NdmspcToolGroup, NdmspcToolsView } from "../../tools";
+import { cn } from "../../utils";
+import { Button } from "../ui/button";
+import GroupSelect from "./GroupSelect";
+
+export interface ToolsPaneProps {
+  /** The tools to show, and how to invoke them. */
+  api: NdmspcToolsApi;
+  /** Flat list of tools, or one group at a time. */
+  view: NdmspcToolsView;
+  /** Heading above the list. */
+  title: string;
+  /** Whether to show the panel's own refresh button. */
+  showRefresh: boolean;
+  /** Tool selected on first render, by full name (`ngnt_open`). */
+  defaultTool?: string;
+  /** Group selected on first render, by its name (`ngnt`). */
+  defaultGroup?: string;
+  /** Groups to show, in this order, when only some are wanted. */
+  groups?: string[];
+  className?: string;
+}
+
+export default function ToolsPane({
+  api,
+  view,
+  title,
+  showRefresh,
+  defaultTool,
+  defaultGroup,
+  groups,
+  className,
+}: ToolsPaneProps) {
+  const [selected, setSelected] = useState(defaultTool ?? "");
+  const [chosenGroup, setChosenGroup] = useState<string | null>(defaultGroup ?? null);
+  // `null` = the arguments are untouched, so they keep following the selected
+  // tool's schema; editing takes over from there.
+  const [editedArgs, setEditedArgs] = useState<string | null>(null);
+  const [invokeError, setInvokeError] = useState("");
+  const [invokeResult, setInvokeResult] = useState("");
+  const [invoking, setInvoking] = useState(false);
+
+  const ready = api.status === "ready";
+  const grouped = view === "group" ? orderGroups(groupTools(api.tools), groups) : [];
+  const activeGroup =
+    grouped.length === 0
+      ? undefined
+      : (grouped.find((group) => group.name === chosenGroup) ?? grouped[0]);
+  const entries: NdmspcToolEntry[] =
+    view === "group"
+      ? (activeGroup?.tools ?? [])
+      : api.tools.map((tool) => ({ tool, action: tool.name }));
+
+  const tool = api.tools.find((candidate) => candidate.name === selected);
+  const argsText = editedArgs ?? JSON.stringify(defaultArguments(tool?.inputSchema), null, 2);
+
+  const selectTool = (name: string) => {
+    setSelected(name);
+    setEditedArgs(null);
+    setInvokeError("");
+    setInvokeResult("");
+  };
+
+  const selectGroup = (name: string) => {
+    setChosenGroup(name);
+    // A group with nothing selected would leave the invoke pane dead, so pick
+    // its first action (the groups are always non-empty).
+    const first = grouped.find((group) => group.name === name)?.tools.at(0);
+    selectTool(first === undefined ? "" : first.tool.name);
+  };
+
+  const invoke = () => {
+    if (tool === undefined) return;
+    setInvokeError("");
+    setInvokeResult("");
+    let parsed: unknown = {};
+    const text = argsText.trim();
+    if (text !== "") {
+      try {
+        parsed = JSON.parse(text);
+      } catch {
+        setInvokeError("Arguments are not valid JSON.");
+        return;
+      }
+    }
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+      setInvokeError("Arguments must be a JSON object.");
+      return;
+    }
+    const args = parsed as Record<string, unknown>;
+    setInvoking(true);
+    void api
+      .invoke(tool.name, args)
+      .then((payload) => setInvokeResult(formatToolResult(payload)))
+      .catch((error: unknown) => setInvokeError(messageOf(error)))
+      .finally(() => setInvoking(false));
+  };
+
+  return (
+    <div className={cn("flex min-h-0 flex-1 flex-col md:flex-row", className)}>
+      <div className="flex min-h-0 flex-1 flex-col border-b border-border md:max-w-[45%] md:border-b-0 md:border-r">
+        <div className="flex items-center gap-1.5 px-3 py-2 text-[11px] tracking-wide text-muted-foreground uppercase">
+          <Wrench className="h-3.5 w-3.5" />
+          {title}
+          <span className="ml-auto normal-case">
+            {api.toolsError !== "" ? (
+              <span className="text-destructive" title={api.toolsError}>
+                {api.toolsError}
+              </span>
+            ) : (
+              `${api.tools.length}`
+            )}
+          </span>
+          {showRefresh ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              disabled={api.toolsLoading || !ready || api.toolsHint !== ""}
+              onClick={api.refresh}
+              title="Refresh the tool list"
+            >
+              {api.toolsLoading ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <RefreshCw className="h-3.5 w-3.5" />
+              )}
+            </Button>
+          ) : null}
+        </div>
+
+        {view === "group" && grouped.length > 0 ? (
+          <div className="px-2 pb-2">
+            <GroupSelect groups={grouped} value={activeGroup?.name ?? ""} onChange={selectGroup} />
+          </div>
+        ) : null}
+
+        <div className="min-h-0 flex-1 overflow-auto px-2 pb-2">
+          {entries.length === 0 ? (
+            <div className="px-1 py-2 text-xs text-muted-foreground">
+              {/* Why the source has no list comes first: it says something the
+                  room's own answer never could. */}
+              {api.toolsHint !== "" ? (
+                <p>{api.toolsHint}</p>
+              ) : api.status === "opening" ? (
+                // A room that had scaled to zero answers its websocket only once
+                // its pod is up, which can take a while: say so rather than
+                // looking like there is nothing to list.
+                <>
+                  <p className="flex items-center gap-2">
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    Waiting for the room…
+                  </p>
+                  <p className="mt-1 text-[10px]">
+                    A room that has scaled to zero takes a moment to come back up.
+                  </p>
+                </>
+              ) : (
+                <p>
+                  {ready ? "No tools reported by the room." : "Connect to list the room's tools."}
+                </p>
+              )}
+            </div>
+          ) : (
+            entries.map((entry) => (
+              <button
+                key={entry.tool.name}
+                type="button"
+                title={entry.tool.name}
+                onClick={() => selectTool(entry.tool.name)}
+                className={cn(
+                  "block w-full rounded-md px-2 py-1.5 text-left text-xs transition-colors",
+                  selected === entry.tool.name
+                    ? "bg-primary/10 text-foreground"
+                    : "text-muted-foreground hover:bg-muted hover:text-foreground",
+                )}
+              >
+                <span className="block truncate font-medium">{entry.action}</span>
+                {entry.tool.description !== "" ? (
+                  <span className="mt-0.5 block line-clamp-2 text-[10px] text-muted-foreground">
+                    {entry.tool.description}
+                  </span>
+                ) : null}
+              </button>
+            ))
+          )}
+        </div>
+      </div>
+
+      {/* The invoke side is two halves: what to invoke with on top, what came
+          back below, each taking half the height whatever the payloads are. */}
+      <div className="flex min-h-0 flex-1 flex-col">
+        <div className="flex min-h-0 flex-1 basis-1/2 flex-col gap-2 border-b border-border p-3">
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0">
+              <span className="block truncate text-xs font-semibold text-foreground">
+                {tool === undefined ? "Select a tool" : tool.name}
+              </span>
+              {tool !== undefined && tool.description !== "" ? (
+                <span className="mt-0.5 block line-clamp-2 text-[10px] text-muted-foreground">
+                  {tool.description}
+                </span>
+              ) : null}
+            </div>
+            <Button
+              type="button"
+              size="sm"
+              disabled={tool === undefined || invoking || !ready}
+              onClick={invoke}
+              title="Invoke the selected tool"
+            >
+              {invoking ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Play className="h-3.5 w-3.5" />
+              )}
+              Invoke
+            </Button>
+          </div>
+          {/* The arguments fill their half: the split is what sets the size now,
+              so the box no longer offers to be dragged. */}
+          <textarea
+            value={argsText}
+            onChange={(event) => setEditedArgs(event.target.value)}
+            spellCheck={false}
+            aria-label="Tool arguments (JSON)"
+            className="min-h-0 w-full flex-1 resize-none rounded-lg border border-input bg-transparent px-2.5 py-1.5 font-mono text-[11px] text-foreground outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
+          />
+        </div>
+
+        <div className="flex min-h-0 flex-1 basis-1/2 flex-col gap-2 p-3">
+          {invokeError !== "" ? (
+            <p className="text-[11px] text-destructive">{invokeError}</p>
+          ) : null}
+          {invokeResult !== "" ? (
+            <pre className="min-h-0 flex-1 overflow-auto rounded bg-muted px-2 py-1.5 font-mono text-[11px] text-foreground">
+              {invokeResult}
+            </pre>
+          ) : invokeError === "" ? (
+            <p className="text-[11px] text-muted-foreground">Nothing invoked yet.</p>
+          ) : null}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** Keeps only the wanted groups, in the given order (all of them when unset). */
+function orderGroups(all: NdmspcToolGroup[], wanted?: string[]): NdmspcToolGroup[] {
+  if (wanted === undefined) return all;
+  return wanted
+    .map((name) => all.find((group) => group.name === name))
+    .filter((group): group is NdmspcToolGroup => group !== undefined);
+}

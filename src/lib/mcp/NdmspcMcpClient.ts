@@ -1,0 +1,203 @@
+/**
+ * NDMSPC UI — minimal MCP client.
+ *
+ * Lists the tools an NDMSPC room exposes over its in-process MCP endpoint
+ * (`POST {base}/api/mcp`) and can call one. The list is what the single-room
+ * component offers the user; calling is done over the websocket by default, but
+ * `callTool` is provided for a caller that would rather use HTTP.
+ *
+ * JSON-RPC 2.0, the same envelope `NdmspcRoomClient` speaks to the router.
+ */
+import { roomMcpUrl } from "../room/url";
+import type { NdmspcMcpClientOptions, NdmspcMcpTool, NdmspcMcpToolResult } from "./types";
+
+/** MCP protocol version advertised in the `initialize` handshake. */
+const PROTOCOL_VERSION = "2025-06-18";
+const CLIENT_NAME = "ndmspc-ui";
+const CLIENT_VERSION = "1.0.0";
+const DEFAULT_TIMEOUT_MS = 15_000;
+
+/** An MCP transport or JSON-RPC failure. */
+export class NdmspcMcpError extends Error {
+  /** JSON-RPC error code, when one was reported. */
+  readonly code: number | null;
+
+  constructor(message: string, code: number | null = null) {
+    super(message);
+    this.name = "NdmspcMcpError";
+    this.code = code;
+  }
+}
+
+export class NdmspcMcpClient {
+  private readonly endpoint: string;
+  private getAuthHeaders: () => Record<string, string>;
+  private readonly fetchImpl: typeof fetch;
+  private readonly timeoutMs: number;
+  private readonly credentials: RequestCredentials;
+  private nextId = 1;
+  private initializePromise: Promise<void> | null = null;
+
+  constructor(options: NdmspcMcpClientOptions) {
+    this.endpoint = roomMcpUrl(options.baseUrl);
+    this.getAuthHeaders = options.getAuthHeaders ?? (() => ({}));
+    this.fetchImpl = options.fetchImpl ?? globalThis.fetch.bind(globalThis);
+    this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    this.credentials = options.credentials ?? "same-origin";
+  }
+
+  /** The MCP endpoint in use (for display). */
+  get url(): string {
+    return this.endpoint;
+  }
+
+  /** Replaces the `Authorization` header provider, e.g. when the auth state changes. */
+  setAuthHeadersProvider = (provider: (() => Record<string, string>) | undefined): void => {
+    this.getAuthHeaders = provider ?? (() => ({}));
+  };
+
+  /** Lists the room's tools (`tools/list`). */
+  async tools(): Promise<NdmspcMcpTool[]> {
+    const result = await this.call("tools/list", {});
+    return asArray(result["tools"])
+      .map(toTool)
+      .filter((tool) => tool.name !== "");
+  }
+
+  /** Calls one tool (`tools/call`); throws when the handler reports a failure. */
+  async callTool<T = unknown>(
+    name: string,
+    args: Record<string, unknown> = {},
+  ): Promise<NdmspcMcpToolResult<T>> {
+    const result = await this.call("tools/call", { name, arguments: args });
+    const handler = unwrapHandler(result);
+    if (result["isError"] === true || handler["result"] === "failure") {
+      throw new NdmspcMcpError(asString(handler["error"]) || "The room reported a failure");
+    }
+    return { payload: handler["payload"] as T };
+  }
+
+  /** Performs the `initialize` handshake once, before the first request. */
+  private async ensureInitialized(): Promise<void> {
+    if (this.initializePromise === null) {
+      this.initializePromise = this.send("initialize", {
+        protocolVersion: PROTOCOL_VERSION,
+        capabilities: {},
+        clientInfo: { name: CLIENT_NAME, version: CLIENT_VERSION },
+      })
+        .then(() => undefined)
+        .catch((error: unknown) => {
+          // A failed handshake is not remembered: caching it would poison every
+          // later call — including the retry that a recovered endpoint deserves.
+          // Waiting callers still see this rejection.
+          this.initializePromise = null;
+          throw error;
+        });
+    }
+    return this.initializePromise;
+  }
+
+  private async call(
+    method: string,
+    params: Record<string, unknown>,
+  ): Promise<Record<string, unknown>> {
+    await this.ensureInitialized();
+    return this.send(method, params);
+  }
+
+  private async send(
+    method: string,
+    params: Record<string, unknown>,
+  ): Promise<Record<string, unknown>> {
+    const body = JSON.stringify({ jsonrpc: "2.0", id: this.nextId++, method, params });
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+    let response: Response;
+    try {
+      response = await this.fetchImpl(this.endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...this.getAuthHeaders() },
+        body,
+        signal: controller.signal,
+        credentials: this.credentials,
+      });
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") {
+        throw new NdmspcMcpError(
+          `The room's MCP endpoint did not answer within ${this.timeoutMs} ms`,
+        );
+      }
+      // A refused cross-origin answer never reaches us as a status: the browser
+      // reports a bare network failure. Say what that usually means.
+      throw new NdmspcMcpError(
+        error instanceof Error
+          ? `Cannot reach the MCP endpoint: ${error.message}`
+          : "Cannot reach the MCP endpoint",
+      );
+    } finally {
+      clearTimeout(timer);
+    }
+
+    if (!response.ok) {
+      throw new NdmspcMcpError(`The MCP endpoint answered HTTP ${response.status}`);
+    }
+
+    const json: unknown = await response.json().catch(() => null);
+    if (!isRecord(json)) {
+      throw new NdmspcMcpError("The MCP endpoint returned an invalid JSON response");
+    }
+    if (isRecord(json["error"])) {
+      const error = json["error"];
+      throw new NdmspcMcpError(
+        asString(error["message"]) || "The MCP endpoint rejected the request",
+        typeof error["code"] === "number" ? error["code"] : null,
+      );
+    }
+    if (!isRecord(json["result"])) {
+      throw new NdmspcMcpError("The MCP endpoint returned an unexpected response");
+    }
+    return json["result"];
+  }
+}
+
+/** Reads the handler envelope out of a `tools/call` result. */
+function unwrapHandler(result: Record<string, unknown>): Record<string, unknown> {
+  const structured = result["structuredContent"];
+  if (isRecord(structured)) return structured;
+  for (const item of asArray(result["content"])) {
+    if (!isRecord(item)) continue;
+    const text = asString(item["text"]);
+    if (text === "") continue;
+    try {
+      const parsed: unknown = JSON.parse(text);
+      if (isRecord(parsed)) return parsed;
+    } catch {
+      // Not JSON: keep looking at the remaining content items.
+    }
+  }
+  return {};
+}
+
+function toTool(value: unknown): NdmspcMcpTool {
+  const tool = isRecord(value) ? value : {};
+  const inputSchema = tool["inputSchema"];
+  const title = asString(tool["title"]);
+  return {
+    name: asString(tool["name"]),
+    description: asString(tool["description"]),
+    inputSchema: isRecord(inputSchema) ? inputSchema : {},
+    ...(title === "" ? {} : { title }),
+  };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function asArray(value: unknown): unknown[] {
+  return Array.isArray(value) ? value : [];
+}
+
+function asString(value: unknown): string {
+  return typeof value === "string" ? value : "";
+}
