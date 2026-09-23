@@ -105,6 +105,100 @@ CERN via `VITE_CERN_OIDC_ISSUER` / `VITE_CERN_OIDC_CLIENT` (optional
 `NdmspcLogin`, and Keycloak in the legacy `src/app_old` app is disabled so only
 one `keycloak-js` client owns the OAuth redirect.
 
+## Room management
+
+`NdmspcApp` (the Next view) shows the **NDMSPC Rooms** management UI. It drives the
+ndmspc room router over the same MCP endpoint as the `ndmspc-room-tui` client
+(`POST {base}/api/mcp`, tools `room_list` / `room_open` / `room_status` /
+`room_close` / `room_backup` / `room_restore`), so the two always show the same
+registry — a room created in the TUI appears in the UI and vice versa. It lists the
+router's rooms with their live state (`preparing`, `idle`, `active`,
+`failed` / `no capacity`), creates and deletes rooms, shows each room's client
+(`?room=`) and WebSocket URLs, exports/imports the whole room set, and polls every
+5 s (pausable).
+
+The library reads no environment variables, so the app supplies the router URL: set
+`VITE_NDMSPC_ROOM_URL` (empty/omitted = the UI's own origin). A cross-origin router
+must answer the CORS `OPTIONS` preflight for `POST /api/mcp`, including the
+`Authorization` header — the istio front door in front of the ndmspc router does; a
+bare ROOT server only sets `Access-Control-Allow-Origin`, so serve the UI from the
+router's own origin in that case.
+
+The parts are reusable on their own:
+
+- `NdmspcRoomClient` — the MCP transport (list/open/status/close/backup/restore).
+- `NdmspcRoomService` — framework-agnostic polling store (`getState()` / `subscribe()`).
+- `useNdmspcRooms()` — React binding for the service.
+- `NdmspcRooms` — the ready-made management component.
+
+```tsx
+import { NdmspcRooms } from "@ndmspc/ndmspc-ui";
+
+// Same-origin, or point it at the router:
+<NdmspcRooms baseUrl="http://localhost:8080" refreshSeconds={5} />;
+```
+
+**Room links carry an access token.** A room the router gave tokens to refuses traffic without one,
+so the URLs the detail pane shows carry the token of the level being looked at: `read-write`
+(anything) or `read-only` (GET only — a non-GET is refused with
+`{"result": "failure", "code": "read_only"}`). The tokens arrive as `access` on a room (`rw` / `ro`),
+and the pane's `link` switch picks which one is appended and labels the rows `(rw)` / `(ro)`, so the
+link that gets handed on is chosen where it is copied. A room that reports no `access` — one created
+before this existed — enforces nothing, and then the switch is not shown and the URLs stay as they
+were; the same tokens and the same switch are in `ndmspc-room-tui`, so both views hand out the same
+link.
+
+**Rooms belong to whoever creates them, and the view shows only what its user may see.** A room's
+`owner` arrives with it (a user name, or an email when that is all a token carries; absent for a room
+created before ownership existed), and it is part of the room's id — `mine` created by `alice` is
+`alice-mine`, so the same id can be somebody else's room too. The view claims the identity it has with
+every request, and claims _both_ names when it has both (the signed-in user's user name and email),
+because the router matches a caller on either while the owner it sends is what names its rooms. The
+router then answers with that owner's rooms only, so a non-admin sees the rooms they created — and the
+detail pane refuses rather than offers anything else — while an admin sees every room, with an
+`OWNER` column, an `owner` row to say whose each one is, and an `admin` badge in the toolbar. The badge
+is the router's own answer (`room_list` reports `admin`), not a second copy of the list kept here: with
+OIDC the router is the only one that can really know. `room_open` is ensure, so re-creating a room is
+not an error: it answers with the id it used and whether it created the room. With nobody signed in the
+view has no identity at all, which the router answers with every room, exactly as it answers a script;
+an app that knows its user by some other means can say so:
+
+```tsx
+<NdmspcRooms
+  baseUrl="http://localhost:8080"
+  admins={["you@example.com"]} // VITE_NDMSPC_ROOM_ADMINS; emails or user names
+  currentUser="you@example.com" // VITE_NDMSPC_ANONYMOUS_USER; while nobody is signed in
+/>
+```
+
+`currentUser` is the fallback for a view with no login: a claimed identity, since nothing verified it,
+while a signed-in user always wins over it. It is what a deployment without OIDC sets so its rooms
+still belong to someone — and what makes the owner column and the qualified ids appear at all there.
+The router is what enforces everything (it holds the same list in `NDMSPC_ROOM_ADMINS`, and with no
+OIDC configured an asserted owner is a convenience rather than a boundary); the view only shows what
+comes back. `ndmspc-room-tui --owner <email>` acts the same way from a terminal.
+
+### UI primitives (shadcn, on Base UI)
+
+The library ships its own shadcn/ui primitives in `src/lib/components/ui/`
+(`button`, `input`, `label`, `dialog`, `alert-dialog`, `tooltip`), generated for
+**Base UI** (`@base-ui/react`) — not Radix, which the legacy demo app still uses.
+They are **internal**: they back the library's components (the room dialogs and
+tooltips) and are not exported from the package, so the public surface stays
+small.
+
+Consumers therefore need:
+
+- `@ndmspc/ndmspc-ui/styles.css` loaded (the tokens and the Tailwind output live
+  there) and the `.dark` class on an ancestor for dark mode;
+- the runtime dependencies declared by the package — `@base-ui/react`,
+  `class-variance-authority` and `lucide-react` are kept external, so they resolve
+  from your install rather than being duplicated inside the bundle.
+
+`components.json` points the shadcn CLI at the library (`ui` →
+`@/lib/components/ui`, `css` → `src/lib/index.css`, style `base-nova`), so
+`npx shadcn add <component>` adds Base UI primitives next to the existing ones.
+
 ## Install dependencies
 
 ```bash

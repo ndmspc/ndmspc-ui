@@ -46,6 +46,41 @@ export type { NdmspcLoginProps } from "./components/NdmspcLogin";
 export { NdmspcUserInfo } from "./components/NdmspcUserInfo";
 export type { NdmspcUserInfoProps } from "./components/NdmspcUserInfo";
 
+// Room management: a client for the ndmspc room router (the MCP endpoint
+// `ndmspc-room-tui` drives), a polling service, React bindings and a component.
+export {
+  NdmspcRoomClient,
+  NdmspcRoomError,
+  NdmspcRoomService,
+  roomBaseUrl,
+  roomMcpEndpoint,
+  roomPageUrl,
+  roomServingUrl,
+  roomServingWsUrl,
+} from "./rooms";
+export type {
+  NdmspcRoomBackup,
+  NdmspcRoomBackupEntry,
+  NdmspcRoomClientOptions,
+  NdmspcRoomClose,
+  NdmspcRoomCode,
+  NdmspcRoomInfo,
+  NdmspcRoomList,
+  NdmspcRoomOpen,
+  NdmspcRoomPhase,
+  NdmspcRoomRestoreEntry,
+  NdmspcRoomRestoreResult,
+  NdmspcRoomServiceOptions,
+  NdmspcRoomState,
+  NdmspcRoomStateSnapshot,
+  NdmspcRoomStatus,
+} from "./rooms";
+export { useNdmspcRooms } from "./react";
+export type { NdmspcRoomsApi } from "./react";
+export { useOptionalNdmspcAuth } from "./react";
+export { NdmspcRooms } from "./components/NdmspcRooms";
+export type { NdmspcRoomsProps } from "./components/NdmspcRooms";
+
 // Boot splash: an app-wide startup overlay driven by a small store, so any boot
 // work — the auth redirect round-trip among others — can cover the viewport.
 export { NdmspcBootSplash } from "./components/NdmspcBootSplash";
