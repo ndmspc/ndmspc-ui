@@ -1,12 +1,12 @@
 /**
  * NDMSPC UI — room dialogs.
  *
- * The create-room prompt and the delete confirmation, built on the library's
- * shadcn (Base UI) primitives. Focus trap, ESC handling, focus restore, scroll
- * lock and the ARIA wiring come from the primitive rather than being hand-rolled,
- * and the delete confirmation is an `AlertDialog` so an outside press does not
- * dismiss it.
+ * The create-room prompt, the delete confirmation and the restore review, built on the library's
+ * shadcn (Base UI) primitives. Focus trap, ESC handling, focus restore, scroll lock and the ARIA
+ * wiring come from the primitive rather than being hand-rolled, and the delete confirmation is an
+ * `AlertDialog` so an outside press does not dismiss it.
  */
+import { Loader2 } from "lucide-react";
 import { useState } from "react";
 
 import {
@@ -31,8 +31,13 @@ import {
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select";
-import type { NdmspcRoomProfile } from "../../rooms/types";
-import { profileResources, profilesBySize } from "./format";
+import type {
+  NdmspcRoomBackup,
+  NdmspcRoomProfile,
+  NdmspcRoomRestoreEntry,
+  NdmspcRoomRestoreResult,
+} from "../../rooms/types";
+import { formatAge, formatClock, profileResources, profilesBySize } from "./format";
 
 export interface CreateRoomDialogProps {
   busy: boolean;
@@ -211,5 +216,205 @@ export function ConfirmCloseDialog({
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>
+  );
+}
+
+export interface RestoreRoomsDialogProps {
+  /** The backup document that was read. */
+  document: NdmspcRoomBackup;
+  /** The rooms the router is tracking, by id: the ones a restore could replace. */
+  existing: string[];
+  /**
+   * Whether the restore is running. The router creates each room and waits for its revision, so this
+   * is the slow action of the whole view - minutes for a document with several rooms.
+   */
+  busy: boolean;
+  /** What the running action is doing, for the wait to say it. */
+  busyLabel: string;
+  /** What the router answered, once it has; `null` while it runs, and when it failed outright. */
+  result: NdmspcRoomRestoreResult | null;
+  /** Why the restore failed as a whole - nothing per room to report; empty when it did not. */
+  error: string;
+  /** Starts the restore; `replace` says whether the rooms that already exist are deleted first. */
+  onRestore: (replace: boolean) => void;
+  onClose: () => void;
+}
+
+/**
+ * Shows what a backup document holds and what came of restoring it.
+ *
+ * The point of reading it before anything happens: a restore creates rooms. The rooms it names are
+ * ensured and their sessions replayed, and everything else is left as it is. A room that is already
+ * there is the one choice worth making, so it is offered where its consequence is visible - deleted
+ * and restored from the document, or left holding what it has. The document is a file from somewhere,
+ * so seeing its rooms (whose they are, and whether a session comes back with them) is what makes it
+ * worth pressing Restore.
+ */
+export function RestoreRoomsDialog({
+  document,
+  existing,
+  busy,
+  busyLabel,
+  result,
+  error,
+  onRestore,
+  onClose,
+}: RestoreRoomsDialogProps) {
+  // One reading of the clock for the whole dialog: an age that moved while it was open would only
+  // make the export look newer than the file is.
+  const [opened] = useState(() => Date.now());
+  const count = document.rooms.length;
+
+  // The rooms the router already tracks, of the ones the document names: the only ones a restore
+  // could replace. Chosen to replace by default - restoring a backup is meant to bring it back - and
+  // a room in use keeps its own session unless that is what is asked for.
+  const replaceable = document.rooms
+    .map((entry) => entry.room)
+    .filter((room) => existing.includes(room));
+  const [replace, setReplace] = useState(replaceable.length > 0);
+
+  // What the router said about each room, by id: `restored` (or `live`, a room that was already in
+  // use) or `failed` with the reason. A room it did not mention stays without an outcome.
+  const outcomes = new Map<string, { entry: NdmspcRoomRestoreEntry; failed: boolean }>();
+  for (const entry of result?.restored ?? []) outcomes.set(entry.room, { entry, failed: false });
+  for (const entry of result?.failed ?? []) outcomes.set(entry.room, { entry, failed: true });
+
+  const router = [document.router?.namespace, document.router?.prefix].filter(Boolean).join("/");
+  const finished = result !== null || error !== "";
+
+  return (
+    <Dialog
+      open
+      onOpenChange={(next) => {
+        if (!next) onClose();
+      }}
+    >
+      <DialogContent className="sm:max-w-2xl">
+        <DialogHeader>
+          <DialogTitle>Restore rooms</DialogTitle>
+          <DialogDescription>
+            Every room in the document is ensured and its session replayed. Rooms it does not name
+            are left untouched.
+          </DialogDescription>
+        </DialogHeader>
+
+        <p className="text-[11px] text-muted-foreground">
+          {count} room(s)
+          {document.createdAt > 0
+            ? ` · exported ${formatAge(document.createdAt, opened)} (${formatClock(document.createdAt)})`
+            : ""}
+          {router !== "" ? ` · router ${router}` : ""}
+        </p>
+
+        {/* Only worth asking when there is something to replace: a document of rooms this router does
+            not have is restored as it is, and the choice would be a no-op. */}
+        {replaceable.length > 0 && !finished ? (
+          <div className="flex flex-col gap-1.5">
+            <div className="flex items-center gap-1.5" role="group" aria-label="Rooms that exist">
+              {([true, false] as const).map((option) => (
+                <Button
+                  key={String(option)}
+                  type="button"
+                  size="sm"
+                  variant={replace === option ? "default" : "outline"}
+                  aria-pressed={replace === option}
+                  disabled={busy}
+                  onClick={() => setReplace(option)}
+                >
+                  {option ? "replace them" : "keep them"}
+                </Button>
+              ))}
+            </div>
+            <p className="text-[11px] text-muted-foreground">
+              {replace
+                ? `${replaceable.length} room(s) are already there and are deleted before being restored, so the document's session is what they come back holding.`
+                : `${replaceable.length} room(s) are already there and are left as they are: a room in use keeps its own session, and only the missing rooms are created.`}
+            </p>
+          </div>
+        ) : null}
+
+        <div className="flex max-h-72 flex-col gap-1 overflow-auto rounded border border-border/40 bg-muted/20 p-2">
+          {document.rooms.map((entry) => {
+            const outcome = outcomes.get(entry.room) ?? null;
+            // Before it runs: which rooms this restore would delete first. After: what it did.
+            const willReplace = !finished && replace && replaceable.includes(entry.room);
+            return (
+              <div
+                key={entry.room}
+                className="flex items-start justify-between gap-3 rounded bg-muted/30 px-2 py-1 text-[12px]"
+              >
+                <div className="min-w-0">
+                  <p className="truncate font-medium text-foreground">{entry.room}</p>
+                  <p className="truncate text-[11px] text-muted-foreground">
+                    {entry.owner !== undefined && entry.owner !== ""
+                      ? `owner ${entry.owner} · `
+                      : ""}
+                    {entry.snapshot !== undefined ? "session stored" : "no session stored"}
+                  </p>
+                  {/* Why it failed, where the room is: a reason kept in a tooltip is a reason nobody
+                      reads, and it is the only thing worth acting on in this list. */}
+                  {outcome !== null && outcome.failed && outcome.entry.error !== "" ? (
+                    <p
+                      className="truncate text-[11px] text-destructive"
+                      title={outcome.entry.error}
+                    >
+                      {outcome.entry.error}
+                      {outcome.entry.code !== undefined && outcome.entry.code !== ""
+                        ? ` (${outcome.entry.code})`
+                        : ""}
+                    </p>
+                  ) : null}
+                </div>
+                {outcome === null ? (
+                  willReplace ? (
+                    <span className="shrink-0 text-[11px] text-amber-600">will be replaced</span>
+                  ) : null
+                ) : outcome.failed ? (
+                  <span className="shrink-0 text-[11px] font-medium text-destructive">failed</span>
+                ) : (
+                  <span className="shrink-0 text-[11px] font-medium text-emerald-600">
+                    {outcome.entry.session === "live" ? "live (left alone)" : "restored"}
+                  </span>
+                )}
+              </div>
+            );
+          })}
+        </div>
+
+        {error !== "" ? (
+          <p className="rounded border border-destructive/40 bg-destructive/5 px-2 py-1.5 text-xs text-destructive">
+            {error}
+          </p>
+        ) : null}
+
+        {busy ? (
+          <p className="flex items-center gap-2 text-xs text-amber-600">
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            {busyLabel === "" ? "restoring rooms" : busyLabel} — each room is created and waits for
+            its revision, so this takes a while.
+          </p>
+        ) : null}
+
+        {!busy && result !== null ? (
+          <p className="text-xs text-muted-foreground">
+            Restored {result.restored.length} room(s)
+            {result.failed.length > 0 ? `, ${result.failed.length} failed` : ""}.
+          </p>
+        ) : null}
+
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose}>
+            {finished ? "Close" : "Cancel"}
+          </Button>
+          {/* The action goes away once it has run: what is left to do is read the outcome. */}
+          {finished ? null : (
+            <Button onClick={() => onRestore(replace)} disabled={busy || count === 0}>
+              {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+              Restore {count} room(s)
+            </Button>
+          )}
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }

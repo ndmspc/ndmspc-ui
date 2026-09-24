@@ -12,12 +12,18 @@
  * default) or `NdmspcMcpTools` (a flat list) — see `toolsView`. Both are handed
  * this room's session, so the panel and the toolbar read one connection.
  *
+ * The room's name opens the router's own account of it (`RoomStatusPanel`) — whose it is, its
+ * revision and size, when it was last touched — the same fields the room list shows for a room. A
+ * room whose `/api` URL names no id (`?room=`) has nothing to ask the router about, so there the name
+ * is only a name.
+ *
  * It can be mounted on its own (`<NdmspcRoom apiUrl="…" />`) or inside
  * `NdmspcAuthProvider`, where the bearer token is supplied automatically.
  */
 import {
   ArrowLeft,
   Eye,
+  Info,
   Loader2,
   PenLine,
   Plug,
@@ -26,10 +32,11 @@ import {
   Server,
   Unplug,
 } from "lucide-react";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 
 import { useNdmspcRoom } from "../../react/useNdmspcRoom";
 import { useOptionalNdmspcAuth } from "../../react/useOptionalNdmspcAuth";
+import { roomIdOf, roomRouterBaseOf } from "../../room";
 import type { NdmspcMessageHandler, NdmspcWsPhase } from "../../room";
 import type { NdmspcRoomAccess, NdmspcRoomAccessLevel } from "../../rooms/types";
 import { roomUrlWithToken } from "../../rooms/url";
@@ -38,9 +45,10 @@ import { cn } from "../../utils";
 import { NdmspcGroupTools, NdmspcMcpTools } from "../NdmspcTools";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
-import { TooltipProvider } from "../ui/tooltip";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
 import RoomInfoPanel from "./RoomInfoPanel";
 import RoomMessageLog from "./RoomMessageLog";
+import RoomStatusPanel from "./RoomStatusPanel";
 
 /** Default `/api` endpoint, matching `ndmspc-server`'s own default port. */
 export const NDMSPC_ROOM_DEFAULT_API_URL = "http://localhost:8080/api";
@@ -123,7 +131,7 @@ export default function NdmspcRoom({
   const [draftUrl, setDraftUrl] = useState(apiUrl);
   const [activeUrl, setActiveUrl] = useState(apiUrl);
   /** Which floating window is open; they share one overlay and never stack. */
-  const [panel, setPanel] = useState<"none" | "info" | "logs">("none");
+  const [panel, setPanel] = useState<"none" | "info" | "status" | "logs">("none");
   /**
    * Whether the socket should be open: the initial `autoConnect`, plus every time
    * the user asks for one. A URL applied while connected carries the wish into
@@ -136,6 +144,22 @@ export default function NdmspcRoom({
   // A read-only link may not list the room's tools at all: `tools/list` is a POST,
   // and the room refuses those. The session says so instead of being refused.
   const readOnly = level === "ro";
+  /**
+   * What the router knows this room by: the id its `?room=` names. "" for a bare `/api` URL, which is
+   * a room nobody can ask the router about.
+   */
+  const roomId = room !== undefined && room !== "" ? room : roomIdOf(activeUrl);
+  /** The base its `/api` sits under — what the router is asked *about* the room through. */
+  const routerBase = useMemo(() => roomRouterBaseOf(activeUrl), [activeUrl]);
+  /**
+   * The identity to assert to the router, so it answers with this user's rooms: the signed-in user's
+   * name, and their email beside it when it is a different one. Both, because an admin list may be
+   * written in either - the router believes a verified identity over any assertion anyway.
+   */
+  const owner = (auth?.profile?.username ?? "").trim();
+  const ownerEmail =
+    auth?.profile?.email !== undefined && auth.profile.email !== owner ? auth.profile.email : "";
+
   const room$ = useNdmspcRoom({
     apiUrl: activeUrl,
     autoConnect: wantConnected,
@@ -204,10 +228,49 @@ export default function NdmspcRoom({
               <span className="hidden sm:inline">Back</span>
             </Button>
           ) : null}
-          <h1 className="flex items-center gap-1.5 text-sm font-semibold">
-            <Server className="h-4 w-4 text-primary" />
-            {title}
-          </h1>
+          {/* The name opens the room's own info - the router's account of the room, the fields the
+              rooms list shows for it. A room with no id (a bare `/api` URL) has nothing to ask the
+              router about, so then the name is only a name. The panel hangs off the name that opens
+              it; the view-level overlay behind it is at the bottom of this tree. */}
+          <div className="relative">
+            <h1 className="flex items-center gap-1.5 text-sm font-semibold">
+              {roomId !== "" ? (
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <button
+                        type="button"
+                        onClick={() => setPanel((open) => (open === "status" ? "none" : "status"))}
+                        aria-expanded={panel === "status"}
+                        aria-label="Room info"
+                        className="-mx-1 inline-flex items-center gap-1.5 rounded px-1 py-0.5 transition-colors hover:bg-muted/60"
+                      />
+                    }
+                  >
+                    <Server className="h-4 w-4 text-primary" />
+                    {title}
+                    <Info className="h-3 w-3 text-muted-foreground" />
+                  </TooltipTrigger>
+                  <TooltipContent>Room info</TooltipContent>
+                </Tooltip>
+              ) : (
+                <>
+                  <Server className="h-4 w-4 text-primary" />
+                  {title}
+                </>
+              )}
+            </h1>
+            {panel === "status" ? (
+              <RoomStatusPanel
+                routerBase={routerBase}
+                roomId={roomId}
+                getAuthHeaders={authHeaders}
+                owner={owner}
+                email={ownerEmail}
+                onClose={() => setPanel("none")}
+              />
+            ) : null}
+          </div>
           {access !== undefined || accessLevel !== undefined ? (
             <LevelControl level={level} onChange={access === undefined ? undefined : switchLevel} />
           ) : null}
@@ -299,6 +362,16 @@ export default function NdmspcRoom({
         ) : (
           <NdmspcMcpTools apiUrl={activeUrl} session={room$.session} title="Tools" />
         )}
+
+        {/* Clicking anywhere else closes the room-info panel, which hangs off the room's name in the
+            header (see its trigger): this is only the overlay behind it. */}
+        {panel === "status" ? (
+          <div
+            className="absolute inset-0 z-30"
+            onClick={() => setPanel("none")}
+            aria-hidden="true"
+          />
+        ) : null}
 
         {/* The info floats over the view; the log is a modal dialog with its own backdrop. */}
         {panel === "info" ? (

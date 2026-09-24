@@ -82,10 +82,12 @@ export default function RoomDetail({
   const state = room.state !== "" ? room.state : room.ready ? "ready" : "not ready";
   const pods = room.preparing ? "–" : `${room.replicas}${room.active ? " (active)" : " (idle)"}`;
   // A room the router gave tokens to refuses traffic without one, so the links handed out carry the
-  // token of the level being looked at: one room issues a read-write and a read-only link.
+  // token of the level being looked at: one room issues a read-write and a read-only link. The page
+  // URL also carries that level (`?access=`), so whoever follows the link opens the room at it and
+  // the app knows a read-only link without having to probe the token.
   const access = room.access;
   const token = access ? (level === "ro" ? access.ro : access.rw) : "";
-  const pageUrl = roomPageUrl(baseUrl, room.room, token);
+  const pageUrl = roomPageUrl(baseUrl, room.room, token, access ? level : undefined);
   const apiUrl = roomServingUrl(baseUrl, room.room, token);
   const wsUrl = roomServingWsUrl(baseUrl, room.room, token);
 

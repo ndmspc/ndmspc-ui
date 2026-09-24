@@ -12,6 +12,11 @@ import "./index.css";
 export { AnalyticsConsent } from "./components/AnalyticsConsent";
 export { NdmspcApp } from "./components/NdmspcApp";
 export type { NdmspcAppProps } from "./components/NdmspcApp";
+
+// Room link: honoring the room's own page URL (`?room=<id>&token=<hex>&access=level`)
+// on load — entering the room, signing in first when a provider is configured.
+export { NdmspcRoomLink } from "./components/NdmspcRoomLink";
+export type { NdmspcRoomLinkProps, NdmspcRoomLinkValue } from "./components/NdmspcRoomLink";
 export { randomUUID } from "./compatibility/cryptoCompatibility";
 export { isLegacyWebXRRuntime } from "./compatibility/webxrCompatibility";
 
@@ -91,7 +96,14 @@ export type { NdmspcRoomsProps } from "./components/NdmspcRooms";
 export { NdmspcWsClient, NdmspcWsRequestError } from "./room";
 export { NdmspcRoomSession } from "./room";
 export type { NdmspcRoomSessionOptions, NdmspcRoomSnapshot } from "./room";
-export { defaultHandlers, roomApiBase, roomMcpUrl, roomWsUrl } from "./room";
+export {
+  defaultHandlers,
+  roomApiBase,
+  roomIdOf,
+  roomMcpUrl,
+  roomRouterBaseOf,
+  roomWsUrl,
+} from "./room";
 export type {
   NdmspcClientSample,
   NdmspcHandlerContext,
