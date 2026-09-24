@@ -1,3 +1,16 @@
+# One pipeline per push. A branch with an open merge request would otherwise get
+# two: a branch pipeline (push event) and a merge-request pipeline, because the
+# catch-all `- when: on_success` in `test` also matches merge_request_event. The
+# branch pipeline is the merge gate here (see the note above `test`), so
+# merge-request pipelines are switched off entirely. Tags must stay allowed: they
+# publish the npm package and the packaged page.
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      when: never
+    - if: $CI_COMMIT_TAG
+    - if: $CI_COMMIT_BRANCH
+
 variables:
   PUBLIC_URL: "/ndmspc-ui/" # slash is important
   IMAGE: node:24
@@ -13,7 +26,7 @@ stages:
 # Gate job. Format and lint run first so a cheap oxfmt/oxlint finding fails
 # before the expensive builds. This is the only place format and lint are
 # enforced (the local pre-commit hook is skipped by `git commit --no-verify`).
-# On main only lint and format run: the merge-request pipeline must already have
+# On main only lint and format run: the branch pipeline must already have
 # passed, so the builds would just duplicate `pages`/`release-next`. Tags only
 # publish artifacts.
 test:
