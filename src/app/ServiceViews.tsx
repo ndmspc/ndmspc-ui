@@ -22,7 +22,7 @@ import {
   useNdmspcRoom,
   useOptionalNdmspcAuth,
 } from "@/lib";
-import type { NdmspcToolsMode, NdmspcToolsView, NdmspcWsPhase } from "@/lib";
+import type { NdmspcToolsMode, NdmspcWsPhase } from "@/lib";
 // Internal primitives, reached the same way `@/lib/utils` is: this app ships in
 // the library's own repo and is its sandbox, not a package consumer.
 import { Button } from "@/lib/components/ui/button";
@@ -32,6 +32,7 @@ import { env } from "@/lib/utils/runtimeEnv";
 
 import { AUTH_SERVICE } from "./services";
 import type { NdmspcService } from "./services";
+import { toolsViewFromEnv } from "./serviceList";
 
 /** Room `/api` URL, for the views that talk to a single room. */
 const ROOM_API_URL = env("VITE_NDMSPC_ROOM_API_URL") ?? NDMSPC_ROOM_DEFAULT_API_URL;
@@ -352,12 +353,6 @@ function ConnectionChip({ phase, clients }: { phase: NdmspcWsPhase; clients: num
       ) : null}
     </span>
   );
-}
-
-/** Parses the tool-panel choice; `undefined` keeps the library default ("group"). */
-function toolsViewFromEnv(value: string | undefined): NdmspcToolsView | undefined {
-  const normalized = value?.trim().toLowerCase();
-  return normalized === "mcp" || normalized === "group" ? normalized : undefined;
 }
 
 /** Parses an optional numeric env var; `undefined` keeps the library default. */

@@ -183,11 +183,23 @@ export class NdmspcRoomClient {
     return toBackup(payload);
   }
 
-  /** Ensures every room named in a backup document and replays its session. */
+  /**
+   * Ensures every room named in a backup document and replays its session.
+   *
+   * `replace` deletes the rooms it names that the router already tracks before restoring them, so the
+   * document's session is what they come back holding. Without it a restore is additive: a room that
+   * is already in use is left alone (`session: "live"`), and a restore over it changes nothing.
+   */
   async restore(
     document: NdmspcRoomBackup | Record<string, unknown>,
+    options: { replace?: boolean } = {},
   ): Promise<NdmspcRoomRestoreResult> {
-    const payload = await this.callTool("room_restore", { method: "POST", document });
+    const payload = await this.callTool("room_restore", {
+      method: "POST",
+      document,
+      // Only sent when asked for: the router is additive unless a caller says otherwise.
+      ...(options.replace === true ? { replace: true } : {}),
+    });
     return {
       restored: asArray(payload["restored"]).map(toRestoreEntry),
       failed: asArray(payload["failed"]).map(toRestoreEntry),

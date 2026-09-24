@@ -90,3 +90,39 @@ export function roomMcpUrl(apiUrl: string): string {
   }
   return absolute ? parsed.toString() : `${parsed.pathname}${parsed.search}`;
 }
+
+/** The room id a room's `/api` URL names (`?room=`); "" for one that names none. */
+export function roomIdOf(apiUrl: string): string {
+  const parsed = parseApiUrl(apiUrl);
+  if (parsed === null) return "";
+  return parsed.searchParams.get("room") ?? "";
+}
+
+/**
+ * The router base a room's `/api` URL sits under.
+ *
+ * A room reached through the router is addressed as `<router>/api?room=<id>`, and the router's own
+ * endpoint is `<router>/api/mcp` — so the room's path and query come off, and what is left is what a
+ * caller asks the router *about* the room with (`room/status`, `room/list`). A relative `/api` URL
+ * yields "" — the router is the page's own origin, which `/api/mcp` already means.
+ */
+export function roomRouterBaseOf(apiUrl: string): string {
+  const base = roomApiBase(apiUrl);
+  if (base === "") return "";
+
+  const parsed = parseApiUrl(base);
+  if (parsed === null) return "";
+  const path = parsed.pathname.replace(/\/api\/?$/, "").replace(/\/$/, "");
+  return isAbsolute(base) ? `${parsed.origin}${path}` : path;
+}
+
+/** A room's `/api` URL as a URL, or `null` when it cannot be read as one. */
+function parseApiUrl(apiUrl: string): URL | null {
+  const base = roomApiBase(apiUrl);
+  if (base === "") return null;
+  try {
+    return new URL(base, globalThis.location?.href ?? "http://localhost");
+  } catch {
+    return null;
+  }
+}

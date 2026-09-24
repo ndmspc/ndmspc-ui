@@ -35,7 +35,11 @@ export interface NdmspcRoomsApi extends NdmspcRoomStateSnapshot {
   status: (room: string) => Promise<void>;
   close: (room: string) => Promise<void>;
   backup: () => Promise<NdmspcRoomBackup | null>;
-  restore: (document: NdmspcRoomBackup) => Promise<NdmspcRoomRestoreResult | null>;
+  /** Ensures and replays the rooms of a backup document; `replace` deletes the existing ones first. */
+  restore: (
+    document: NdmspcRoomBackup,
+    options?: { replace?: boolean },
+  ) => Promise<NdmspcRoomRestoreResult | null>;
   pause: () => void;
   resume: () => void;
 }

@@ -29,12 +29,13 @@ import type {
   NdmspcRoomBackup,
   NdmspcRoomEntry,
   NdmspcRoomInfo,
+  NdmspcRoomRestoreResult,
   NdmspcRoomViewer,
 } from "../../rooms/types";
 import { cn } from "../../utils";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
-import { ConfirmCloseDialog, CreateRoomDialog } from "./dialogs";
+import { ConfirmCloseDialog, CreateRoomDialog, RestoreRoomsDialog } from "./dialogs";
 import { downloadJson } from "./format";
 import RoomDetail from "./RoomDetail";
 import RoomRouterPanel from "./RoomRouterPanel";
@@ -83,7 +84,7 @@ export interface NdmspcRoomsProps {
   className?: string;
 }
 
-type DialogKind = "none" | "create" | "delete";
+type DialogKind = "none" | "create" | "delete" | "restore";
 
 export default function NdmspcRooms({
   baseUrl = "",
@@ -146,6 +147,12 @@ export default function NdmspcRooms({
 
   const [selected, setSelected] = useState(0);
   const [dialog, setDialog] = useState<DialogKind>("none");
+  /** The backup document a restore was asked for: what the review dialog shows before it runs. */
+  const [restoreDocument, setRestoreDocument] = useState<NdmspcRoomBackup | null>(null);
+  /** What the router answered for it, once it has; `null` until then. */
+  const [restoreResult, setRestoreResult] = useState<NdmspcRoomRestoreResult | null>(null);
+  /** Whether the restore has been started, so a stale error is not shown as its outcome. */
+  const [restoreStarted, setRestoreStarted] = useState(false);
   /** Whether the router's own panel (cluster capacity) is open; it reads the cluster while it is. */
   const [showRouter, setShowRouter] = useState(false);
   const [notice, setNotice] = useState("");
@@ -202,6 +209,10 @@ export default function NdmspcRooms({
     });
   };
 
+  /**
+   * Reads a backup file and opens the review on it. A restore creates rooms, so what the document
+   * holds is shown - and confirmed - before anything is created, rather than after.
+   */
   const restore = (file: File) => {
     setNotice("");
     void file
@@ -212,11 +223,29 @@ export default function NdmspcRooms({
           setNotice("That file is not a room backup (no rooms array).");
           return;
         }
-        return rooms.restore(parsed);
+        if (parsed.rooms.length === 0) {
+          setNotice("That backup names no rooms.");
+          return;
+        }
+        setRestoreDocument(parsed);
+        setRestoreResult(null);
+        setRestoreStarted(false);
+        setDialog("restore");
       })
       .catch(() => {
         setNotice("Could not read that file as a room backup.");
       });
+  };
+
+  /**
+   * Runs the restore the dialog is showing, and keeps its outcome for the dialog to report.
+   * `replace` is the dialog's choice: the rooms the document names that the router already has are
+   * deleted first, so the document's session is what they come back holding.
+   */
+  const confirmRestore = (replace: boolean) => {
+    if (restoreDocument === null) return;
+    setRestoreStarted(true);
+    void rooms.restore(restoreDocument, { replace }).then(setRestoreResult);
   };
 
   const message = notice !== "" ? notice : rooms.error !== "" ? rooms.error : rooms.message;
@@ -395,6 +424,18 @@ export default function NdmspcRooms({
             busy={rooms.busy}
             busyLabel={rooms.busyLabel}
             onConfirm={remove}
+            onClose={() => setDialog("none")}
+          />
+        ) : null}
+        {dialog === "restore" && restoreDocument !== null ? (
+          <RestoreRoomsDialog
+            document={restoreDocument}
+            existing={rooms.rooms.map((room) => room.room)}
+            busy={rooms.busy}
+            busyLabel={rooms.busyLabel}
+            result={restoreResult}
+            error={restoreStarted && restoreResult === null ? rooms.error : ""}
+            onRestore={confirmRestore}
             onClose={() => setDialog("none")}
           />
         ) : null}

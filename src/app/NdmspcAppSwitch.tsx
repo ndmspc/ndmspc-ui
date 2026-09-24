@@ -1,11 +1,13 @@
 import { useEffect, useState } from "react";
 
 import { cn } from "@/lib/utils";
-import { NdmspcBootSplash } from "@/lib";
+import { NdmspcBootSplash, NdmspcRoomLink } from "@/lib";
+import { env } from "@/lib/utils/runtimeEnv";
 import NdmspcNgntAppOld from "@/app_old/components/pages/NdmspcNgntAppOld";
 import { RoomView, RoomsView, ToolsView } from "./ServiceViews";
-import { SERVICES } from "./services";
+import { AUTH_SERVICE, SERVICES } from "./services";
 import type { NdmspcService, NdmspcServiceKey } from "./services";
+import { boolFromEnv, toolsViewFromEnv } from "./serviceList";
 
 type Variant = "legacy" | NdmspcServiceKey;
 
@@ -34,6 +36,15 @@ const DEFAULT_VARIANT: Variant = SERVICES[0].key;
 
 const VARIANT_KEY = "ndmspc:ui-variant";
 
+/** Whether a room link in the page URL is honored (`VITE_NDMSPC_ROOM_LINK_ENABLED`). */
+const ROOM_LINK_ENABLED = boolFromEnv(env("VITE_NDMSPC_ROOM_LINK_ENABLED"));
+
+/** Which tool panel the entered room shows (`VITE_NDMSPC_ROOM_TOOLS_VIEW`). */
+const ROOM_TOOLS_VIEW = toolsViewFromEnv(env("VITE_NDMSPC_ROOM_TOOLS_VIEW"));
+
+/** The router base a room link resolves against; empty = the UI's own origin. */
+const ROOM_BASE_URL = env("VITE_NDMSPC_ROOM_URL");
+
 export default function NdmspcAppSwitch() {
   const [variant, setVariant] = useState(readStoredVariant);
 
@@ -59,47 +70,57 @@ export default function NdmspcAppSwitch() {
           WebGL canvas is far cheaper to keep than to rebuild, and `hidden`
           (display:none) rather than `invisible` keeps its painted layers from
           lingering over the active view. */}
-      <div className="relative h-full w-full">
-        <div className={cn("absolute inset-0", variant !== "legacy" && "hidden")}>
-          <NdmspcNgntAppOld />
+      {/* A room link in the page URL is honored here, once for the whole app: a pending
+          link takes the shell over with its room, whatever tab this build opens on
+          otherwise. Without one (or with the feature off) this is transparent. */}
+      <NdmspcRoomLink
+        enabled={ROOM_LINK_ENABLED}
+        authService={AUTH_SERVICE}
+        baseUrl={ROOM_BASE_URL}
+        toolsView={ROOM_TOOLS_VIEW}
+      >
+        <div className="relative h-full w-full">
+          <div className={cn("absolute inset-0", variant !== "legacy" && "hidden")}>
+            <NdmspcNgntAppOld />
+          </div>
+          {SERVICES.map((service) =>
+            variant === service.key ? (
+              <div key={service.key} className="absolute inset-0">
+                <ServicePane service={service} />
+              </div>
+            ) : null,
+          )}
         </div>
-        {SERVICES.map((service) =>
-          variant === service.key ? (
-            <div key={service.key} className="absolute inset-0">
-              <ServicePane service={service} />
-            </div>
-          ) : null,
-        )}
-      </div>
 
-      <div className="fixed bottom-4 left-1/2 z-[9999] -translate-x-1/2">
-        <div
-          role="tablist"
-          aria-label="NDMSPC UI version"
-          className="flex items-center gap-0.5 rounded-full border border-border/60 bg-background/80 p-0.5 shadow-lg backdrop-blur-md"
-        >
-          {VARIANTS.map(({ key, label }) => {
-            const isActive = variant === key;
-            return (
-              <button
-                key={key}
-                type="button"
-                role="tab"
-                aria-selected={isActive}
-                onClick={() => setVariant(key)}
-                className={cn(
-                  "rounded-full px-3 py-1 text-xs font-medium transition-colors",
-                  isActive
-                    ? "bg-primary text-primary-foreground shadow-sm"
-                    : "text-muted-foreground hover:text-foreground",
-                )}
-              >
-                {label}
-              </button>
-            );
-          })}
+        <div className="fixed bottom-4 left-1/2 z-[9999] -translate-x-1/2">
+          <div
+            role="tablist"
+            aria-label="NDMSPC UI version"
+            className="flex items-center gap-0.5 rounded-full border border-border/60 bg-background/80 p-0.5 shadow-lg backdrop-blur-md"
+          >
+            {VARIANTS.map(({ key, label }) => {
+              const isActive = variant === key;
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  role="tab"
+                  aria-selected={isActive}
+                  onClick={() => setVariant(key)}
+                  className={cn(
+                    "rounded-full px-3 py-1 text-xs font-medium transition-colors",
+                    isActive
+                      ? "bg-primary text-primary-foreground shadow-sm"
+                      : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  {label}
+                </button>
+              );
+            })}
+          </div>
         </div>
-      </div>
+      </NdmspcRoomLink>
 
       {/* App-wide startup overlay; any boot work can drive it via the library's
           showBootSplash/hideBootSplash (the auth service does, around the

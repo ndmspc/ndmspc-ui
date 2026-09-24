@@ -117,6 +117,16 @@ router's rooms with their live state (`preparing`, `idle`, `active`,
 (`?room=`) and WebSocket URLs, exports/imports the whole room set, and polls every
 5 s (pausable).
 
+**Restoring reviews the document before it creates anything.** Choosing a backup file opens a dialog
+with what it holds — each room, whose it is, whether a session comes back with it, and the router it
+was exported from — and the restore runs only when confirmed. A room the router already has is the one
+choice worth making: `replace them` (the default when there is one) deletes it first, so the document's
+session is what it comes back holding, while `keep them` leaves it as it is — a room in use keeps its
+own session, and only the missing rooms are created. While it runs the dialog says so (the router
+creates each room and waits for its revision, so it takes a while), and when it finishes each room is
+marked `restored`, `live` (left alone) or `failed` with the router's own reason. Rooms the document
+does not name are untouched either way.
+
 The library reads no environment variables, so the app supplies the router URL: set
 `VITE_NDMSPC_ROOM_URL` (empty/omitted = the UI's own origin). A cross-origin router
 must answer the CORS `OPTIONS` preflight for `POST /api/mcp`, including the
@@ -147,6 +157,33 @@ link that gets handed on is chosen where it is copied. A room that reports no `a
 before this existed — enforces nothing, and then the switch is not shown and the URLs stay as they
 were; the same tokens and the same switch are in `ndmspc-room-tui`, so both views hand out the same
 link.
+
+**The links are absolute, and the page URL can be handed on.** The pane resolves a relative base
+against the page's own origin, so with an empty `VITE_NDMSPC_ROOM_URL` — the UI served from the
+router — the page URL reads `http://host/?room=…&token=…&access=…` instead of a bare `?room=…`, and
+the api and websocket URLs carry that host too. The page URL is the room's _own_ page (the router
+sends a request carrying `?room=` to that room, which serves this page), so opening it in another
+browser lands in the room: `NdmspcRoomLink` reads the parameters on load, signs the visitor in first
+when a sign-in method is configured (the link survives the provider redirect) and then opens the room
+at the level the link names — a read-only link lists no tools rather than asking for them, and the
+room refuses the page when `access` disagrees with `token`, so an edited level does not open. `Back`
+returns to the app and drops the parameters, token included. Set `VITE_NDMSPC_ROOM_LINK_ENABLED=false`
+to ignore a link and always open the app's own views; the component is exported for an app that
+mounts its own shell:
+
+```tsx
+<NdmspcRoomLink authService={auth} baseUrl={routerUrl}>
+  <App />
+</NdmspcRoomLink>
+```
+
+**The room's name shows what the router knows about it.** In the single-room view the name is a
+button: it opens the router's account of that room — owner, revision, state, pods, profile, cpu/memory,
+last seen, expiry, and why its container last died — the same fields the rooms pane shows, read from
+the router (`room_list`) when the panel opens. The router answers with the rooms its caller may see
+(its owner, or every room for an admin), so a room it does not list for you is said to be exactly
+that rather than shown as empty. A room whose `/api` URL names no id (`?room=`) has nothing to ask
+about, and there the name stays a plain title.
 
 **Rooms belong to whoever creates them, and the view shows only what its user may see.** A room's
 `owner` arrives with it (a user name, or an email when that is all a token carries; absent for a room

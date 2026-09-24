@@ -277,12 +277,21 @@ export class NdmspcRoomService {
     return document;
   };
 
-  /** Ensures and replays every room in a backup document; returns the outcome (or `null`). */
-  restore = async (document: NdmspcRoomBackup): Promise<NdmspcRoomRestoreResult | null> => {
+  /**
+   * Ensures and replays every room in a backup document; returns the outcome (or `null`).
+   *
+   * `replace` deletes the rooms it names that the router already tracks before restoring them, so the
+   * document's session is what they come back holding; without it a room that is already in use is
+   * left alone (`session: "live"`) and a restore over it changes nothing.
+   */
+  restore = async (
+    document: NdmspcRoomBackup,
+    options: { replace?: boolean } = {},
+  ): Promise<NdmspcRoomRestoreResult | null> => {
     if (this.refuseWhileBusy()) return null;
     let result: NdmspcRoomRestoreResult | null = null;
-    await this.run("restoring rooms", async () => {
-      result = await this.client.restore(document);
+    await this.run(options.replace === true ? "replacing rooms" : "restoring rooms", async () => {
+      result = await this.client.restore(document, options);
       this.setState({
         error: "",
         message: `restored ${result.restored.length} room(s), ${result.failed.length} failed`,

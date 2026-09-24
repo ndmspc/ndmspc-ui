@@ -6,7 +6,7 @@
  * rendered inside `NdmspcAuthProvider`.
  */
 import { KeyRound, Loader2, ShieldCheck } from "lucide-react";
-import type { ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 
 import type { NdmspcAuthKind } from "../../auth/types";
 import { useNdmspcAuth } from "../../react/useNdmspcAuth";
@@ -20,6 +20,19 @@ export interface NdmspcLoginProps {
   title?: string;
   /** Sub-heading shown on the sign-in card. */
   description?: string;
+  /**
+   * Sign the user in without waiting for a click. Defaults to `false`. It acts
+   * only when there is one sign-in option to take - with several, choosing one is
+   * the user's, so the card is shown instead. The login is attempted once.
+   */
+  autoLogin?: boolean;
+  /**
+   * What the automatic sign-in is for, when the caller wants it attempted once per
+   * session rather than once per page load (e.g. the room link being opened). Given
+   * one, the attempt is remembered in `sessionStorage`, so a provider round-trip
+   * that comes back unsigned-in does not send the browser out again and again.
+   */
+  autoLoginKey?: string;
   className?: string;
 }
 
@@ -29,13 +42,43 @@ const KIND_ICONS: Record<NdmspcAuthKind, typeof KeyRound> = {
   x509: ShieldCheck,
 };
 
+/** The session key remembering which `autoLoginKey` has already been tried. */
+const AUTO_LOGIN_KEY = "ndmspc:autologin";
+
+/** Whether `key` has not been tried yet this session; remembers it when it has not. */
+function claimAutoLogin(key: string): boolean {
+  try {
+    if (sessionStorage.getItem(AUTO_LOGIN_KEY) === key) return false;
+    sessionStorage.setItem(AUTO_LOGIN_KEY, key);
+  } catch {
+    // Storage unavailable: try once per mount rather than never.
+  }
+  return true;
+}
+
 export default function NdmspcLogin({
   children,
   title = "NDMSPC",
   description = "Sign in to continue.",
+  autoLogin = false,
+  autoLoginKey,
   className,
 }: NdmspcLoginProps) {
   const { status, error, options, login } = useNdmspcAuth();
+  /** Whether the automatic sign-in has started; this mount tries it once. */
+  const autoLoginStarted = useRef(false);
+
+  // "anonymous" is the only state that means "nobody is signed in and nothing is
+  // on the way": initializing still has a session to find, and authenticating is
+  // already signing in. A single option is the case where signing in is not a
+  // choice the user has to make.
+  useEffect(() => {
+    if (!autoLogin || autoLoginStarted.current) return;
+    if (status !== "anonymous" || options.length !== 1) return;
+    if (autoLoginKey !== undefined && !claimAutoLogin(autoLoginKey)) return;
+    autoLoginStarted.current = true;
+    void login();
+  }, [autoLogin, autoLoginKey, status, options, login]);
 
   // "signing-out" still counts as signed in: the profile stays on screen (with a
   // spinner in NdmspcUserInfo) until the provider round-trip finishes, instead of

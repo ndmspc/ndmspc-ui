@@ -9,7 +9,7 @@ export { NdmspcWsClient, NdmspcWsRequestError } from "./NdmspcWsClient";
 export { NdmspcRoomSession } from "./NdmspcRoomSession";
 export type { NdmspcRoomSessionOptions, NdmspcRoomSnapshot } from "./NdmspcRoomSession";
 export { defaultHandlers } from "./handlers";
-export { roomApiBase, roomMcpUrl, roomWsUrl } from "./url";
+export { roomApiBase, roomIdOf, roomMcpUrl, roomRouterBaseOf, roomWsUrl } from "./url";
 export type { NdmspcRoomUrlOptions } from "./url";
 export type {
   NdmspcClientSample,
