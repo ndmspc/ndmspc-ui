@@ -1,6 +1,8 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 
+import { env } from "@/lib/utils/runtimeEnv";
+
 export interface ApiServer {
   id: string;
   name: string;
@@ -18,7 +20,7 @@ const FALLBACK_SERVER: ApiServer = {
 // Parses VITE_NDMSPC_API_SERVERS="<name>|<url>,<name2>|<url2>" into the servers
 // list used to seed the store the first time a user has none configured yet.
 function parseDefaultServers(): ApiServer[] {
-  const raw = import.meta.env.VITE_NDMSPC_API_SERVERS as string | undefined;
+  const raw = env("VITE_NDMSPC_API_SERVERS");
   if (!raw) return [FALLBACK_SERVER];
 
   const servers = raw

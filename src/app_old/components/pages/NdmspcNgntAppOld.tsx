@@ -1,4 +1,6 @@
 import React, { useState, useRef, useEffect, useCallback, useSyncExternalStore } from "react";
+
+import { env } from "@/lib/utils/runtimeEnv";
 import { useStore, generateDefaults } from "../../store/useStore";
 import { useApiStore } from "../../store/useApiStore";
 import { useConnectionStore } from "../../store/useConnectionStore";
@@ -386,9 +388,9 @@ function NdmspcNgntAppOld() {
   const wsAuthError = useConnectionStore((state) => state.wsAuthError);
   const [isAuthenticated, keycloakToken, , login] = useAuth();
   const hasKeycloakAuth =
-    Boolean(import.meta.env.VITE_KEYCLOAK_URL) &&
-    Boolean(import.meta.env.VITE_KEYCLOAK_REALM) &&
-    Boolean(import.meta.env.VITE_KEYCLOAK_CLIENT);
+    Boolean(env("VITE_KEYCLOAK_URL")) &&
+    Boolean(env("VITE_KEYCLOAK_REALM")) &&
+    Boolean(env("VITE_KEYCLOAK_CLIENT"));
   const [wsConnectSuccess, setWsConnectSuccess] = useState(false);
   const [wsConnectFailed, setWsConnectFailed] = useState(false);
   const [lastHeartbeat, setLastHeartbeat] = useState<number | null>(null);
@@ -904,7 +906,7 @@ function NdmspcNgntAppOld() {
           headers: {
             "Content-Type": "application/json",
             // Instruct server not to broadcast workspace/state to websocket for these batch requests
-            "X-NDMSPC-Suppress-Workspace-Publish": "1",
+            "X-Ndmspc-Suppress-Workspace-Publish": "1",
           },
           body: JSON.stringify(value),
         });

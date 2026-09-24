@@ -28,25 +28,26 @@ import type { NdmspcToolsMode, NdmspcToolsView, NdmspcWsPhase } from "@/lib";
 import { Button } from "@/lib/components/ui/button";
 import { Input } from "@/lib/components/ui/input";
 import { cn } from "@/lib/utils";
+import { env } from "@/lib/utils/runtimeEnv";
 
 import { AUTH_SERVICE } from "./services";
 import type { NdmspcService } from "./services";
 
 /** Room `/api` URL, for the views that talk to a single room. */
-const ROOM_API_URL = import.meta.env.VITE_NDMSPC_ROOM_API_URL ?? NDMSPC_ROOM_DEFAULT_API_URL;
+const ROOM_API_URL = env("VITE_NDMSPC_ROOM_API_URL") ?? NDMSPC_ROOM_DEFAULT_API_URL;
 
 /** Which tool panel a room or the tools view shows. */
-const ROOM_TOOLS_VIEW = toolsViewFromEnv(import.meta.env.VITE_NDMSPC_ROOM_TOOLS_VIEW);
+const ROOM_TOOLS_VIEW = toolsViewFromEnv(env("VITE_NDMSPC_ROOM_TOOLS_VIEW"));
 
 /** The room-management view: the room list, and the room it swaps to on entry. */
 export function RoomsView() {
   return (
     <NdmspcApp
       authService={AUTH_SERVICE}
-      roomsBaseUrl={import.meta.env.VITE_NDMSPC_ROOM_URL}
-      roomsRefreshSeconds={numberFromEnv(import.meta.env.VITE_NDMSPC_ROOM_REFRESH_SECONDS)}
-      roomsAdmins={listFromEnv(import.meta.env.VITE_NDMSPC_ROOM_ADMINS)}
-      roomsUser={import.meta.env.VITE_NDMSPC_ANONYMOUS_USER}
+      roomsBaseUrl={env("VITE_NDMSPC_ROOM_URL")}
+      roomsRefreshSeconds={numberFromEnv(env("VITE_NDMSPC_ROOM_REFRESH_SECONDS"))}
+      roomsAdmins={listFromEnv(env("VITE_NDMSPC_ROOM_ADMINS"))}
+      roomsUser={env("VITE_NDMSPC_ANONYMOUS_USER")}
       roomToolsView={ROOM_TOOLS_VIEW}
     />
   );

@@ -117,7 +117,7 @@ export interface NdmspcX509Provider extends NdmspcAuthProviderBase {
   timeoutMs?: number;
   /**
    * Response header carrying the authenticated identity — the ndmspc mTLS front
-   * door sets `X-NDMSPC-User`. Defaults to `"X-NDMSPC-User"`; set it to `""` to
+   * door sets `X-Ndmspc-User`. Defaults to `"X-Ndmspc-User"`; set it to `""` to
    * map the JSON body instead. The server must expose the header
    * (`Access-Control-Expose-Headers`) for a cross-origin page to read it.
    */
