@@ -95,6 +95,6 @@
   },
   "lint-staged": {
     "*.{js,jsx,mjs,cjs,ts,tsx}": "oxlint --fix",
-    "*.{js,jsx,mjs,cjs,ts,tsx,json,jsonc,css,md,html,yml,yaml}": "oxfmt"
+    "*.{js,jsx,mjs,cjs,ts,tsx,json,jsonc,css,md,html,yml,yaml}": "oxfmt --no-error-on-unmatched-pattern"
   }
 }

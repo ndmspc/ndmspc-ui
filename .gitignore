@@ -27,6 +27,4 @@ page-dist
 .env
 .env
 
-package-lock.json
-
 .commandcode
