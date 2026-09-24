@@ -1,5 +1,7 @@
 import { User, Shield, LogOut, Mail, Settings, LogIn, AlertCircle, RefreshCw, Trash2, RotateCcw, FolderOpen, Server, Plus, Check, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+
+import { env } from "@/lib/utils/runtimeEnv";
 import { Button } from "../ui/button";
 import {
   DropdownMenu,
@@ -45,9 +47,9 @@ export function UserAccount() {
   const [editUrl, setEditUrl] = useState('');
   
   const hasConfig =
-    Boolean(import.meta.env.VITE_KEYCLOAK_URL) &&
-    Boolean(import.meta.env.VITE_KEYCLOAK_REALM) &&
-    Boolean(import.meta.env.VITE_KEYCLOAK_CLIENT);
+    Boolean(env("VITE_KEYCLOAK_URL")) &&
+    Boolean(env("VITE_KEYCLOAK_REALM")) &&
+    Boolean(env("VITE_KEYCLOAK_CLIENT"));
   const [isAuthenticated, , userInfo, login, logout, , keycloakAvailable, retryLogin, errorMessage] = useAuth();
 
   const handleDeleteWorkspace = (id: string, title: string) => {

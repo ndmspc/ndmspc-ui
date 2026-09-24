@@ -180,7 +180,7 @@ Must be HTTPS. The browser presents the loaded certificate during the TLS
 handshake — JavaScript never sees it — and the identity comes back either in a
 response header or in the JSON body:
 
-- **`identityHeader`** (default `"X-NDMSPC-User"`) is the header the ndmspc mTLS front
+- **`identityHeader`** (default `"X-Ndmspc-User"`) is the header the ndmspc mTLS front
   door sets on every `/api/*` response; the value becomes the profile id/username.
   Set it to `""` to map the body only.
 - **`mapProfile`** maps the JSON body when no identity header is present (default
@@ -196,7 +196,7 @@ For a cross-origin page the server must allow it **and** expose the identity hea
 
 ```
 Access-Control-Allow-Origin: <your origin>
-Access-Control-Expose-Headers: X-NDMSPC-User, X-NDMSPC-Subject
+Access-Control-Expose-Headers: X-Ndmspc-User, X-Ndmspc-Subject
 ```
 
 The ndmspc server does this when started with `--x509-cors <origins>`; the ndmspc example
@@ -229,7 +229,10 @@ const auth = buildNdmspcAuthConfig({
 ```
 
 `src/app/services.ts` uses exactly that with `.env.local` (one `NdmspcAuthService` built from
-it is shared by every view in `src/app/ServiceViews.tsx`):
+it is shared by every view in `src/app/ServiceViews.tsx`). It reads the values through
+`src/lib/utils/runtimeEnv.ts`, which prefers a value the serving deployment injected into the
+page (`window.__NDMSPC_ENV__`) over the build-time one — see the note at the top of
+`.env.example`.
 
 | Variable                         | Provider                                         |
 | -------------------------------- | ------------------------------------------------ |

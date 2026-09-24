@@ -15,6 +15,7 @@
  * view and its tool panel, which is what the app is for.
  */
 import { buildNdmspcAuthConfig, NdmspcAuthService } from "@/lib";
+import { env } from "@/lib/utils/runtimeEnv";
 
 import { servicesFromEnv } from "./serviceList";
 import type { NdmspcService } from "./serviceList";
@@ -23,9 +24,7 @@ export { servicesFromEnv } from "./serviceList";
 export type { NdmspcService, NdmspcServiceKey } from "./serviceList";
 
 /** The views this build offers, in tab order. Never empty. */
-export const SERVICES: readonly NdmspcService[] = servicesFromEnv(
-  import.meta.env.VITE_NDMSPC_SERVICES,
-);
+export const SERVICES: readonly NdmspcService[] = servicesFromEnv(env("VITE_NDMSPC_SERVICES"));
 
 /**
  * Authentication, from the environment — see the README in `src/lib/auth` for
@@ -33,15 +32,15 @@ export const SERVICES: readonly NdmspcService[] = servicesFromEnv(
  * service is only reconfigured when the object actually changes.
  */
 const AUTH_CONFIG = buildNdmspcAuthConfig({
-  keycloakUrl: import.meta.env.VITE_KEYCLOAK_URL,
-  keycloakRealm: import.meta.env.VITE_KEYCLOAK_REALM,
-  keycloakClientId: import.meta.env.VITE_KEYCLOAK_CLIENT,
-  keycloakIdentityProviders: import.meta.env.VITE_KEYCLOAK_IDPS,
-  keycloakLoginMode: import.meta.env.VITE_KEYCLOAK_LOGIN_MODE,
-  oidcIssuer: import.meta.env.VITE_CERN_OIDC_ISSUER,
-  oidcClientId: import.meta.env.VITE_CERN_OIDC_CLIENT,
-  oidcTokenEndpoint: import.meta.env.VITE_CERN_OIDC_TOKEN_ENDPOINT,
-  x509ProbeUrl: import.meta.env.VITE_X509_PROBE_URL,
+  keycloakUrl: env("VITE_KEYCLOAK_URL"),
+  keycloakRealm: env("VITE_KEYCLOAK_REALM"),
+  keycloakClientId: env("VITE_KEYCLOAK_CLIENT"),
+  keycloakIdentityProviders: env("VITE_KEYCLOAK_IDPS"),
+  keycloakLoginMode: env("VITE_KEYCLOAK_LOGIN_MODE"),
+  oidcIssuer: env("VITE_CERN_OIDC_ISSUER"),
+  oidcClientId: env("VITE_CERN_OIDC_CLIENT"),
+  oidcTokenEndpoint: env("VITE_CERN_OIDC_TOKEN_ENDPOINT"),
+  x509ProbeUrl: env("VITE_X509_PROBE_URL"),
 });
 
 /**

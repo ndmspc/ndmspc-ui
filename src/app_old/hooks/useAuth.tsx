@@ -1,10 +1,12 @@
 import { useState, useEffect } from "react";
 import Keycloak from "keycloak-js";
 
+import { env } from "@/lib/utils/runtimeEnv";
+
 const client = new Keycloak({
-  url: import.meta.env.VITE_KEYCLOAK_URL,
-  realm: import.meta.env.VITE_KEYCLOAK_REALM,
-  clientId: import.meta.env.VITE_KEYCLOAK_CLIENT,
+  url: env("VITE_KEYCLOAK_URL") ?? "",
+  realm: env("VITE_KEYCLOAK_REALM") ?? "",
+  clientId: env("VITE_KEYCLOAK_CLIENT") ?? "",
 });
 
 export interface UserInfo {
@@ -45,9 +47,9 @@ const LEGACY_KEYCLOAK_ENABLED = false;
 
 const hasConfig =
   LEGACY_KEYCLOAK_ENABLED &&
-  Boolean(import.meta.env.VITE_KEYCLOAK_URL) &&
-  Boolean(import.meta.env.VITE_KEYCLOAK_REALM) &&
-  Boolean(import.meta.env.VITE_KEYCLOAK_CLIENT);
+  Boolean(env("VITE_KEYCLOAK_URL")) &&
+  Boolean(env("VITE_KEYCLOAK_REALM")) &&
+  Boolean(env("VITE_KEYCLOAK_CLIENT"));
 
 /**
  * keycloak-js only allows client.init() once per page load. Several components
@@ -125,7 +127,7 @@ function userInfoFromToken(): UserInfo | null {
 async function isServerRunning(): Promise<boolean> {
   if (!hasConfig) return false;
   try {
-    const keycloakUrl = import.meta.env.VITE_KEYCLOAK_URL;
+    const keycloakUrl = env("VITE_KEYCLOAK_URL") ?? "";
     await fetch(keycloakUrl, {
       method: "HEAD",
       mode: "no-cors", // Bypass CORS check

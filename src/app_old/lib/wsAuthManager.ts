@@ -1,4 +1,5 @@
 import { brokerManagerGet } from "@ndmspc/ndmvr";
+import { env } from "@/lib/utils/runtimeEnv";
 import { client as keycloakClient } from "../hooks/useAuth";
 import { useConnectionStore } from "../store/useConnectionStore";
 
@@ -80,9 +81,9 @@ const ANONYMOUS_EVENTS = new Set(["welcome", "heartbeat", "clients"]);
 
 function hasKeycloakConfig(): boolean {
   return Boolean(
-    import.meta.env.VITE_KEYCLOAK_URL &&
-      import.meta.env.VITE_KEYCLOAK_REALM &&
-      import.meta.env.VITE_KEYCLOAK_CLIENT
+    env("VITE_KEYCLOAK_URL") &&
+      env("VITE_KEYCLOAK_REALM") &&
+      env("VITE_KEYCLOAK_CLIENT")
   );
 }
 

@@ -1,3 +1,5 @@
+import { env } from "@/lib/utils/runtimeEnv";
+
 type GtagWindow = Window & {
   gtag?: (...args: unknown[]) => void;
   dataLayer?: unknown[];
@@ -12,7 +14,7 @@ function gtagWindow() {
  * VITE_GA_ID environment variable. Empty when analytics is not configured.
  */
 export function getGtagId(): string {
-  return (import.meta.env.VITE_GA_ID as string | undefined) || "";
+  return env("VITE_GA_ID") || "";
 }
 
 export function isAnalyticsConfigured(): boolean {

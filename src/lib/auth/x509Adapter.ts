@@ -4,7 +4,7 @@
  * The mutual-TLS handshake is performed by the browser, not by this code: the
  * `fetch` below only triggers it by requesting an endpoint that demands a
  * client certificate. On success the certificate's identity is read from a
- * response header (the ndmspc front door sets `X-NDMSPC-User`) or, when the
+ * response header (the ndmspc front door sets `X-Ndmspc-User`) or, when the
  * header is absent, from the JSON body.
  */
 import type { NdmspcUserProfile, NdmspcUserProfileClaims, NdmspcX509Provider } from "./types";
@@ -19,7 +19,7 @@ import { createAuthError, firstString, isRecord, toStringArray } from "./utils";
  */
 const DEFAULT_TIMEOUT_MS = 30_000;
 /** Response header the ndmspc mutual-TLS front door uses for the identity. */
-const DEFAULT_IDENTITY_HEADER = "X-NDMSPC-User";
+const DEFAULT_IDENTITY_HEADER = "X-Ndmspc-User";
 
 export class X509Adapter {
   private readonly config: NdmspcX509Provider;

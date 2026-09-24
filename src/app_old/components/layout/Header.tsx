@@ -1,6 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { Sun, Moon, Wifi, WifiOff, X, User, Heart, Activity, LogIn, KeyRound } from "lucide-react";
 import { isAnalyticsGranted, loadGtag, clearAnalyticsConsent } from "@/lib/utils/analytics";
+import { env } from "@/lib/utils/runtimeEnv";
 import { UserAccount } from "../user/UserAccount";
 import { Button } from "../ui/button";
 import SystemStatsCompact from "./SystemStatsCompact";
@@ -253,9 +254,9 @@ export function TopHeader({ lastHeartbeat = null, wsHeartbeat = null, wsClientCo
   // Token info: prefer the live keycloak access-token claims, fall back to the
   // expiry reported by the server in the websocket `authenticated` event.
   const hasKeycloakConfig =
-    Boolean(import.meta.env.VITE_KEYCLOAK_URL) &&
-    Boolean(import.meta.env.VITE_KEYCLOAK_REALM) &&
-    Boolean(import.meta.env.VITE_KEYCLOAK_CLIENT);
+    Boolean(env("VITE_KEYCLOAK_URL")) &&
+    Boolean(env("VITE_KEYCLOAK_REALM")) &&
+    Boolean(env("VITE_KEYCLOAK_CLIENT"));
   const keycloakTokenParsed = keycloakClient.tokenParsed as (Record<string, unknown> & {
     exp?: number;
     preferred_username?: string;
@@ -287,7 +288,7 @@ export function TopHeader({ lastHeartbeat = null, wsHeartbeat = null, wsClientCo
     null;
 
   // Realm from the keycloak config, shown as <username>@<realm>.
-  const realm = import.meta.env.VITE_KEYCLOAK_REALM as string | undefined;
+  const realm = env("VITE_KEYCLOAK_REALM");
   const userLabel = displayName && realm ? `${displayName}@${realm}` : displayName;
 
   // const formatPercent = (part?: number, total?: number) => {
