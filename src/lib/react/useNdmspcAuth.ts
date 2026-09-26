@@ -26,6 +26,13 @@ export interface NdmspcAuthApi extends NdmspcAuthState {
   hasProvider: (providerId: string) => boolean;
   /** `Authorization` header when a token is held; empty for x509. */
   getAuthHeaders: () => Record<string, string>;
+  /**
+   * The access token itself, or null when there is none.
+   *
+   * For the places a header cannot go: a websocket presents its token in the first frame the server
+   * expects, so a view that watches over a socket needs the token, not the header around it.
+   */
+  getToken: () => string | null;
 }
 
 /**
@@ -46,5 +53,7 @@ export function useNdmspcAuth(): NdmspcAuthApi {
     refreshToken: service.ensureFreshToken,
     hasProvider: service.hasProvider,
     getAuthHeaders: service.getAuthHeaders,
+    // The token itself, for the places a header cannot go (a websocket's first frame).
+    getToken: service.getToken,
   };
 }

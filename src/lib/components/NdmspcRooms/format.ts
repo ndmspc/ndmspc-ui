@@ -1,7 +1,76 @@
 /**
  * NDMSPC UI — formatting helpers for the room views.
  */
-import type { NdmspcRoomProfile, NdmspcRoomResources } from "../../rooms/types";
+import type { NdmspcRoomInfo, NdmspcRoomProfile, NdmspcRoomResources } from "../../rooms/types";
+
+/** How a room's state reads to a user: the tone says how to draw the word. */
+export type RoomStateTone = "busy" | "waiting" | "failed" | "active" | "idle" | "unknown";
+
+/** A room's state in the view's own words, with what those words mean. */
+export interface RoomStateWords {
+  /** The one word for this room's state. */
+  label: string;
+  /** How to draw it. */
+  tone: RoomStateTone;
+  /** Why it reads that way, for a tooltip; the router's own reason where there is one. */
+  hint: string;
+}
+
+/**
+ * What one room's state is, in the words this view shows.
+ *
+ * The router's vocabulary is the wire's - `preparing`, `pending`, `failed`, `ready`, `not ready` - and
+ * only `pending` is renamed on the way to the screen: "pending" next to "waiting" for the same
+ * situation is one word too many, and waiting is what the room is doing (the scheduler has no room for
+ * its pod, and it comes up by itself once there is). A room that is up reads by what it is doing
+ * (`active` with pods, `idle` without), which is the one word a user acts on, and the router's reason
+ * travels in the hint.
+ *
+ * Defined once so the table's state cell, the detail pane and the room's own info panel cannot
+ * disagree about what a room is.
+ */
+export function roomState(room: NdmspcRoomInfo): RoomStateWords {
+  // Read defensively: the wire leaves a field out when it is empty (a room's reason, its creation
+  // phase), and `undefined !== ""` would otherwise read a healthy room as a failed one.
+  const error = room.error ?? "";
+  const phase = room.phase ?? "";
+  const code = room.code ?? "";
+  if (room.preparing) {
+    return {
+      label: "preparing",
+      tone: "busy",
+      hint: phase !== "" ? `being created (${phase})` : "being created",
+    };
+  }
+  if (room.state === "pending" || code === "no_capacity") {
+    return {
+      label: "waiting",
+      tone: "waiting",
+      hint: error !== "" ? error : "waiting for cluster resources",
+    };
+  }
+  if (error !== "" || room.state === "failed") {
+    return {
+      label: code === "container_error" ? "killed" : "failed",
+      tone: "failed",
+      hint: error !== "" ? error : "the room could not be created",
+    };
+  }
+  if (room.ready) {
+    return room.active
+      ? {
+          label: "active",
+          tone: "active",
+          hint: "somebody is in it - a room with a running pod is never swept",
+        }
+      : {
+          label: "idle",
+          tone: "idle",
+          hint: "no pods - a room wakes when it is used, and the router deletes it when its expiry runs out",
+        };
+  }
+  return { label: "not ready", tone: "unknown", hint: "the room is not serving" };
+}
 
 /** The ceiling a room declares: its limits, or else the requests. The rooms table shows these. */
 function declared(resources: NdmspcRoomResources | undefined): {
@@ -133,16 +202,33 @@ export function formatAge(epochSeconds: number, nowMs: number): string {
  * How long a room has left before the router sweeps it, as a phrase that follows "expires":
  * `in 42m`, `now`, `not swept`, `unknown`.
  *
- * The router's `lastSeen` moves whenever it is asked about the room (an open, or a status of the room
- * someone is looking at), and its sweep deletes a room whose `lastSeen` is older than the idle TTL —
- * so this reads "expires …, unless something asks about it again". A countdown rather than a
- * timestamp: it says whether anything needs doing, and the browser's clock is not the cluster's.
+ * The router's `lastSeen` moves whenever it has evidence of the room being wanted — it was asked about
+ * (an open, or a status of the room someone is looking at), or its pod was found running, which is the
+ * only way it can tell that somebody is in a room at all (traffic into a room never reaches it) — and
+ * its sweep deletes a room whose `lastSeen` is older than the idle TTL. So this reads "expires …,
+ * unless it is asked about again or it is in use" (a room in use is never swept), and a room being
+ * created or waiting for resources is never swept either. A countdown rather than a timestamp: it says
+ * whether anything needs doing, and the browser's clock is not the cluster's.
  */
 export function formatExpiry(lastSeen: number, ttlSeconds: number, nowMs: number): string {
   if (ttlSeconds <= 0) return "not swept"; // this deployment keeps rooms until they are closed
   if (lastSeen <= 0) return "unknown"; // never stamped: a room still being created
   const remaining = lastSeen + ttlSeconds - Math.floor(nowMs / 1000);
-  return remaining <= 0 ? "now" : `in ${formatSeconds(remaining)}`;
+  // "deleted", not only "expires": an idle room is the one this happens to, and the countdown is what
+  // says when - the two words belong together or the number looks like it belongs to nothing.
+  return remaining <= 0 ? "deleted now" : `deleted in ${formatSeconds(remaining)}`;
+}
+
+/**
+ * What to show for a room's idle TTL: `in use` while its pod is running, otherwise the countdown to
+ * when the sweep takes it.
+ *
+ * The router never sweeps a room somebody is in, and a running pod is how it knows that - so a room
+ * with one has no expiry to count down to, and saying so is more use than a number that keeps being
+ * pushed forward. Once the pod has gone the countdown is real.
+ */
+export function roomExpiry(room: NdmspcRoomInfo, ttlSeconds: number, nowMs: number): string {
+  return room.active ? "in use" : formatExpiry(room.lastSeen, ttlSeconds, nowMs);
 }
 
 /**

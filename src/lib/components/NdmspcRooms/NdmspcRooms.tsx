@@ -10,17 +10,7 @@
  * Works inside `NdmspcAuthProvider` (the bearer token is attached automatically)
  * or standalone against an anonymous router.
  */
-import {
-  Download,
-  Loader2,
-  Pause,
-  Play,
-  Plus,
-  RefreshCw,
-  Server,
-  ShieldCheck,
-  Upload,
-} from "lucide-react";
+import { Download, Loader2, Plus, Server, ShieldCheck, Upload } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { useNdmspcRooms } from "../../react/useNdmspcRooms";
@@ -128,6 +118,9 @@ export default function NdmspcRooms({
     baseUrl,
     refreshSeconds,
     getAuthHeaders: getAuthHeaders ?? auth?.getAuthHeaders,
+    // The watcher over the router's websocket authenticates with the token itself (a socket cannot
+    // send a header), so the view hands it over when there is one.
+    getToken: auth?.getToken,
     viewer,
     // A rejected request asks the auth service for a fresh token; the next poll
     // then carries it.
@@ -145,7 +138,13 @@ export default function NdmspcRooms({
   // The owner of each room is worth showing whenever the view holds rooms that may not be its own.
   const showOwner = admin || owner === "";
 
-  const [selected, setSelected] = useState(0);
+  /**
+   * The room the view is looking at, held by id rather than by row: a room is created (and so
+   * selected) while the list is still being refreshed, and a list that reorders under an index would
+   * put the selection on a different room. Empty means "the first room", which is what a fresh view
+   * shows.
+   */
+  const [selectedRoom, setSelectedRoom] = useState("");
   const [dialog, setDialog] = useState<DialogKind>("none");
   /** The backup document a restore was asked for: what the review dialog shows before it runs. */
   const [restoreDocument, setRestoreDocument] = useState<NdmspcRoomBackup | null>(null);
@@ -158,35 +157,67 @@ export default function NdmspcRooms({
   const [notice, setNotice] = useState("");
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const count = rooms.rooms.length;
-  const index = count === 0 ? -1 : Math.min(selected, count - 1);
-  const current: NdmspcRoomInfo | null = index >= 0 && index < count ? rooms.rooms[index] : null;
+  const now = useNow(rooms.rooms.length > 0);
+  // The list as the table and the pane should read it, which is the router's list with the room
+  // somebody just went into held as active until the router agrees (see usedRooms). That marker
+  // lives on the service, not here: entering a room unmounts this view, and this is read again when
+  // the app comes back - which is the moment it matters.
+  const shownRooms = usedRooms(rooms.rooms, rooms.justUsed, now);
 
-  const now = useNow(count > 0);
+  const count = shownRooms.length;
+  // Which row that is: the room the selection names, or the first one when it names none (a fresh
+  // view) or names a room the list no longer holds (one that was closed or swept).
+  const index =
+    count === 0
+      ? -1
+      : Math.max(
+          0,
+          shownRooms.findIndex((room) => room.room === selectedRoom),
+        );
+  const current: NdmspcRoomInfo | null = index >= 0 ? shownRooms[index] : null;
 
   // The selected room's session - what a backup would store for it - is read with the list, so the
   // pane shows it as soon as a room is selected and keeps up with the room afterwards, rather than
   // waiting for someone to press refresh. `lastUpdated` is the list's own heartbeat, and `readSession`
   // is stable, so this runs once per refresh and per selection change.
-  const selectedRoom = current?.room ?? "";
+  const shownRoom = current?.room ?? "";
   const readSession = rooms.readSession;
   const lastUpdated = rooms.lastUpdated;
   useEffect(() => {
-    if (selectedRoom === "") return;
-    void readSession(selectedRoom);
-  }, [readSession, selectedRoom, lastUpdated]);
+    if (shownRoom === "") return;
+    void readSession(shownRoom);
+  }, [readSession, shownRoom, lastUpdated]);
+
+  // Coming back to this view - the app returning from a room somebody was in - reads the list again.
+  // What is on screen was read before the room was used, and the router may not have reported its pod
+  // yet: asking shows what the cluster actually sees instead of waiting for the next push. With the
+  // socket live the router is pushing anyway, and `watching` is a stable value, so this runs on the
+  // way in and again only when a live socket is lost - which is when a poll is wanted anyway.
+  const refreshWhenShown = rooms.refresh;
+  const watchingWhenShown = rooms.watching;
+  useEffect(() => {
+    if (watchingWhenShown) return;
+    void refreshWhenShown();
+  }, [refreshWhenShown, watchingWhenShown]);
 
   const openCreate = () => {
     setNotice("");
     setDialog("create");
   };
 
-  // `profile` here is the pod size the dialog offered, which is what the room is created at; the
-  // auth profile of the same name belongs to the caller, not the room.
+  // Select the room a create just made, so the pane shows what was created instead of leaving the
+  // selection where it was. Selecting by id means it lands on the row as soon as the refreshed list
+  // holds it - the router registers a room before it is ready, so it is there as "preparing".
+  // `profile` here is the pod size the dialog offered, which is what the room is created at; the auth
+  // profile of the same name belongs to the caller, not the room.
   const create = (room: string, profile: string) => {
     setDialog("none");
     setNotice("");
-    void rooms.open(room, profile);
+    // The id the router answered with is the room's own (`alice-mine` for the `mine` alice asked
+    // for), and it is what the row is listed as - so it is what gets selected.
+    void rooms.open(room, profile).then((created) => {
+      if (created !== "") setSelectedRoom(created);
+    });
   };
 
   const remove = () => {
@@ -284,26 +315,28 @@ export default function NdmspcRooms({
               />
             ) : null}
           </div>
-          {/* These two drive the polling loop - the info - not a room, so they sit
-              with the connection status instead of the room actions on the right. */}
-          <div className="flex items-center gap-1">
-            <IconButton
-              icon={<RefreshCw className="h-3.5 w-3.5" />}
-              label="Refresh"
-              disabled={rooms.busy}
-              onClick={() => {
-                setNotice("");
-                void rooms.refresh();
-              }}
+          {/* There is no refresh button: the router pushes the list to this view over its websocket,
+              so what is worth showing here is which of the two is keeping it up to date - the pushed
+              list, or the polling that stands in while the socket is down. */}
+          <span
+            className={cn(
+              "inline-flex items-center gap-1 text-[11px]",
+              rooms.watching ? "text-emerald-600" : "text-muted-foreground",
+            )}
+            title={
+              rooms.watching
+                ? "The router pushes the room list over the websocket; there is nothing to refresh"
+                : "The websocket is down: the list is polled until it is back"
+            }
+          >
+            <span
+              className={cn(
+                "h-1.5 w-1.5 rounded-full",
+                rooms.watching ? "bg-emerald-500" : "bg-muted-foreground/50",
+              )}
             />
-            <IconButton
-              icon={
-                rooms.paused ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />
-              }
-              label={rooms.paused ? "Resume" : "Pause"}
-              onClick={rooms.paused ? rooms.resume : rooms.pause}
-            />
-          </div>
+            {rooms.watching ? "live" : rooms.connected ? "polling" : "offline"}
+          </span>
           <span className="text-[11px] text-muted-foreground">{count} room(s)</span>
           {admin ? <AdminBadge owner={owner} /> : null}
           {owner !== "" && !admin ? (
@@ -321,13 +354,11 @@ export default function NdmspcRooms({
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
               {rooms.busyLabel}
             </span>
-          ) : (
+          ) : rooms.watching ? null : (
+            // While the list is pushed there is no "last polled" to report: the chip beside this
+            // already says the list is live.
             <span className="text-[11px] text-muted-foreground">
-              {rooms.paused
-                ? "paused"
-                : rooms.lastUpdated !== ""
-                  ? `updated ${rooms.lastUpdated}`
-                  : "loading…"}
+              {rooms.lastUpdated !== "" ? `updated ${rooms.lastUpdated}` : "loading…"}
             </span>
           )}
 
@@ -368,14 +399,15 @@ export default function NdmspcRooms({
         <div className="flex min-h-0 flex-1 flex-col md:flex-row">
           <div className="min-h-0 flex-1 md:max-w-[60%]">
             <RoomTable
-              rooms={rooms.rooms}
+              rooms={shownRooms}
+              justUsedRoom={rooms.justUsed === null ? "" : rooms.justUsed.room}
               selected={index}
               now={now}
               ttl={rooms.ttl}
               showOwner={showOwner}
               onSelect={(next) => {
                 setNotice("");
-                setSelected(next);
+                setSelectedRoom(shownRooms[next]?.room ?? "");
               }}
             />
           </div>
@@ -383,14 +415,20 @@ export default function NdmspcRooms({
             <RoomDetail
               room={current}
               baseUrl={baseUrl}
-              session={rooms.sessionRoom === selectedRoom ? rooms.session : undefined}
+              session={rooms.sessionRoom === shownRoom ? rooms.session : undefined}
               now={now}
               ttl={rooms.ttl}
               busy={rooms.busy}
               showOwner={showOwner}
               onStatus={showStatus}
               onDelete={() => setDialog("delete")}
-              onEnter={onEnterRoom}
+              onEnter={(apiUrl, entry) => {
+                // Entering opens the room, so it is in use from here on: which room it was is
+                // remembered on the service, so the row it came from reads as active while the
+                // cluster catches up - including after this view is unmounted to show the room.
+                rooms.markUsed(entry.id);
+                onEnterRoom?.(apiUrl, entry);
+              }}
             />
           </div>
         </div>
@@ -540,42 +578,6 @@ function ToolbarButton({
 }
 
 /**
- * A header control with no visible text: the icon carries the meaning, the
- * tooltip and the accessible name spell it out.
- */
-function IconButton({
-  icon,
-  label,
-  disabled = false,
-  onClick,
-}: {
-  icon: ReactNode;
-  label: string;
-  disabled?: boolean;
-  onClick: () => void;
-}) {
-  return (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <Button
-            type="button"
-            variant="outline"
-            size="icon-sm"
-            disabled={disabled}
-            aria-label={label}
-            onClick={onClick}
-          />
-        }
-      >
-        {icon}
-      </TooltipTrigger>
-      <TooltipContent>{label}</TooltipContent>
-    </Tooltip>
-  );
-}
-
-/**
  * Re-renders once a second so the "seen" ages stay accurate; only mounted while
  * there is at least one room, so no timer runs for an empty list.
  */
@@ -598,4 +600,30 @@ function dateStamp(): string {
   return `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(
     now.getHours(),
   )}${pad(now.getMinutes())}`;
+}
+
+/** How long the room somebody just came back from keeps reading as in use. */
+const JUST_USED_MS = 60_000;
+
+/**
+ * The router's list, with the room somebody just came back from held as active.
+ *
+ * A row says `active` when the cluster reports a running pod, and the cluster takes seconds to report
+ * the one a room starts when it is opened - so a room you were just in reads `idle` in the meantime,
+ * which is the one moment it is certainly not. Entering a room opens it, so treating it as in use
+ * until the router agrees is what the truth is about to be. The marker is dropped as soon as the
+ * router reports a pod for that room, when the room leaves the list, or after a minute, whichever
+ * comes first - long enough for a pod to be reported, short enough not to outlive the visit by much.
+ */
+function usedRooms(
+  rooms: NdmspcRoomInfo[],
+  justUsed: { room: string; at: number } | null,
+  now: number,
+): NdmspcRoomInfo[] {
+  if (justUsed === null || now - justUsed.at > JUST_USED_MS) return rooms;
+  return rooms.map((room) =>
+    room.room === justUsed.room && !room.active
+      ? { ...room, active: true, replicas: Math.max(room.replicas, 1) }
+      : room,
+  );
 }

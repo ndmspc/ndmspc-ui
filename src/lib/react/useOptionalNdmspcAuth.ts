@@ -49,5 +49,8 @@ export function useOptionalNdmspcAuth(): NdmspcAuthApi | null {
     refreshToken: service.ensureFreshToken,
     hasProvider: service.hasProvider,
     getAuthHeaders: service.getAuthHeaders,
+    // The token itself, for the places a header cannot go: a websocket presents it in its first
+    // frame (the rooms view's watcher, the room's own socket).
+    getToken: service.getToken,
   };
 }
