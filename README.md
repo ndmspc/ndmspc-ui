@@ -112,10 +112,15 @@ ndmspc room router over the same MCP endpoint as the `ndmspc-room-tui` client
 (`POST {base}/api/mcp`, tools `room_list` / `room_open` / `room_status` /
 `room_close` / `room_backup` / `room_restore`), so the two always show the same
 registry — a room created in the TUI appears in the UI and vice versa. It lists the
-router's rooms with their live state (`preparing`, `idle`, `active`,
-`failed` / `no capacity`), creates and deletes rooms, shows each room's client
-(`?room=`) and WebSocket URLs, exports/imports the whole room set, and polls every
-5 s (pausable).
+router's rooms with their live state (`preparing`, `waiting` for cluster resources,
+`idle`, `active`, `failed` / `killed`), creates and deletes rooms — a room it creates
+is selected as soon as the router registers it, so the pane shows it while it is still
+being prepared — shows each room's client (`?room=`) and WebSocket URLs, exports/imports
+the whole room set, and polls every 5 s (pausable). A room the cluster has no room for is
+`pending` on the wire and reads as **waiting** in the view (the router's vocabulary is the
+API's; the view keeps one word per state, in the table and the panes alike): it is kept and
+comes up on its own once there is room for its pod, and its **Enter** button stays disabled
+until then.
 
 **Restoring reviews the document before it creates anything.** Choosing a backup file opens a dialog
 with what it holds — each room, whose it is, whether a session comes back with it, and the router it

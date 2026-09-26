@@ -9,7 +9,7 @@ import { AUTH_SERVICE, SERVICES } from "./services";
 import type { NdmspcService, NdmspcServiceKey } from "./services";
 import { boolFromEnv, toolsViewFromEnv } from "./serviceList";
 
-type Variant = "legacy" | NdmspcServiceKey;
+type Variant = NdmspcServiceKey;
 
 interface VariantTab {
   key: Variant;
@@ -17,13 +17,20 @@ interface VariantTab {
 }
 
 /**
- * The tabs offered: "Legacy" (the app under `app_old`) plus one per service this
- * build lists in `VITE_NDMSPC_SERVICES`, in that order.
+ * The tabs offered: one per service this build lists in
+ * `VITE_NDMSPC_SERVICES`, in that order. "Legacy" (the app under `app_old`) is
+ * one of them, offered only when the list names it.
  */
-const VARIANTS: readonly VariantTab[] = [
-  { key: "legacy", label: "Legacy" },
-  ...SERVICES.map((service) => ({ key: service.key, label: service.label })),
-];
+const VARIANTS: readonly VariantTab[] = SERVICES.map((service) => ({
+  key: service.key,
+  label: service.label,
+}));
+
+/** Whether this build offers the legacy app at all. */
+const HAS_LEGACY = SERVICES.some((service) => service.key === "legacy");
+
+/** The services shown as ordinary panes; the legacy app is mounted separately. */
+const PANE_SERVICES = SERVICES.filter((service) => service.key !== "legacy");
 
 /** Tab keys that have been renamed, so a stored choice still means something. */
 const RENAMED = new Map<string, Variant>([
@@ -66,10 +73,10 @@ export default function NdmspcAppSwitch() {
           socket). Nothing is lost that matters: the views are env-driven, and
           the auth session is shared, so a returning view is authenticated at
           once rather than flashing the sign-in card.
-          The legacy app is the exception — it stays mounted, because a hidden
-          WebGL canvas is far cheaper to keep than to rebuild, and `hidden`
-          (display:none) rather than `invisible` keeps its painted layers from
-          lingering over the active view. */}
+          The legacy app, when the list offers it, is the exception — it stays
+          mounted, because a hidden WebGL canvas is far cheaper to keep than to
+          rebuild, and `hidden` (display:none) rather than `invisible` keeps its
+          painted layers from lingering over the active view. */}
       {/* A room link in the page URL is honored here, once for the whole app: a pending
           link takes the shell over with its room, whatever tab this build opens on
           otherwise. Without one (or with the feature off) this is transparent. */}
@@ -80,10 +87,12 @@ export default function NdmspcAppSwitch() {
         toolsView={ROOM_TOOLS_VIEW}
       >
         <div className="relative h-full w-full">
-          <div className={cn("absolute inset-0", variant !== "legacy" && "hidden")}>
-            <NdmspcNgntAppOld />
-          </div>
-          {SERVICES.map((service) =>
+          {HAS_LEGACY ? (
+            <div className={cn("absolute inset-0", variant !== "legacy" && "hidden")}>
+              <NdmspcNgntAppOld />
+            </div>
+          ) : null}
+          {PANE_SERVICES.map((service) =>
             variant === service.key ? (
               <div key={service.key} className="absolute inset-0">
                 <ServicePane service={service} />
@@ -130,11 +139,12 @@ export default function NdmspcAppSwitch() {
   );
 }
 
-/** The view a service shows. */
+/** The view a service shows; `legacy` is mounted separately, so it never arrives here. */
 function ServicePane({ service }: { service: NdmspcService }) {
   if (service.key === "rooms") return <RoomsView />;
   if (service.key === "room") return <RoomView />;
-  return <ToolsView service={service} />;
+  if (service.key === "tools") return <ToolsView service={service} />;
+  return null;
 }
 
 /**

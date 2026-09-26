@@ -2,17 +2,18 @@
  * NDMSPC UI (demo app) — what this build offers.
  *
  * `VITE_NDMSPC_SERVICES` is one comma-separated list of the views this build
- * serves; each becomes a tab in `NdmspcAppSwitch`, next to "Legacy" (the app under
- * `app_old`, always offered). The order is the tab order, and the first entry is
- * what loads first.
+ * serves; each becomes a tab in `NdmspcAppSwitch`. The order is the tab order,
+ * and the first entry is what loads first.
  *
+ *   legacy       "Legacy" — the app under `app_old`, the original demo page
  *   rooms        "Current" — the room-management view (`NdmspcApp` rooted on rooms)
  *   room         "Room"  — the single-room view (`NdmspcApp`, `roomsEnabled={false}`)
  *   tools        "Tools" — the tool panel on its own, over its own websocket
  *   tools:http   "Tools" — the same panel against the room's MCP endpoint over HTTP
  *
  * Nothing set, or nothing recognised, falls back to `room,tools`: the single-room
- * view and its tool panel, which is what the app is for.
+ * view and its tool panel, which is what the app is for. The legacy app is off
+ * unless the list names it.
  */
 import { buildNdmspcAuthConfig, NdmspcAuthService } from "@/lib";
 import { env } from "@/lib/utils/runtimeEnv";

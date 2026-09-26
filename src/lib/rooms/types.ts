@@ -9,13 +9,14 @@
  */
 
 /** State a room can be in, as reported by the router. */
-export type NdmspcRoomState = "preparing" | "ready" | "not ready" | "failed";
+export type NdmspcRoomState = "preparing" | "pending" | "ready" | "not ready" | "failed";
 
 /**
  * Step a room's background creation has reached while `state` is `"preparing"`.
- * `failed` is also reported in `phase` when a creation fails.
+ * `failed` is also reported in `phase` when a creation fails, and `pending` when the room is
+ * waiting for the cluster to have room for its pod.
  */
-export type NdmspcRoomPhase = "service" | "ready" | "route" | "restore" | "failed";
+export type NdmspcRoomPhase = "service" | "ready" | "route" | "restore" | "pending" | "failed";
 
 /** Machine-readable code the router reports beside an error message. */
 export type NdmspcRoomCode = "no_capacity" | "name_conflict";
@@ -118,7 +119,10 @@ export interface NdmspcRoomInfo {
   room: string;
   /** Latest ready Knative revision, when known. */
   revision: string;
-  /** Epoch seconds of the last request that touched the room. */
+  /**
+   * Epoch seconds the router last had evidence of the room being wanted: it was asked about
+   * (`room/status`, or the open that made it) or its pod was found running.
+   */
   lastSeen: number;
   /** Knative Service `Ready` condition. */
   ready: boolean;
@@ -126,15 +130,15 @@ export interface NdmspcRoomInfo {
   replicas: number;
   /** `replicas > 0`. */
   active: boolean;
-  /** `preparing | ready | not ready | failed` (empty when the router omits it). */
+  /** `preparing | pending | ready | not ready | failed` (empty when the router omits it). */
   state: NdmspcRoomState | "";
   /** Whether the router is still creating the room. */
   preparing: boolean;
-  /** Creation step, while `preparing`. */
+  /** Creation step, while `preparing`; `pending` while the room waits for cluster resources. */
   phase: NdmspcRoomPhase | "";
-  /** Why a creation failed; empty otherwise. */
+  /** Why it is not serving; empty otherwise. For a pending room it is the scheduler's message. */
   error: string;
-  /** Failure code, e.g. `no_capacity`. */
+  /** Failure code, e.g. `no_capacity` (a pending room reports it too). */
   code: string;
   /** Epoch seconds the creation began. */
   startedAt: number;
@@ -370,6 +374,14 @@ export interface NdmspcRoomClientOptions {
   /** Supplies the `Authorization` header (from the auth service). */
   getAuthHeaders?: () => Record<string, string>;
   /**
+   * Supplies the OIDC access token, read when the rooms websocket authenticates.
+   *
+   * A socket cannot send a header: it presents its token in the first frame the server expects
+   * (`{"event":"authenticate","token":"…"}`), so the view needs the token itself and not only the
+   * header it is wrapped in. Absent on a deployment with no login, which needs none.
+   */
+  getToken?: () => string | null;
+  /**
    * Supplies the owner to assert on every room request, read at call time.
    *
    * The router believes a verified identity and only falls back to this, so it is what makes a room
@@ -455,8 +467,14 @@ export interface NdmspcRoomStateSnapshot {
   busy: boolean;
   /** What the in-flight action is doing, e.g. `creating test`. */
   busyLabel: string;
-  /** Whether the automatic refresh is paused. */
-  paused: boolean;
+  /** Whether the router is pushing the list to this view over its websocket. */
+  watching: boolean;
+  /**
+   * The room somebody just went into, and when. Entering a room opens it, so it is in use from that
+   * moment, while a row only learns about pods from the router - which takes seconds to report one.
+   * A view reads this to hold that room as active until the router agrees (see `usedRooms`).
+   */
+  justUsed: { room: string; at: number } | null;
   /** Last successful action or information message. */
   message: string;
   /** Last failure; cleared by the next success. */

@@ -26,8 +26,15 @@ export interface NdmspcRoomsApi extends NdmspcRoomStateSnapshot {
   /** Automatic refresh interval in seconds (`0` = manual only). */
   refreshIntervalSeconds: number;
   refresh: () => Promise<void>;
-  /** Ensures a room, optionally at one of the deployment's pod profiles. */
-  open: (room: string, profile?: string) => Promise<void>;
+  /** Remembers that somebody has just gone into a room, so its row reads active while the router catches up. */
+  markUsed: (room: string) => void;
+  /**
+   * Ensures a room, optionally at one of the deployment's pod profiles.
+   *
+   * Answers the id the room is known by (the router names a room after whoever creates it), which is
+   * what a view selects the row by once the list holds it.
+   */
+  open: (room: string, profile?: string) => Promise<string>;
   /** Reads the cluster's capacity (what the rooms cost, and what is left) into the snapshot. */
   refreshCapacity: () => Promise<void>;
   /** Reads one room's session - what a backup would store for it - into the snapshot. */
@@ -40,8 +47,6 @@ export interface NdmspcRoomsApi extends NdmspcRoomStateSnapshot {
     document: NdmspcRoomBackup,
     options?: { replace?: boolean },
   ) => Promise<NdmspcRoomRestoreResult | null>;
-  pause: () => void;
-  resume: () => void;
 }
 
 /**
@@ -82,6 +87,7 @@ export function useNdmspcRooms(options: NdmspcRoomServiceOptions): NdmspcRoomsAp
     endpoint: service.url,
     refreshIntervalSeconds: service.refreshIntervalSeconds,
     refresh: service.refresh,
+    markUsed: service.markUsed,
     open: service.open,
     refreshCapacity: service.refreshCapacity,
     readSession: service.readSession,
@@ -89,7 +95,5 @@ export function useNdmspcRooms(options: NdmspcRoomServiceOptions): NdmspcRoomsAp
     close: service.close,
     backup: service.backup,
     restore: service.restore,
-    pause: service.pause,
-    resume: service.resume,
   };
 }

@@ -99,7 +99,19 @@ export class NdmspcRoomClient {
 
   /** Lists the rooms the router is tracking, with the idle TTL. */
   async list(): Promise<NdmspcRoomList> {
-    const payload = await this.callTool("room_list", { method: "GET" });
+    return this.roomList(await this.callTool("room_list", { method: "GET" }));
+  }
+
+  /**
+   * A `room_list` payload in the shape {@link list} returns.
+   *
+   * The router pushes the same payload down the websocket, and a view has to read a pushed list
+   * exactly as it reads an answered one: a field the wire leaves out when it is empty (a failed
+   * room's reason, a room's creation phase) is what this fills in, and reading a raw payload
+   * instead left those fields `undefined` - which a view testing `error !== ""` reads as a
+   * failure, so a room nobody could fault showed as failed until the next poll.
+   */
+  roomList(payload: Record<string, unknown>): NdmspcRoomList {
     return {
       rooms: asArray(payload["rooms"]).map(toRoomInfo),
       ttl: asNumber(payload["ttl"]),

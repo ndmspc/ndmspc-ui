@@ -7,7 +7,7 @@
 import type { NdmspcToolsView } from "@/lib";
 
 /** A view this build can show. */
-export type NdmspcServiceKey = "rooms" | "room" | "tools";
+export type NdmspcServiceKey = "legacy" | "rooms" | "room" | "tools";
 
 /** One offered view, as a tab. */
 export interface NdmspcService {
@@ -20,6 +20,7 @@ export interface NdmspcService {
 
 /** Label per service; the values accepted in the list. */
 export const SERVICE_LABELS: Record<NdmspcServiceKey, string> = {
+  legacy: "Legacy",
   rooms: "Current",
   room: "Room",
   tools: "Tools",
@@ -34,13 +35,14 @@ const FALLBACK: readonly NdmspcService[] = [
 /**
  * Parses the service list: comma-separated keys, in tab order, with an optional
  * `:http` transport on `tools`. Unknown and repeated entries are dropped; an
- * empty result falls back to `room,tools`.
+ * empty result falls back to `room,tools` (the legacy app stays off unless the
+ * list names it).
  */
 export function servicesFromEnv(value: string | undefined): NdmspcService[] {
   const services: NdmspcService[] = [];
   for (const entry of (value ?? "").split(",")) {
     const [name, option] = entry.trim().toLowerCase().split(":");
-    if (name !== "rooms" && name !== "room" && name !== "tools") continue;
+    if (name !== "legacy" && name !== "rooms" && name !== "room" && name !== "tools") continue;
     if (services.some((service) => service.key === name)) continue;
     const service: NdmspcService = { key: name, label: SERVICE_LABELS[name] };
     if (name === "tools" && option === "http") service.mode = "http";

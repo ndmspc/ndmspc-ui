@@ -22,8 +22,9 @@ import {
   expiryTime,
   formatAge,
   formatClock,
-  formatExpiry,
   resourceRange,
+  roomExpiry,
+  roomState,
 } from "../NdmspcRooms/format";
 import { Button } from "../ui/button";
 
@@ -102,6 +103,14 @@ export default function RoomStatusPanel({
   }, [read]);
 
   const room = state.room;
+  // The same words the rooms table uses for this room (this panel is that pane's content for the room
+  // you are already inside), so the two cannot disagree - and what a room that is up is doing with its
+  // pods is the word itself, so the pods row is only the count.
+  const words = room === null ? null : roomState(room);
+  const pods =
+    words === null || words.tone === "busy" || words.tone === "waiting"
+      ? "–"
+      : `${room?.replicas ?? 0}`;
 
   return (
     /* The room's own panel shape - a card over the overlay the caller puts behind it - hung under the
@@ -152,26 +161,18 @@ export default function RoomStatusPanel({
             value={room.owner !== undefined && room.owner !== "" ? room.owner : "–"}
           />
           <Row name="revision" value={room.revision !== "" ? room.revision : "–"} />
-          <Row
-            name="state"
-            value={room.state !== "" ? room.state : room.ready ? "ready" : "not ready"}
-          />
-          {room.preparing ? (
+          <Row name="state" value={words?.label ?? "–"} />
+          {words?.tone === "busy" ? (
             <Row name="phase" value={room.phase !== "" ? room.phase : "service"} />
           ) : null}
-          <Row
-            name="pods"
-            value={
-              room.preparing ? "–" : `${room.replicas}${room.active ? " (active)" : " (idle)"}`
-            }
-          />
+          <Row name="pods" value={pods} />
           {room.profile !== undefined && room.profile !== "" ? (
             <Row name="profile" value={room.profile} />
           ) : null}
           <Row name="cpu" value={resourceRange(room.resources, "cpu")} />
           <Row name="memory" value={resourceRange(room.resources, "memory")} />
           <Row name="last seen" value={formatAge(room.lastSeen, now)} />
-          <Row name="expires" value={expiryValue(room.lastSeen, state.ttl, now)} />
+          <Row name="expires" value={expiryValue(room, state.ttl, now)} />
           {room.error !== "" ? <Row name="error" value={room.error} danger /> : null}
         </div>
       )}
@@ -190,17 +191,20 @@ export default function RoomStatusPanel({
 
       {room?.code === "no_capacity" ? (
         <p className="text-muted-foreground">
-          Free capacity on the cluster, or lower the room&apos;s requests.
+          {words?.tone === "waiting"
+            ? "Waiting for cluster resources — the room comes up on its own once there is room for it."
+            : "Free capacity on the cluster, or lower the room's requests."}
         </p>
       ) : null}
     </div>
   );
 }
 
-/** `in 40m (16:40:00)`: the countdown, and the local time it lands on when there is one to name. */
-function expiryValue(lastSeen: number, ttl: number, now: number): string {
-  const phrase = formatExpiry(lastSeen, ttl, now);
-  const at = expiryTime(lastSeen, ttl);
+/** `in 40m (16:40:00)`: the countdown, and the local time it lands on when there is one to name. A
+ *  room in use has no such deadline, so it says that instead. */
+function expiryValue(room: NdmspcRoomInfo, ttl: number, now: number): string {
+  const phrase = roomExpiry(room, ttl, now);
+  const at = room.active ? 0 : expiryTime(room.lastSeen, ttl);
   return at > 0 ? `${phrase} (${formatClock(at)})` : phrase;
 }
 

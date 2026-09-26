@@ -29,6 +29,9 @@ const CONNECTED_GRACE_MS = 2_500;
 const DEFAULT_AUTH_TIMEOUT_MS = 10_000;
 const DEFAULT_REQUEST_TIMEOUT_MS = 15_000;
 const DEFAULT_MAX_LOG_ENTRIES = 200;
+// How long the server may be silent before the connection is taken for lost. It sends a heartbeat
+// every few seconds, so this is several missed ones - long enough not to fire on a slow moment.
+const LIVENESS_MS = 30_000;
 /** Cap on one logged frame's text, so a big payload cannot flood the log. */
 const MAX_LOG_TEXT = 20_000;
 
@@ -67,6 +70,12 @@ export class NdmspcWsClient {
   private readonly pending = new Map<string, PendingRequest>();
   private graceTimer: ReturnType<typeof setTimeout> | null = null;
   private ackTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Pending reconnect of a socket that was lost while a connection was wanted. */
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Lost connections in a row, which is what the reconnect delay backs off with. */
+  private reconnectAttempts = 0;
+  /** Fires when the server has said nothing for too long (see {@link armLiveness}). */
+  private livenessTimer: ReturnType<typeof setTimeout> | null = null;
   /** Token of the last `authenticate`, so a re-auth with the same one is skipped. */
   private attemptToken: string | null = null;
   /**
@@ -247,6 +256,9 @@ export class NdmspcWsClient {
 
   private onOpen(): void {
     this.clearTimers();
+    // A connection is up again: the next loss starts backing off from the short delay.
+    this.reconnectAttempts = 0;
+    this.armLiveness();
     this.setPhase("connecting", { authEnabled: null, username: "", error: null });
     // An anonymous server welcomes us at once; an auth-enabled one stays silent,
     // so the grace period is what tells the two apart without an HTTP probe.
@@ -275,6 +287,8 @@ export class NdmspcWsClient {
 
   private onMessage(data: unknown): void {
     if (typeof data !== "string" || data === "") return;
+    // Anything at all from the server - a heartbeat included - is what says the connection is alive.
+    this.armLiveness();
     let parsed: unknown;
     try {
       parsed = JSON.parse(data);
@@ -342,6 +356,57 @@ export class NdmspcWsClient {
     // An authentication failure stays on screen; a plain close goes idle.
     if (this.snapshot.phase === "auth_error") return;
     this.setPhase("idle", { username: "" });
+    // A connection that was asked for is asked for again: the router is restarted (a rollout
+    // replaces its pod) or replaced, and a view that watched it has to come back without anyone
+    // reloading the page. `wanted` is what tells a deliberate disconnect - which must stay down -
+    // from a socket that was simply lost.
+    if (this.wanted) this.scheduleReconnect();
+  }
+
+  /**
+   * Watches for the server going quiet.
+   *
+   * The server sends a heartbeat every few seconds, so silence for much longer means the socket is
+   * gone even though the browser has not said so - the half-open connection a killed pod or a
+   * dropped network leaves behind. Without this the connection would sit "ready" for ever and the
+   * view would hold a list that is no longer being pushed to it.
+   */
+  private armLiveness(): void {
+    this.clearLiveness();
+    this.livenessTimer = setTimeout(() => {
+      this.livenessTimer = null;
+      this.logEntry("info", "timeout", "nothing from the server; treating the connection as lost");
+      const socket = this.socket;
+      try {
+        socket?.close();
+      } catch {
+        // Already closing.
+      }
+      this.onClose();
+    }, LIVENESS_MS);
+  }
+
+  private clearLiveness(): void {
+    if (this.livenessTimer !== null) {
+      clearTimeout(this.livenessTimer);
+      this.livenessTimer = null;
+    }
+  }
+
+  /**
+   * Reconnects a lost socket, backing off so a router that is not there yet is not hammered.
+   *
+   * The delay doubles up to half a minute, and resets once a connection is open, so a restarted
+   * router is picked up in a second or so while a long outage costs one attempt every 30s.
+   */
+  private scheduleReconnect(): void {
+    const delay = Math.min(30000, 1000 * 2 ** this.reconnectAttempts);
+    this.reconnectAttempts += 1;
+    this.logEntry("info", "retry", `reconnecting in ${delay} ms`);
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null;
+      if (this.wanted) this.connect();
+    }, delay);
   }
 
   // -------------------------------------------------------------------------
@@ -445,6 +510,11 @@ export class NdmspcWsClient {
       clearTimeout(this.ackTimer);
       this.ackTimer = null;
     }
+    if (this.reconnectTimer !== null) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    this.clearLiveness();
   }
 
   private fail(event: string, message: string): void {

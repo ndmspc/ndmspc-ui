@@ -2,11 +2,12 @@
  * NDMSPC UI — room router service.
  *
  * A framework-agnostic snapshot store (`getState` / `subscribe`) driving the same
- * lifecycle as `ndmspc-room-tui`'s worker: it polls `room_list` on an interval,
- * runs one mutating action at a time, keeps the last known list when the router
- * is briefly unreachable, and announces a failed creation once. React binds to it
- * through `useNdmspcRooms`.
+ * lifecycle as `ndmspc-room-tui`'s worker: the list arrives over the router's websocket while it is
+ * up (the router pushes it to a socket that asked for it) and on an interval as the fallback, one
+ * mutating action runs at a time, the last known list is kept when the router is briefly
+ * unreachable, and a failed creation is announced once. React binds to it through `useNdmspcRooms`.
  */
+import { NdmspcWsClient } from "../room/NdmspcWsClient";
 import { NdmspcRoomClient, NdmspcRoomError } from "./NdmspcRoomClient";
 import type {
   NdmspcRoomBackup,
@@ -23,13 +24,26 @@ const DEFAULT_REFRESH_SECONDS = 5;
 /** Shown until the first refresh answers; dropped once the router is reached. */
 const CONNECTING_MESSAGE = "connecting to the room router…";
 
+/**
+ * The room somebody most recently went into, and when — at module scope, on purpose.
+ *
+ * A view mounts its own service (`useNdmspcRooms`), so anything kept on the instance is gone exactly
+ * when it is needed: entering a room unmounts the rooms view, and coming back mounts a new service.
+ * Which room somebody just went into is not the service's to own, so it lives here, where the views
+ * that come and go can all read it. A new service starts with it (see INITIAL_STATE), and a view
+ * stops honouring it once the router reports a pod for that room or a minute has passed (see the
+ * `usedRooms` helper in NdmspcRooms).
+ */
+let justUsedRoom: { room: string; at: number } | null = null;
+
 const INITIAL_STATE: NdmspcRoomStateSnapshot = Object.freeze({
   rooms: [],
   ttl: 0,
   connected: false,
+  watching: false,
+  justUsed: justUsedRoom,
   busy: false,
   busyLabel: "",
-  paused: false,
   message: "",
   error: "",
   detailRoom: "",
@@ -44,6 +58,7 @@ export class NdmspcRoomService {
   private readonly client: NdmspcRoomClient;
   private readonly refreshSeconds: number;
   private authHeadersProvider: (() => Record<string, string>) | undefined;
+  private tokenProvider: (() => string | null) | undefined;
   private onAuthError: () => void;
   /**
    * Who is looking: the identity room requests carry, and whether they may see every room only their
@@ -51,7 +66,10 @@ export class NdmspcRoomService {
    * view sends and what it filters with, so it can only ever agree with the router or be stricter.
    */
   private viewer: NdmspcRoomViewer = { owner: "", admin: false };
-  private snapshot: NdmspcRoomStateSnapshot = INITIAL_STATE;
+  // `justUsed` is read now rather than taken from the frozen INITIAL_STATE: a view that comes back
+  // mounts a new service, and the room somebody went into has to be there when it does (see
+  // justUsedRoom).
+  private snapshot: NdmspcRoomStateSnapshot = { ...INITIAL_STATE, justUsed: justUsedRoom };
   private readonly listeners = new Set<() => void>();
   private timer: ReturnType<typeof setTimeout> | null = null;
   private running = false;
@@ -63,10 +81,21 @@ export class NdmspcRoomService {
    * is easy to miss.
    */
   private readonly asked = new Map<string, boolean>();
+  /**
+   * The watcher over the router's websocket, when there is one: the router pushes the list to a
+   * socket that asked for it (see PublishRooms in the router), which is what keeps this view current
+   * between interval refreshes - and, where the interval is turned off, is all there is.
+   */
+  private watcher: NdmspcWsClient | null = null;
+  /** Whether the current connection has subscribed; cleared when it drops, so it resubscribes. */
+  private watching = false;
+  /** The document listener that reads the list again when this view is shown (see below). */
+  private visibilityHandler: (() => void) | null = null;
 
   constructor(options: NdmspcRoomServiceOptions) {
     this.refreshSeconds = options.refreshSeconds ?? DEFAULT_REFRESH_SECONDS;
     this.authHeadersProvider = options.getAuthHeaders;
+    this.tokenProvider = options.getToken;
     this.onAuthError = options.onAuthError ?? (() => {});
     // The provider is read at request time, so `setAuthHeadersProvider` can swap
     // it (a token refresh) without rebuilding the client.
@@ -121,18 +150,22 @@ export class NdmspcRoomService {
     };
   };
 
-  /** Loads the room list and starts the automatic refresh. */
+  /** Loads the room list, opens the watcher and starts the automatic refresh. */
   start = (): void => {
     if (this.running) return;
     this.running = true;
     this.setState({ message: CONNECTING_MESSAGE });
+    this.startWatcher();
+    this.startVisibilityWatch();
     void this.loadList();
     this.schedule();
   };
 
-  /** Stops the automatic refresh. */
+  /** Stops the automatic refresh and closes the watcher. */
   stop = (): void => {
     this.running = false;
+    this.stopVisibilityWatch();
+    this.stopWatcher();
     if (this.timer !== null) {
       clearTimeout(this.timer);
       this.timer = null;
@@ -145,20 +178,25 @@ export class NdmspcRoomService {
     this.listeners.clear();
   };
 
-  /** Pauses the automatic refresh (manual actions keep working). */
-  pause = (): void => {
-    this.setState({ paused: true, message: "automatic refresh paused" });
-  };
-
-  /** Resumes the automatic refresh and refreshes immediately. */
-  resume = (): void => {
-    this.setState({ paused: false, message: "automatic refresh resumed" });
-    void this.loadList();
-  };
-
   /** Refreshes the room list now. */
   refresh = async (): Promise<void> => {
     await this.loadList();
+  };
+
+  /**
+   * Remembers that somebody has just gone into a room.
+   *
+   * Called when a view enters one, which opens it: the room is in use from then on, and a row only
+   * learns about pods from the router - seconds behind. It is remembered at module scope rather than
+   * on this service, because entering a room unmounts the view that owns it and coming back mounts a
+   * new one; a marker that lived here would be gone by the time the table is looked at again, which
+   * is exactly when the room would read as idle. A view stops honouring it once the router reports a
+   * pod for that room, or after a minute (see `usedRooms`).
+   */
+  markUsed = (room: string): void => {
+    if (room === "") return;
+    justUsedRoom = { room, at: Date.now() };
+    this.setState({ justUsed: justUsedRoom });
   };
 
   /**
@@ -183,15 +221,23 @@ export class NdmspcRoomService {
    *
    * `profile` picks one of the deployment's pod sizes; leaving it out keeps the one the room
    * already has, and gives a room that has none the deployment's default.
+   *
+   * @returns The id the room is known by, so a view can select the row it is about to appear as. The
+   *          router names a room after whoever creates it, so this is the router's id rather than the
+   *          one the call named (`alice-mine` for the room `alice` asked to be `mine`); empty when the
+   *          call was refused because another action is in flight.
    */
-  open = async (room: string, profile?: string): Promise<void> => {
-    if (this.refuseWhileBusy()) return;
+  open = async (room: string, profile?: string): Promise<string> => {
+    if (this.refuseWhileBusy()) return "";
     this.asked.set(room, false);
+    // What the room turned out to be called: the id this call named, until the router answers with
+    // the one it used.
+    let id = room;
     await this.run(`creating ${room}`, async () => {
       const result = await this.client.open(room, { wait: false, profile });
       // The router names a room after whoever creates it, so what it answers with is the id worth
       // following - including the entry that announces a creation that failed later on.
-      const id = result.room === "" ? room : result.room;
+      id = result.room === "" ? room : result.room;
       if (id !== room) {
         this.asked.delete(room);
         this.asked.set(id, false);
@@ -207,6 +253,7 @@ export class NdmspcRoomService {
               : `created ${id}${result.url ? `  ${result.url}` : ""}`,
       });
     });
+    return id;
   };
 
   /** Reads one room's status into the detail pane. */
@@ -327,20 +374,10 @@ export class NdmspcRoomService {
       const list = await this.client.list();
       // Drop the "connecting" placeholder once the router answered; every other
       // message is a deliberate action result and is kept.
-      let message = this.snapshot.message === CONNECTING_MESSAGE ? "" : this.snapshot.message;
-      for (const room of list.rooms) {
-        const announced = this.asked.get(room.room);
-        if (announced === undefined || announced) continue;
-        if (room.state === "ready") {
-          this.asked.delete(room.room);
-          continue;
-        }
-        if (room.state !== "failed") continue;
-        message = `cannot create ${room.room}: ${
-          room.error === "" ? "no reason reported" : room.error
-        }`;
-        this.asked.set(room.room, true);
-      }
+      const message =
+        this.snapshot.message === CONNECTING_MESSAGE
+          ? this.announceFailures(list.rooms)
+          : this.snapshot.message;
       this.setState({
         rooms: this.visibleRooms(list.rooms),
         ttl: list.ttl,
@@ -359,6 +396,147 @@ export class NdmspcRoomService {
     } finally {
       this.listing = false;
     }
+  }
+
+  /**
+   * Opens the watcher: the router's websocket, asked for the rooms list.
+   *
+   * Asking for the list over a socket is what subscribes it (see NRoomRouter's HandleList), and the
+   * router then pushes the list to it whenever it changes - so the view keeps up without polling.
+   * Nothing is opened when the deployment's endpoint cannot say where its websocket is; the interval
+   * is then the only source, exactly as before.
+   */
+  private startWatcher(): void {
+    if (this.watcher !== null) return;
+    const wsUrl = roomsWatchUrl(this.client.url);
+    if (wsUrl === "") return;
+
+    this.watcher = new NdmspcWsClient({
+      wsUrl,
+      getToken: () => this.tokenProvider?.() ?? null,
+      handlers: [
+        {
+          name: "rooms-watch",
+          match: (frame) => frame.event === "rooms",
+          handle: (frame) => this.applyPushed(frame.payload),
+        },
+      ],
+    });
+    // A connection that comes up (again) has to subscribe again; one that drops forgets it did.
+    this.watcher.subscribe(() => {
+      const phase = this.watcher?.getState().phase;
+      if (phase === "ready") this.subscribeWatch();
+      else {
+        this.watching = false;
+        this.setState({ watching: false });
+      }
+    });
+    this.watcher.connect();
+  }
+
+  /** Closes the watcher (the interval, if any, carries on). */
+  private stopWatcher(): void {
+    this.watching = false;
+    this.setState({ watching: false });
+    const watcher = this.watcher;
+    this.watcher = null;
+    watcher?.dispose();
+  }
+
+  /**
+   * Reads the list again when this view is shown, if the socket is not carrying it.
+   *
+   * A view that was put away - a tab in the background, a browser that kept it in its back/forward
+   * cache, someone who walked into a room and back out - comes back with whatever it last read, and
+   * the socket it was holding is either gone or still reconnecting. Waiting for one of those means
+   * the first thing anybody sees when they come back is old (a room they were just in reading idle,
+   * say). Asking costs nothing while the view is visible, which is why it only happens on the way
+   * back.
+   */
+  private startVisibilityWatch(): void {
+    if (typeof document === "undefined" || this.visibilityHandler !== null) return;
+    this.visibilityHandler = () => {
+      if (document.visibilityState !== "visible") return;
+      if (this.snapshot.watching) return; // the router is pushing; there is nothing to ask for
+      void this.loadList();
+    };
+    document.addEventListener("visibilitychange", this.visibilityHandler);
+  }
+
+  private stopVisibilityWatch(): void {
+    if (this.visibilityHandler === null) return;
+    document.removeEventListener("visibilitychange", this.visibilityHandler);
+    this.visibilityHandler = null;
+  }
+
+  /** Asks the router to keep this socket's list up to date, as this viewer. */
+  private subscribeWatch(): void {
+    const watcher = this.watcher;
+    if (watcher === null || this.watching) return;
+    this.watching = true;
+    this.setState({ watching: true });
+    void watcher
+      // The identity is asserted here the way it is on an HTTP request, so a deployment with no
+      // login is shown its own rooms rather than everybody's.
+      .request({
+        method: "GET",
+        path: "room/list",
+        payload: { owner: this.viewer.owner, owner_email: this.viewer.email ?? "" },
+      })
+      .then((reply) => {
+        const envelope = reply.payload as { payload?: unknown } | null;
+        this.applyPushed(envelope === null ? undefined : envelope.payload);
+      })
+      .catch(() => {
+        this.watching = false; // a later phase change subscribes again
+        this.setState({ watching: false });
+      });
+  }
+
+  /**
+   * Applies a list the router pushed (or answered the subscription with), exactly as a poll's answer
+   * is applied - so a watched view and a polled one cannot differ.
+   */
+  private applyPushed(payload: unknown): void {
+    if (typeof payload !== "object" || payload === null || Array.isArray(payload)) return;
+    // Read by the same parser a poll's answer goes through, so a field the router leaves out
+    // when it is empty cannot mean one thing here and another there.
+    const list = this.client.roomList(payload as Record<string, unknown>);
+    const rooms = list.rooms;
+    this.setState({
+      rooms: this.visibleRooms(rooms),
+      ttl: list.ttl,
+      admin: typeof list.admin === "boolean" ? list.admin : this.snapshot.admin,
+      profiles: list.profiles ?? this.snapshot.profiles,
+      defaultProfile: list.defaultProfile ?? this.snapshot.defaultProfile,
+      connected: true,
+      error: "",
+      message: this.announceFailures(rooms),
+      // `lastUpdated` is deliberately left where it was. It is the *interval*'s heartbeat, and the
+      // view reads the selected room's session every time it moves (see useNdmspcRooms) - a push
+      // every couple of seconds would turn that into a session read every couple of seconds, and
+      // the router - one request at a time - would spend itself serving those instead of the rooms.
+    });
+  }
+
+  /**
+   * The message a list implies: a creation this session asked for that failed is announced once, and
+   * one that came up is forgotten.
+   */
+  private announceFailures(rooms: NdmspcRoomInfo[]): string {
+    let message = this.snapshot.message === CONNECTING_MESSAGE ? "" : this.snapshot.message;
+    for (const room of rooms) {
+      const announced = this.asked.get(room.room);
+      if (announced === undefined || announced) continue;
+      if (room.state === "ready") {
+        this.asked.delete(room.room);
+        continue;
+      }
+      if (room.state !== "failed") continue;
+      message = `cannot create ${room.room}: ${room.error === "" ? "no reason reported" : room.error}`;
+      this.asked.set(room.room, true);
+    }
+    return message;
   }
 
   /**
@@ -393,7 +571,14 @@ export class NdmspcRoomService {
   }
 
   private async tick(): Promise<void> {
-    if (this.running && !this.snapshot.paused && !this.busy) {
+    // While the router is pushing this list over the websocket there is nothing to poll - and
+    // nothing to ask the router for at all, so a watched view costs the router no requests. This
+    // interval is the fallback under the push, for the socket being down: it is what carries a view
+    // through a lost connection until the watcher is back (it reconnects on its own).
+    //
+    // What decides is the same flag the view is shown (`watching`): a view that says "live" is one
+    // that is not polling, and one that says "polling" says it because the socket is not there.
+    if (this.running && !this.busy && !this.snapshot.watching) {
       await this.loadList();
     }
     this.schedule();
@@ -407,6 +592,20 @@ export class NdmspcRoomService {
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : "Unknown error";
+}
+
+/**
+ * The router's rooms-websocket URL from the MCP endpoint this service talks to, or "" when that
+ * endpoint says nothing about where its server is (a relative one, as a same-origin deployment uses).
+ *
+ * A watcher asks for the rooms list by opening this socket and calling `room/list` over it; the router
+ * pushes the list to it from then on (see NRoomRouter).
+ */
+function roomsWatchUrl(mcpUrl: string): string {
+  const base = mcpUrl.replace(/\/api\/mcp\/?$/i, "").replace(/\/+$/, "");
+  if (!/^https?:\/\//i.test(base)) return "";
+  const ws = base.replace(/^http:/i, "ws:").replace(/^https:/i, "wss:");
+  return `${ws}/ws/root.websocket?rooms=1`;
 }
 
 /** Local wall-clock time as HH:MM:SS. */

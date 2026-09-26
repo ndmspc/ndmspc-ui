@@ -26,8 +26,9 @@ import {
   expiryTime,
   formatAge,
   formatClock,
-  formatExpiry,
   resourceRange,
+  roomExpiry,
+  roomState,
 } from "./format";
 
 export interface RoomDetailProps {
@@ -79,8 +80,13 @@ export default function RoomDetail({
     );
   }
 
-  const state = room.state !== "" ? room.state : room.ready ? "ready" : "not ready";
-  const pods = room.preparing ? "–" : `${room.replicas}${room.active ? " (active)" : " (idle)"}`;
+  // The same word the table shows for this room, so the two cannot disagree about it. What a room
+  // that is up is doing with its pods is the word itself (`active` / `idle`), so the pods row is only
+  // the count.
+  const words = roomState(room);
+  /** Whether the room has no pod yet: it is being created, or waiting for one the cluster can place. */
+  const noPods = words.tone === "busy" || words.tone === "waiting";
+  const pods = noPods ? "–" : String(room.replicas);
   // A room the router gave tokens to refuses traffic without one, so the links handed out carry the
   // token of the level being looked at: one room issues a read-write and a read-only link. The page
   // URL also carries that level (`?access=`), so whoever follows the link opens the room at it and
@@ -104,15 +110,15 @@ export default function RoomDetail({
         <div className="flex shrink-0 items-center gap-1">
           {/* Enters the room in this app (the caller loads the single-room view pointed at
               this `/api` URL) - the URL carries `?room=<id>` and the token of the level
-              selected below (read-write by default). A room the router is still creating
-              has nothing to enter yet, so the button waits with it: the phase below says
-              which step it is on. */}
+              selected below (read-write by default). A room the router is still creating, or one
+              waiting for cluster resources, has nothing to enter yet, so the button waits with it:
+              the state below says which of the two it is. */}
           {onEnter ? (
             <Button
               type="button"
               variant="outline"
               size="sm"
-              disabled={room.preparing}
+              disabled={noPods}
               onClick={() =>
                 onEnter(apiUrl, {
                   id: room.room,
@@ -121,7 +127,13 @@ export default function RoomDetail({
                   access,
                 })
               }
-              title={room.preparing ? "The room is still being created" : "Enter the room"}
+              title={
+                room.preparing
+                  ? "The room is still being created"
+                  : words.tone === "waiting"
+                    ? "The room is waiting for cluster resources"
+                    : "Enter the room"
+              }
             >
               <ArrowUpRight className="h-3.5 w-3.5" />
               Enter
@@ -147,8 +159,8 @@ export default function RoomDetail({
         <Field name="resource" value={room.name} />
         {showOwner ? <Field name="owner" value={room.owner ? room.owner : "–"} /> : null}
         <Field name="revision" value={room.revision || "–"} />
-        <Field name="state" value={state} />
-        {room.preparing ? <Field name="phase" value={room.phase || "service"} /> : null}
+        <Field name="state" value={words.label} />
+        {words.tone === "busy" ? <Field name="phase" value={room.phase || "service"} /> : null}
         <Field name="pods" value={pods} />
         {/* The size it was created at, and what that allows: request → limit. */}
         {room.profile !== undefined && room.profile !== "" ? (
@@ -164,11 +176,16 @@ export default function RoomDetail({
           value={resourceRange(room.resources, "memory")}
           info={<ResourceInfo name="memory" />}
         />
-        <Field name="last seen" value={formatAge(room.lastSeen, now)} />
-        {/* What "last seen" is for: the router sweeps a room whose lastSeen is older than the TTL.
-            The countdown answers "do I need to do anything", the clock time "when is that" — and it
+        {/* While a room's pod is running the router moves its idle clock forward on every read - that
+            is how a room in use keeps a full TTL for when it is left - so an age here could only ever
+            read "0s ago" and would tick for no reason. "in use" is the same fact the expires row
+            states, and the age is what an idle room has. */}
+        <Field name="last seen" value={room.active ? "in use" : formatAge(room.lastSeen, now)} />
+        {/* What "last seen" is for: the router sweeps a room that has gone the idle TTL without being
+            asked about and without a pod running, so a room in use never expires. The countdown
+            answers "do I need to do anything", the clock time "when is that" — and it
             is the browser's clock, which is the one the user has in front of them. */}
-        <Field name="expires" value={expiryValue(room.lastSeen, ttl, now)} />
+        <Field name="expires" value={expiryValue(room, ttl, now)} />
         {room.error !== "" ? <Field name="error" value={room.error} danger /> : null}
       </div>
 
@@ -192,7 +209,9 @@ export default function RoomDetail({
 
       {room.code === "no_capacity" ? (
         <p className="text-[11px] text-muted-foreground">
-          Free capacity on the cluster, or lower the room&apos;s requests.
+          {words.tone === "waiting" ? "Waiting for cluster resources" : "No capacity"} — free
+          capacity on the cluster, or lower the room&apos;s requests. The room comes up on its own
+          once there is room for it.
         </p>
       ) : null}
 
@@ -349,10 +368,11 @@ function ResourceInfo({ name }: { name: "cpu" | "memory" }) {
   );
 }
 
-/** `in 30m (16:40:00)`: the countdown, and the local time it lands on when there is one to name. */
-function expiryValue(lastSeen: number, ttl: number, now: number): string {
-  const phrase = formatExpiry(lastSeen, ttl, now);
-  const at = expiryTime(lastSeen, ttl);
+/** `in 30m (16:40:00)`: the countdown, and the local time it lands on when there is one to name. A
+ *  room in use has no such deadline, so it says that instead. */
+function expiryValue(room: NdmspcRoomInfo, ttl: number, now: number): string {
+  const phrase = roomExpiry(room, ttl, now);
+  const at = room.active ? 0 : expiryTime(room.lastSeen, ttl);
   return at > 0 ? `${phrase} (${formatClock(at)})` : phrase;
 }
 
