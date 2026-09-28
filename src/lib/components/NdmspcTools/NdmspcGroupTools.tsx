@@ -5,6 +5,8 @@
  * key with `/` written as `_` (`ngnt/open` → `ngnt_open`), so the group is the
  * part before the first `_` and the action is the rest. A group picker chooses
  * which group is listed; tools without a prefix share the `general` group.
+ * Within a group the tools are shown as a dependency tree — a tool hangs under
+ * the tool its `dependsOn` says it needs first.
  *
  * Like `NdmspcMcpTools` it works standalone (`mode="http"` or its own websocket)
  * or from a session a room hands it.

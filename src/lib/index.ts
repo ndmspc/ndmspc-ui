@@ -106,11 +106,14 @@ export {
 } from "./room";
 export type {
   NdmspcClientSample,
+  NdmspcCombinationNode,
+  NdmspcCombinations,
   NdmspcHandlerContext,
   NdmspcLogEntry,
   NdmspcMessageHandler,
   NdmspcRoomUrlOptions,
   NdmspcServerStats,
+  NdmspcWorkspace,
   NdmspcWsClientInfo,
   NdmspcWsClientOptions,
   NdmspcWsError,
@@ -138,6 +141,28 @@ export type {
   NdmspcMcpToolsProps,
   NdmspcToolsBaseProps,
 } from "./components/NdmspcTools";
+
+// Combination tree: the session's action instances nested by dependency (an open,
+// the reshapes under it, the maps under those), with the active combination marked.
+// Hand it the room's session to share its one websocket.
+export { NdmspcCombinationTree } from "./components/NdmspcCombinationTree";
+export type {
+  NdmspcCombinationDraft,
+  NdmspcCombinationTreeProps,
+} from "./components/NdmspcCombinationTree";
+
+// Explorer: the combination tree beside the Inspector for the selected path — the manager for
+// one or many combinations, and the form that creates the next step under a node.
+export { NdmspcExplorer, NdmspcInspector } from "./components/NdmspcExplorer";
+export type { NdmspcExplorerProps, NdmspcInspectorProps } from "./components/NdmspcExplorer";
+export {
+  childTools,
+  explorerTools,
+  failureOf,
+  rootTools,
+  toolNameOf,
+  withLiveDefaults,
+} from "./explorer/actions";
 export { NdmspcMcpToolsStore, UNGROUPED_LABEL, groupTools, splitToolName } from "./tools";
 export type {
   NdmspcMcpToolsSnapshot,

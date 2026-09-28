@@ -36,8 +36,16 @@ export interface NdmspcToolGroup {
   name: string;
   /** What the picker shows (`name`, or the ungrouped label). */
   label: string;
-  /** The group's tools, ordered by action. */
+  /** The group's tools, in the order the server listed them (its dependency order). */
   tools: NdmspcToolEntry[];
+}
+
+/** One tool in a group's dependency tree: the tool and the tools that depend on it. */
+export interface NdmspcToolNode {
+  /** The tool and the name it has under its group. */
+  entry: NdmspcToolEntry;
+  /** Tools whose declared prerequisite is this one, in the order the server listed them. */
+  children: NdmspcToolNode[];
 }
 
 /** What a tool panel needs from whatever transports it. */

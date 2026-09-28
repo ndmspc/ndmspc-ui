@@ -25,12 +25,14 @@ import {
   Eye,
   Info,
   Loader2,
+  Network,
   PenLine,
   Plug,
   RefreshCw,
   ScrollText,
   Server,
   Unplug,
+  Wrench,
 } from "lucide-react";
 import { useMemo, useState } from "react";
 
@@ -42,6 +44,7 @@ import type { NdmspcRoomAccess, NdmspcRoomAccessLevel } from "../../rooms/types"
 import { roomUrlWithToken } from "../../rooms/url";
 import type { NdmspcToolsView } from "../../tools";
 import { cn } from "../../utils";
+import NdmspcExplorer from "../NdmspcExplorer";
 import { NdmspcGroupTools, NdmspcMcpTools } from "../NdmspcTools";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -140,6 +143,8 @@ export default function NdmspcRoom({
   const [wantConnected, setWantConnected] = useState(autoConnect);
   /** The level the session is at; it only moves when both tokens are known. */
   const [level, setLevel] = useState<NdmspcRoomAccessLevel>(accessLevel ?? "rw");
+  /** Which body the room shows: the tool panel, or the combination tree. */
+  const [body, setBody] = useState<"tools" | "combinations">("tools");
 
   // A read-only link may not list the room's tools at all: `tools/list` is a POST,
   // and the room refuses those. The session says so instead of being refused.
@@ -346,6 +351,25 @@ export default function NdmspcRoom({
               Tools
             </Button>
           )}
+          {/* The combination tree lives beside the tool panel: a toggle swaps the body, so the
+              tree gets the space the tools would have used. */}
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() =>
+              setBody((current) => (current === "combinations" ? "tools" : "combinations"))
+            }
+            title={body === "combinations" ? "Show the tools" : "Show the Explorer"}
+            aria-pressed={body === "combinations"}
+          >
+            {body === "combinations" ? (
+              <Wrench className="h-3.5 w-3.5" />
+            ) : (
+              <Network className="h-3.5 w-3.5" />
+            )}
+            {body === "combinations" ? "Tools" : "Explorer"}
+          </Button>
           {room$.error !== null ? (
             <span className="truncate text-[11px] text-destructive" title={room$.error.message}>
               {room$.error.message}
@@ -354,10 +378,12 @@ export default function NdmspcRoom({
           ) : null}
         </div>
 
-        {/* The tools live in their own component; handing it this room's session
-            keeps both the panel and the toolbar's refresh on one connection, so
-            the panel shows no refresh button of its own. */}
-        {toolsView === "group" ? (
+        {/* The combination tree, or the tool panel; handing the tool panel this room's session
+            keeps both the panel and the toolbar's refresh on one connection, so the panel shows no
+            refresh button of its own. */}
+        {body === "combinations" ? (
+          <NdmspcExplorer session={room$.session} title="Explorer" readOnly={readOnly} />
+        ) : toolsView === "group" ? (
           <NdmspcGroupTools apiUrl={activeUrl} session={room$.session} title="Tools" />
         ) : (
           <NdmspcMcpTools apiUrl={activeUrl} session={room$.session} title="Tools" />

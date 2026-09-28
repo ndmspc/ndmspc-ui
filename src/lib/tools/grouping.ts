@@ -25,7 +25,9 @@ export function splitToolName(name: string): { group: string; action: string } {
 
 /**
  * Groups tools by name prefix, groups sorted by name with the ungrouped bucket
- * last, and each group's tools sorted by action.
+ * last. Each group keeps the order the tools were listed in: the server returns
+ * them in dependency order (`open` before `reshape` before `map` …), so re-sorting
+ * here would hide the order the tools have to be used in.
  */
 export function groupTools(tools: NdmspcMcpTool[]): NdmspcToolGroup[] {
   const byGroup = new Map<string, NdmspcToolEntry[]>();
@@ -41,7 +43,7 @@ export function groupTools(tools: NdmspcMcpTool[]): NdmspcToolGroup[] {
     .map(([name, entries]) => ({
       name,
       label: name === "" ? UNGROUPED_LABEL : name,
-      tools: [...entries].sort((a, b) => a.action.localeCompare(b.action)),
+      tools: entries,
     }))
     .sort(compareGroups);
 }

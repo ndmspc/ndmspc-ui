@@ -8,8 +8,10 @@
  */
 import type {
   NdmspcClientSample,
+  NdmspcCombinations,
   NdmspcHandlerContext,
   NdmspcMessageHandler,
+  NdmspcWorkspace,
   NdmspcWsClientInfo,
   NdmspcWsFrame,
 } from "./types";
@@ -116,11 +118,93 @@ const clientsHandler: NdmspcMessageHandler = {
 };
 
 /**
+ * Reads `payload.combinations` from an `ngnt` frame, or null when it carries none (most `ngnt`
+ * frames carry a map/spectra/content update, not the tree).
+ */
+function combinationsOf(payload: Record<string, unknown>): NdmspcCombinations | null {
+  const combinations = payload["combinations"];
+  if (typeof combinations !== "object" || combinations === null || Array.isArray(combinations)) {
+    return null;
+  }
+  const entry = combinations as Record<string, unknown>;
+  const active = Array.isArray(entry["active"])
+    ? entry["active"].filter((id): id is string => typeof id === "string")
+    : [];
+  const roots = Array.isArray(entry["roots"])
+    ? (entry["roots"] as NdmspcCombinations["roots"])
+    : [];
+  return { active, roots };
+}
+
+/** True for a plain object (not null, not an array). */
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Reads the workspace schema out of a frame, or null when it carries none.
+ *
+ * The dispatch broadcast nests it as `payload.workspace.schema.properties` (one schema per action,
+ * keyed by short name, carrying the server's live defaults); a `health` POST sends the raw
+ * properties map instead, and a map drill-down sends a single action's schema — both read as the
+ * same thing here.
+ */
+function workspaceOf(payload: Record<string, unknown>): NdmspcWorkspace | null {
+  const workspace = payload["workspace"];
+  if (!isRecord(workspace)) return null;
+
+  const schema = isRecord(workspace["schema"]) ? workspace["schema"] : null;
+  const source = schema !== null ? schema["properties"] : workspace;
+  if (!isRecord(source)) return null;
+
+  const properties: Record<string, Record<string, unknown>> = {};
+  for (const [key, value] of Object.entries(source)) {
+    if (isRecord(value)) properties[key] = value;
+  }
+  // Nothing usable in this frame (e.g. a frame that only carries the tree): leave the defaults be.
+  if (Object.keys(properties).length === 0) return null;
+
+  const group =
+    schema !== null && typeof schema["group"] === "string" ? schema["group"] : undefined;
+  return { ...(group === undefined ? {} : { group }), properties };
+}
+
+/**
+ * `ngnt`: the session's combination tree (the instances created and the active path) and the live
+ * workspace schema, whose `default`s are what the Inspector's forms start from.
+ */
+const ngntHandler: NdmspcMessageHandler = {
+  name: "ngnt",
+  match: matchesEvent("ngnt"),
+  handle: (frame, ctx: NdmspcHandlerContext) => {
+    const payload = payloadOf(frame);
+    const combinations = combinationsOf(payload);
+    const workspace = workspaceOf(payload);
+    if (combinations === null && workspace === null) return;
+
+    // A frame may carry only some of the actions' schemas, so a workspace is merged into what is
+    // already known rather than replacing it.
+    const merged =
+      workspace === null
+        ? undefined
+        : {
+            ...workspace,
+            properties: { ...(ctx.state.workspace?.properties ?? {}), ...workspace.properties },
+          };
+
+    ctx.patch({
+      ...(combinations === null ? {} : { combinations }),
+      ...(merged === undefined ? {} : { workspace: merged }),
+    });
+  },
+};
+
+/**
  * The built-in handlers, tried in order after any caller-supplied ones.
  *
  * Returned fresh on each call so a client can keep its own copy without one
  * instance's state leaking into another's.
  */
 export function defaultHandlers(): NdmspcMessageHandler[] {
-  return [welcomeHandler, heartbeatHandler, clientsHandler];
+  return [welcomeHandler, heartbeatHandler, clientsHandler, ngntHandler];
 }

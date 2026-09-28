@@ -3,14 +3,21 @@
  *
  * Two panes: the tools on the left (flat, or one group at a time with a group
  * picker) and the invoke form on the right. Presentation only — the tools come
- * from the `api` its parent was handed by `ToolsSource`.
+ * from the `api` its parent was handed by `ToolsSource`. A group is shown as its
+ * dependency tree (a tool hangs under the tool it needs first); the flat list is
+ * unchanged.
  */
-import { Loader2, Play, RefreshCw, Wrench } from "lucide-react";
+import { ChevronDown, ChevronRight, Loader2, Play, RefreshCw, Wrench } from "lucide-react";
 import { useState } from "react";
 
 import type { NdmspcToolsApi } from "../../react";
-import { defaultArguments, formatToolResult, groupTools, messageOf } from "../../tools";
-import type { NdmspcToolEntry, NdmspcToolGroup, NdmspcToolsView } from "../../tools";
+import { defaultArguments, formatToolResult, groupTools, messageOf, toolTree } from "../../tools";
+import type {
+  NdmspcToolEntry,
+  NdmspcToolGroup,
+  NdmspcToolNode,
+  NdmspcToolsView,
+} from "../../tools";
 import { cn } from "../../utils";
 import { Button } from "../ui/button";
 import GroupSelect from "./GroupSelect";
@@ -51,6 +58,8 @@ export default function ToolsPane({
   const [invokeError, setInvokeError] = useState("");
   const [invokeResult, setInvokeResult] = useState("");
   const [invoking, setInvoking] = useState(false);
+  // Which nodes of the group tree are collapsed, by tool name. Empty = all expanded.
+  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
 
   const ready = api.status === "ready";
   const grouped = view === "group" ? orderGroups(groupTools(api.tools), groups) : [];
@@ -62,6 +71,18 @@ export default function ToolsPane({
     view === "group"
       ? (activeGroup?.tools ?? [])
       : api.tools.map((tool) => ({ tool, action: tool.name }));
+
+  // The group's dependency tree: a tool hangs under the tool it needs first.
+  const nodes = view === "group" ? toolTree(activeGroup?.tools ?? []) : [];
+
+  const toggleNode = (name: string) => {
+    setCollapsed((current) => {
+      const next = new Set(current);
+      if (next.has(name)) next.delete(name);
+      else next.add(name);
+      return next;
+    });
+  };
 
   const tool = api.tools.find((candidate) => candidate.name === selected);
   const argsText = editedArgs ?? JSON.stringify(defaultArguments(tool?.inputSchema), null, 2);
@@ -173,6 +194,18 @@ export default function ToolsPane({
                 </p>
               )}
             </div>
+          ) : view === "group" ? (
+            nodes.map((node) => (
+              <ToolNode
+                key={node.entry.tool.name}
+                node={node}
+                depth={0}
+                selected={selected}
+                collapsed={collapsed}
+                onSelect={selectTool}
+                onToggle={toggleNode}
+              />
+            ))
           ) : (
             entries.map((entry) => (
               <button
@@ -253,6 +286,88 @@ export default function ToolsPane({
           ) : null}
         </div>
       </div>
+    </div>
+  );
+}
+
+/**
+ * One tool of a group's dependency tree: the tool, a chevron when something depends on it, and its
+ * dependents nested below (indented by `depth`). Presentation only — selecting goes through the
+ * same `onSelect`, so the invoke pane is unaffected by the shape of the list.
+ */
+function ToolNode({
+  node,
+  depth,
+  selected,
+  collapsed,
+  onSelect,
+  onToggle,
+}: {
+  node: NdmspcToolNode;
+  depth: number;
+  selected: string;
+  collapsed: Set<string>;
+  onSelect: (name: string) => void;
+  onToggle: (name: string) => void;
+}) {
+  const name = node.entry.tool.name;
+  const hasChildren = node.children.length > 0;
+  const isCollapsed = collapsed.has(name);
+
+  return (
+    <div>
+      <div className="flex items-start gap-0.5" style={{ paddingLeft: depth * 12 }}>
+        {hasChildren ? (
+          <button
+            type="button"
+            onClick={() => onToggle(name)}
+            title={isCollapsed ? "Expand" : "Collapse"}
+            aria-expanded={!isCollapsed}
+            className="mt-1.5 shrink-0 rounded p-0.5 text-muted-foreground transition-colors hover:text-foreground"
+          >
+            {isCollapsed ? (
+              <ChevronRight className="h-3 w-3" />
+            ) : (
+              <ChevronDown className="h-3 w-3" />
+            )}
+          </button>
+        ) : (
+          <span className="mt-1.5 w-4 shrink-0" aria-hidden="true" />
+        )}
+        <button
+          type="button"
+          title={name}
+          onClick={() => onSelect(name)}
+          className={cn(
+            "block flex-1 rounded-md px-2 py-1.5 text-left text-xs transition-colors",
+            selected === name
+              ? "bg-primary/10 text-foreground"
+              : "text-muted-foreground hover:bg-muted hover:text-foreground",
+          )}
+        >
+          <span className="block truncate font-medium">{node.entry.action}</span>
+          {node.entry.tool.description !== "" ? (
+            <span className="mt-0.5 block line-clamp-2 text-[10px] text-muted-foreground">
+              {node.entry.tool.description}
+            </span>
+          ) : null}
+        </button>
+      </div>
+      {hasChildren && !isCollapsed ? (
+        <div>
+          {node.children.map((child) => (
+            <ToolNode
+              key={child.entry.tool.name}
+              node={child}
+              depth={depth + 1}
+              selected={selected}
+              collapsed={collapsed}
+              onSelect={onSelect}
+              onToggle={onToggle}
+            />
+          ))}
+        </div>
+      ) : null}
     </div>
   );
 }

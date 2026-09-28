@@ -41,44 +41,51 @@ export default function RoomTable({
 }: RoomTableProps) {
   const columns = columnTemplate(showOwner);
   return (
-    <div className="flex min-h-0 w-full flex-col">
-      <div
-        className={cn(
-          "grid gap-2 border-b border-border px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground",
-          columns,
-        )}
-      >
-        <span>Room</span>
-        {showOwner ? <span>Owner</span> : null}
-        <span>State</span>
-        <span>Pods</span>
-        <span title="The pod profile the room was created at">Profile</span>
-        <span title="The most the room's containers may use: their limits">Resources max</span>
-        {/* When the idle sweep takes a room is what a user acts on; how long ago the router was last
-            asked about it is the tooltip. */}
-        <span title="When the idle sweep takes the room, unless it is asked about again or it is in use (a room with a running pod is never swept)">
-          Expires
-        </span>
-      </div>
-      <div className="min-h-0 flex-1 overflow-auto">
-        {rooms.length === 0 ? (
-          <p className="px-3 py-10 text-center text-xs text-muted-foreground">
-            No rooms yet — create one.
-          </p>
-        ) : (
-          rooms.map((room, index) => (
-            <RoomRow
-              key={room.name || room.room}
-              room={room}
-              now={now}
-              ttl={ttl}
-              selected={index === selected}
-              showOwner={showOwner}
-              justUsed={room.room !== "" && room.room === justUsedRoom}
-              onClick={() => onSelect(index)}
-            />
-          ))
-        )}
+    <div className="flex h-full min-h-0 w-full flex-col">
+      {/* Both axes scroll in one container, so the header travels sideways with the rows and stays
+          put while they scroll down; the pane itself fills its height (`h-full`) rather than growing
+          to fit the list, or the rows would be clipped instead of scrolled. */}
+      <div className="min-h-0 w-full flex-1 overflow-auto">
+        <div className="flex min-h-full w-full flex-col">
+          <div
+            className={cn(
+              "sticky top-0 z-10 grid gap-2 border-b border-border bg-background px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground",
+              columns,
+            )}
+          >
+            <span>Room</span>
+            {showOwner ? <span>Owner</span> : null}
+            <span>State</span>
+            <span>Pods</span>
+            <span title="The pod profile the room was created at">Profile</span>
+            <span title="The most the room's containers may use: their limits">Resources max</span>
+            {/* When the idle sweep takes a room is what a user acts on; how long ago the router was last
+                asked about it is the tooltip. */}
+            <span title="When the idle sweep takes the room, unless it is asked about again or it is in use (a room with a running pod is never swept)">
+              Expires
+            </span>
+          </div>
+          <div className="min-h-0 flex-1">
+            {rooms.length === 0 ? (
+              <p className="px-3 py-10 text-center text-xs text-muted-foreground">
+                No rooms yet — create one.
+              </p>
+            ) : (
+              rooms.map((room, index) => (
+                <RoomRow
+                  key={room.name || room.room}
+                  room={room}
+                  now={now}
+                  ttl={ttl}
+                  selected={index === selected}
+                  showOwner={showOwner}
+                  justUsed={room.room !== "" && room.room === justUsedRoom}
+                  onClick={() => onSelect(index)}
+                />
+              ))
+            )}
+          </div>
+        </div>
       </div>
     </div>
   );
@@ -89,11 +96,18 @@ export default function RoomTable({
  * they render — room, [owner], state, pods, profile, resources, seen. Kept in one
  * place because a track that only one of the two knows about shifts every cell
  * after it.
+ *
+ * Every track carries a minimum as well as its share. A cell that truncates has
+ * no min-content width, so plain `fr` tracks shrink away to nothing on a narrow
+ * screen and the columns become unreadable; the minimums hold each one open, and
+ * the table scrolls sideways once they no longer fit instead of crushing the
+ * text. Owner and state are short words, so their floors stay small; the expires
+ * one is the longest cell ("deleted in 1h 5m"), so it gets the widest.
  */
 function columnTemplate(showOwner: boolean): string {
   return showOwner
-    ? "grid-cols-[1.3fr_1.2fr_1fr_0.4fr_0.6fr_1fr_0.6fr]"
-    : "grid-cols-[1.7fr_1.1fr_0.4fr_0.6fr_1fr_0.7fr]";
+    ? "grid-cols-[minmax(7rem,1.5fr)_minmax(4.5rem,0.8fr)_minmax(4.5rem,0.8fr)_minmax(3rem,0.4fr)_minmax(4.5rem,0.6fr)_minmax(6rem,1fr)_minmax(8rem,1fr)]"
+    : "grid-cols-[minmax(7rem,1.7fr)_minmax(4.5rem,0.9fr)_minmax(3rem,0.4fr)_minmax(4.5rem,0.6fr)_minmax(6rem,1fr)_minmax(8rem,1fr)]";
 }
 
 function RoomRow({

@@ -15,6 +15,12 @@ export interface NdmspcMcpTool {
   inputSchema: Record<string, unknown>;
   /** Optional MCP title. */
   title?: string;
+  /**
+   * Actions that must have run before this tool, as the server publishes them under
+   * `_meta["ndmspc.io/dependsOn"]` (handler keys, e.g. `ngnt/open`). The server refuses a
+   * call whose prerequisite has not run, and lists the tools in this order.
+   */
+  dependsOn?: string[];
 }
 
 /** Result of `tools/call`: the handler's `payload` envelope (failures throw). */

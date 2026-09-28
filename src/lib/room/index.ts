@@ -13,10 +13,13 @@ export { roomApiBase, roomIdOf, roomMcpUrl, roomRouterBaseOf, roomWsUrl } from "
 export type { NdmspcRoomUrlOptions } from "./url";
 export type {
   NdmspcClientSample,
+  NdmspcCombinationNode,
+  NdmspcCombinations,
   NdmspcHandlerContext,
   NdmspcLogEntry,
   NdmspcMessageHandler,
   NdmspcServerStats,
+  NdmspcWorkspace,
   NdmspcWsClientInfo,
   NdmspcWsClientOptions,
   NdmspcWsError,
