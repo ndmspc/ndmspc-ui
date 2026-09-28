@@ -182,12 +182,22 @@ function toTool(value: unknown): NdmspcMcpTool {
   const tool = isRecord(value) ? value : {};
   const inputSchema = tool["inputSchema"];
   const title = asString(tool["title"]);
+  const dependsOn = dependsOnOf(tool["_meta"]);
   return {
     name: asString(tool["name"]),
     description: asString(tool["description"]),
     inputSchema: isRecord(inputSchema) ? inputSchema : {},
     ...(title === "" ? {} : { title }),
+    ...(dependsOn.length === 0 ? {} : { dependsOn }),
   };
+}
+
+/** The prerequisites a tool published under `_meta["ndmspc.io/dependsOn"]`. */
+function dependsOnOf(meta: unknown): string[] {
+  if (!isRecord(meta)) return [];
+  return asArray(meta["ndmspc.io/dependsOn"]).filter(
+    (value): value is string => typeof value === "string",
+  );
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

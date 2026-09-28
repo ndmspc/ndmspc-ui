@@ -40,6 +40,52 @@ export interface NdmspcClientSample {
 }
 
 /**
+ * One node of a session's combination tree: an action that was created.
+ *
+ * A group whose tools declare dependencies (`ngnt/open` → `ngnt/reshape` → …) is a pipeline, and a
+ * session is a tree of instances of it — several opens, several reshapes under one open, and so on.
+ * A node's `params` are the arguments it was created with; the live objects exist only for the
+ * active combination (see `active`).
+ */
+export interface NdmspcCombinationNode {
+  /** Server-assigned node id (e.g. `i3`). */
+  id: string;
+  /** The action's handler key (e.g. `ngnt/reshape`). */
+  action: string;
+  /** Display label: the first string argument, or the action's short name. */
+  label: string;
+  /** The arguments the action was created with. */
+  params?: Record<string, unknown>;
+  /** The node's own state (e.g. a drill-down `point`). */
+  state?: Record<string, unknown>;
+  /** The nodes created under this one. */
+  children: NdmspcCombinationNode[];
+}
+
+/** A session's combination tree: the roots, and the currently active path. */
+export interface NdmspcCombinations {
+  /** The active combination: node ids from a root down to the live node. */
+  active: string[];
+  /** The root nodes of the tree (e.g. the opens). */
+  roots: NdmspcCombinationNode[];
+}
+
+/**
+ * The workspace schema the server republishes as actions run.
+ *
+ * One entry per action, keyed by its short name (`open`, `reshape`, …), each the action's JSON
+ * schema carrying the `default`s the server currently holds — the file last opened, the levels last
+ * used, the pads last drawn on. A form reads its starting values from here, so an action opens on
+ * what the room would do again.
+ */
+export interface NdmspcWorkspace {
+  /** The group the workspace's actions belong to (e.g. `ngnt`). */
+  group?: string;
+  /** One schema per action, keyed by its short name. */
+  properties: Record<string, Record<string, unknown>>;
+}
+
+/**
  * Server resource usage derived from successive `heartbeat` payloads.
  *
  * The server reports CPU as cumulative seconds, so percentages and the core count
@@ -101,6 +147,10 @@ export interface NdmspcWsState {
   clientList: NdmspcWsClientInfo[];
   /** Connected-client count over time (newest last), for the info panel's trend. */
   clientHistory: NdmspcClientSample[];
+  /** The session's combination tree, from `ngnt` payloads (null until reported). */
+  combinations: NdmspcCombinations | null;
+  /** The workspace schema (the live form defaults), from `ngnt` payloads (null until reported). */
+  workspace: NdmspcWorkspace | null;
   /** This client's `wsId`, from `welcome`. */
   selfId: number | null;
   /** Server start time (epoch ms), when reported. */

@@ -12,6 +12,8 @@
  */
 import { Download, Loader2, Plus, Server, ShieldCheck, Upload } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useDefaultLayout } from "react-resizable-panels";
+import type { LayoutStorage } from "react-resizable-panels";
 
 import { useNdmspcRooms } from "../../react/useNdmspcRooms";
 import { useOptionalNdmspcAuth } from "../../react/useOptionalNdmspcAuth";
@@ -24,6 +26,7 @@ import type {
 } from "../../rooms/types";
 import { cn } from "../../utils";
 import { Button } from "../ui/button";
+import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "../ui/resizable";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
 import { ConfirmCloseDialog, CreateRoomDialog, RestoreRoomsDialog } from "./dialogs";
 import { downloadJson } from "./format";
@@ -158,6 +161,10 @@ export default function NdmspcRooms({
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const now = useNow(rooms.rooms.length > 0);
+  // Side by side the two panes are separated by a draggable divider, whose position is remembered
+  // between reloads; a phone stacks them instead, and never mounts the split at all.
+  const wide = useIsWide();
+  const split = useDefaultLayout({ id: SPLIT_ID, storage: splitStorage });
   // The list as the table and the pane should read it, which is the router's list with the room
   // somebody just went into held as active until the router agrees (see usedRooms). That marker
   // lives on the service, not here: entering a room unmounts this view, and this is read again when
@@ -281,6 +288,44 @@ export default function NdmspcRooms({
 
   const message = notice !== "" ? notice : rooms.error !== "" ? rooms.error : rooms.message;
 
+  // Defined once and placed by the branch below: side by side they are two panels of the split, and
+  // stacked on a phone they are the two halves of the column.
+  const table = (
+    <RoomTable
+      rooms={shownRooms}
+      justUsedRoom={rooms.justUsed === null ? "" : rooms.justUsed.room}
+      selected={index}
+      now={now}
+      ttl={rooms.ttl}
+      showOwner={showOwner}
+      onSelect={(next) => {
+        setNotice("");
+        setSelectedRoom(shownRooms[next]?.room ?? "");
+      }}
+    />
+  );
+
+  const detail = (
+    <RoomDetail
+      room={current}
+      baseUrl={baseUrl}
+      session={rooms.sessionRoom === shownRoom ? rooms.session : undefined}
+      now={now}
+      ttl={rooms.ttl}
+      busy={rooms.busy}
+      showOwner={showOwner}
+      onStatus={showStatus}
+      onDelete={() => setDialog("delete")}
+      onEnter={(apiUrl, entry) => {
+        // Entering opens the room, so it is in use from here on: which room it was is
+        // remembered on the service, so the row it came from reads as active while the
+        // cluster catches up - including after this view is unmounted to show the room.
+        rooms.markUsed(entry.id);
+        onEnterRoom?.(apiUrl, entry);
+      }}
+    />
+  );
+
   return (
     <TooltipProvider delay={300}>
       <div
@@ -396,42 +441,31 @@ export default function NdmspcRooms({
           />
         </header>
 
-        <div className="flex min-h-0 flex-1 flex-col md:flex-row">
-          <div className="min-h-0 flex-1 md:max-w-[60%]">
-            <RoomTable
-              rooms={shownRooms}
-              justUsedRoom={rooms.justUsed === null ? "" : rooms.justUsed.room}
-              selected={index}
-              now={now}
-              ttl={rooms.ttl}
-              showOwner={showOwner}
-              onSelect={(next) => {
-                setNotice("");
-                setSelectedRoom(shownRooms[next]?.room ?? "");
-              }}
-            />
+        {wide ? (
+          // Side by side: the divider between the two panes is the drag target, and its position is
+          // what `useDefaultLayout` remembers. The table starts at a little over half.
+          <ResizablePanelGroup
+            orientation="horizontal"
+            defaultLayout={split.defaultLayout}
+            onLayoutChanged={split.onLayoutChanged}
+            className="min-h-0 flex-1"
+          >
+            <ResizablePanel id="rooms-table" defaultSize="55" minSize="25">
+              {table}
+            </ResizablePanel>
+            <ResizableHandle withHandle />
+            <ResizablePanel id="rooms-detail" minSize="25">
+              {detail}
+            </ResizablePanel>
+          </ResizablePanelGroup>
+        ) : (
+          // A phone stacks the two panes: the list on top, and the detail capped below it so each
+          // keeps a share of the height and scrolls on its own.
+          <div className="flex min-h-0 flex-1 flex-col">
+            <div className="min-h-0 flex-1">{table}</div>
+            <div className="min-h-0 max-h-[50%] border-t border-border">{detail}</div>
           </div>
-          <div className="min-h-0 border-t border-border md:flex-1 md:border-l md:border-t-0">
-            <RoomDetail
-              room={current}
-              baseUrl={baseUrl}
-              session={rooms.sessionRoom === shownRoom ? rooms.session : undefined}
-              now={now}
-              ttl={rooms.ttl}
-              busy={rooms.busy}
-              showOwner={showOwner}
-              onStatus={showStatus}
-              onDelete={() => setDialog("delete")}
-              onEnter={(apiUrl, entry) => {
-                // Entering opens the room, so it is in use from here on: which room it was is
-                // remembered on the service, so the row it came from reads as active while the
-                // cluster catches up - including after this view is unmounted to show the room.
-                rooms.markUsed(entry.id);
-                onEnterRoom?.(apiUrl, entry);
-              }}
-            />
-          </div>
-        </div>
+        )}
 
         <footer className="border-t border-border px-3 py-1.5">
           <p
@@ -591,6 +625,52 @@ function useNow(enabled: boolean, intervalMs = 1000): number {
   }, [enabled, intervalMs]);
 
   return now;
+}
+
+/**
+ * Where the table/detail split is remembered between reloads. `react-resizable-panels` would default
+ * to `localStorage` itself, but reading it throws where storage is blocked (a private window, a
+ * sandboxed frame) — and a split that cannot be remembered is not worth a crash over.
+ */
+const splitStorage: LayoutStorage = {
+  getItem: (key) => {
+    try {
+      return window.localStorage.getItem(key);
+    } catch {
+      return null;
+    }
+  },
+  setItem: (key, value) => {
+    try {
+      window.localStorage.setItem(key, value);
+    } catch {
+      // Storage unavailable: the split just does not outlive the reload.
+    }
+  },
+};
+
+/** Identifies the remembered split layout, so it survives a reload of the room view. */
+const SPLIT_ID = "ndmspc-rooms-split";
+
+/** Below this width the two panes stack and there is nothing to drag. Matches Tailwind's `md`. */
+const WIDE_QUERY = "(min-width: 768px)";
+
+/** Whether the viewport is wide enough for the table and the detail pane to sit side by side. */
+function useIsWide(): boolean {
+  const [wide, setWide] = useState(
+    () => typeof window !== "undefined" && window.matchMedia(WIDE_QUERY).matches,
+  );
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const media = window.matchMedia(WIDE_QUERY);
+    const update = () => setWide(media.matches);
+    update();
+    media.addEventListener("change", update);
+    return () => media.removeEventListener("change", update);
+  }, []);
+
+  return wide;
 }
 
 /** Local timestamp for a backup filename, e.g. `20260922-1430`. */

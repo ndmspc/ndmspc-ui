@@ -558,6 +558,8 @@ const INITIAL_STATE: NdmspcWsState = {
   clients: null,
   clientList: [],
   clientHistory: [],
+  combinations: null,
+  workspace: null,
   selfId: null,
   serverStartedAt: null,
   error: null,
