@@ -50,14 +50,18 @@ export default defineConfig({
     },
     rollupOptions: {
       // Keep runtime peers out of the bundle so consuming apps provide them.
-      // `@base-ui/react`, `class-variance-authority` and `lucide-react` back the
-      // shadcn primitives (src/lib/components/ui) and are declared dependencies,
-      // so they resolve from the consumer's install instead of being duplicated.
+      // `@base-ui/react`, `class-variance-authority`, `lucide-react` back the shadcn
+      // primitives (src/lib/components/ui); `jsroot`, `marked` and `mermaid` back the
+      // viewport's renderers. All are declared dependencies, so they resolve from the
+      // consumer's install instead of being duplicated.
       external: (id) =>
         !!id &&
         (/^react($|\/)/.test(id) ||
           /^react-dom($|\/)/.test(id) ||
           /^three($|\/)/.test(id) ||
+          /^jsroot($|\/)/.test(id) ||
+          /^marked($|\/)/.test(id) ||
+          /^mermaid($|\/)/.test(id) ||
           /^@react-three\//.test(id) ||
           /^@ndmspc\//.test(id) ||
           /^@base-ui\//.test(id) ||

@@ -3,7 +3,9 @@ import { CheckIcon, ChevronDownIcon } from "lucide-react";
 
 import { cn } from "../../utils";
 
-function Select<Value>({ ...props }: SelectPrimitive.Root.Props<Value>) {
+function Select<Value, Multiple extends boolean | undefined = false>({
+  ...props
+}: SelectPrimitive.Root.Props<Value, Multiple>) {
   return <SelectPrimitive.Root data-slot="select" {...props} />;
 }
 

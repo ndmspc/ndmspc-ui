@@ -221,6 +221,15 @@ export interface NdmspcMessageHandler {
   match: (frame: NdmspcWsFrame) => boolean;
   /** Handles a frame this handler matched. */
   handle: (frame: NdmspcWsFrame, ctx: NdmspcHandlerContext) => void;
+  /**
+   * Whether this handler only *watches* the frame.
+   *
+   * A handler that claims a frame ends the search, so one added for its own benefit (a viewport
+   * following the stream, say) would otherwise hide the built-in handler that reads the same frame.
+   * An observing handler sees every frame it matches and the search goes on, so it can sit beside
+   * the ones that own a frame instead of replacing them.
+   */
+  observe?: boolean;
 }
 
 /** Options for {@link NdmspcWsClient}. */

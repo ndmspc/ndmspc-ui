@@ -3,14 +3,52 @@
  *
  * Turns an action's `inputSchema` properties into inputs, so an action can be filled in and run from
  * the Explorer. Ported in spirit from the legacy `app_old/components/forms/SidebarForm.tsx`
- * (`RecursiveTreeFields`) but pared down to the shapes the ndmspc tools declare: an `enum` is a
- * picker, a string/number an input, a boolean a checkbox. An array/object (e.g. `levels`) stays a
- * JSON box — the same shape the tools panel uses — until a dedicated editor earns its place.
+ * (`RecursiveTreeFields`), whose ordering of widgets it keeps, and whose compact look it wears: 10px
+ * uppercase muted labels, 7-unit borderless controls on a faint wash, tiny ghost icon buttons.
+ *
+ * The property decides the widget:
+ *
+ * | shape | widget |
+ * | --- | --- |
+ * | `array` of `array` | the levels editor (`./levels`) |
+ * | `format:"multiselect"`, or an `array` with options (own `enum`, or `items.enum`) | multi-select |
+ * | `format:"select"`, or options on anything else | single select |
+ * | `boolean` | checkbox |
+ * | `array` of scalars | a list editor (`./lists`) |
+ * | anything else array/object | a JSON box |
+ * | string/number | an input |
  */
+import { Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
 
+import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
 import { Label } from "../components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "../components/ui/select";
+import {
+  addItem,
+  addLevel,
+  isLevels,
+  maxItemsFor,
+  removeItem,
+  removeLevel,
+  setItem,
+  toLevels,
+} from "./levels";
+import {
+  addItem as addListItem,
+  isList,
+  itemTypeOf,
+  removeItem as removeListItem,
+  setItem as setListItem,
+  toList,
+} from "./lists";
 
 /** One property of a tool's input schema. */
 type Property = Record<string, unknown>;
@@ -29,21 +67,32 @@ export interface SchemaFieldsProps {
 /** The transport's `method` and the node `path` are the panel's to set, not the user's. */
 const HIDDEN = new Set(["method", "path"]);
 
-const SELECT_CLASS =
-  "h-8 w-full rounded-lg border border-input bg-transparent px-2.5 py-1 font-mono text-[11px] text-foreground outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-50";
+// The legacy form's own recipe: a 10px uppercase muted label, and a control that reads as a wash
+// rather than a box.
+const LABEL_CLASS = "text-[10px] font-medium tracking-tighter text-muted-foreground uppercase";
+const CONTROL_CLASS =
+  "h-7 w-full rounded-sm border-none bg-muted/30 px-2 text-[10px] text-foreground outline-none focus-visible:ring-1 focus-visible:ring-ring/50 disabled:opacity-50";
+const TRIGGER_CLASS =
+  "h-7 w-full rounded-sm border-none bg-muted/30 px-2 text-[10px] shadow-none focus-visible:ring-1 focus-visible:ring-ring/50 disabled:opacity-50";
 const TEXTAREA_CLASS =
-  "min-h-16 w-full resize-y rounded-lg border border-input bg-transparent px-2.5 py-1.5 font-mono text-[11px] text-foreground outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-50";
+  "min-h-16 w-full resize-y rounded-sm border-none bg-muted/30 px-2 py-1.5 font-mono text-[10px] text-foreground outline-none focus-visible:ring-1 focus-visible:ring-ring/50 disabled:opacity-50";
+const OPTION_CLASS = "text-[10px]";
 
 export default function SchemaFields({ schema, values, onChange, disabled }: SchemaFieldsProps) {
   const properties = propertiesOf(schema);
   const names = Object.keys(properties).filter((name) => !HIDDEN.has(name));
+  // A tool may say something about the whole form (the reshape hint lists the axes and their bins).
+  const hint = typeof schema?.["hint"] === "string" ? (schema["hint"] as string) : "";
 
   if (names.length === 0) {
-    return <p className="text-[11px] text-muted-foreground">This action takes no arguments.</p>;
+    return <p className="text-[10px] text-muted-foreground">This action takes no arguments.</p>;
   }
 
   return (
-    <div className="space-y-2">
+    <div className="space-y-1">
+      {hint === "" ? null : (
+        <p className="text-[10px] whitespace-pre-line text-muted-foreground">{hint}</p>
+      )}
       {names.map((name) => (
         <SchemaField
           key={name}
@@ -78,38 +127,53 @@ function SchemaField({
   const hint = description === "" ? undefined : description;
   const options = enumOf(property);
   const numeric = type === "number" || type === "integer";
+  // `format` is the declared hint; the shape is the fallback when a schema states none. An array with
+  // options is a multi-select — the options may sit on the property or on its `items`, and the tool
+  // schemas here put them on the items — while options on anything else are a single select.
+  const format = typeof property["format"] === "string" ? (property["format"] as string) : "";
+  const multi =
+    format === "multiselect" || (format !== "select" && type === "array" && options.length > 0);
+  const single = format === "select" || (format === "" && type !== "array" && options.length > 0);
 
   return (
-    <div className="space-y-1">
-      <Label htmlFor={id} className="text-[11px] text-muted-foreground" title={hint}>
-        {name}
+    <div className="mb-2 space-y-1">
+      <Label htmlFor={id} className={LABEL_CLASS} title={hint}>
+        {/* The key is the argument a tool takes; `title` is what a form calls it. */}
+        {typeof property["title"] === "string" ? (property["title"] as string) : name}
       </Label>
-      {options.length > 0 ? (
-        <select
+      {isLevels(property) ? (
+        <LevelsField property={property} value={value} disabled={disabled} onChange={onChange} />
+      ) : multi ? (
+        <MultiSelectField
           id={id}
-          value={value === undefined || value === null ? "" : String(value)}
+          options={options}
+          multiple={property["render"] !== "checkbox"}
+          value={value}
           disabled={disabled}
-          title={hint}
-          onChange={(event) => onChange(event.target.value)}
-          className={SELECT_CLASS}
-        >
-          {options.map((option) => (
-            <option key={option} value={option}>
-              {option}
-            </option>
-          ))}
-        </select>
+          onChange={onChange}
+        />
+      ) : single ? (
+        <SelectField
+          id={id}
+          options={options}
+          value={value}
+          disabled={disabled}
+          onChange={onChange}
+        />
       ) : type === "boolean" ? (
-        <Label htmlFor={id} className="text-[11px] font-normal text-foreground">
+        <label className="flex items-center gap-2 text-[10px] text-foreground">
           <input
             id={id}
             type="checkbox"
+            className="size-3.5 accent-primary"
             checked={value === true}
             disabled={disabled}
             onChange={(event) => onChange(event.target.checked)}
           />
           {description === "" ? name : description}
-        </Label>
+        </label>
+      ) : isList(property) ? (
+        <ListField property={property} value={value} disabled={disabled} onChange={onChange} />
       ) : type === "array" || type === "object" ? (
         <JsonField id={id} value={value} disabled={disabled} onChange={onChange} />
       ) : (
@@ -119,7 +183,7 @@ function SchemaField({
           value={value === undefined || value === null ? "" : String(value)}
           disabled={disabled}
           title={hint}
-          className="font-mono text-[11px]"
+          className={CONTROL_CLASS}
           onChange={(event) =>
             onChange(numeric ? numberOrZero(event.target.value) : event.target.value)
           }
@@ -128,6 +192,269 @@ function SchemaField({
       {description !== "" && type !== "boolean" ? (
         <p className="text-[10px] text-muted-foreground">{description}</p>
       ) : null}
+    </div>
+  );
+}
+
+/** One choice out of an enum. */
+function SelectField({
+  id,
+  options,
+  value,
+  disabled,
+  onChange,
+}: {
+  id: string;
+  options: string[];
+  value: unknown;
+  disabled: boolean;
+  onChange: (value: unknown) => void;
+}) {
+  const selected = value === undefined || value === null || value === "" ? null : String(value);
+  return (
+    // The pattern this repo's own form select uses (`NdmspcTools/GroupSelect`): no `items` map, and a
+    // `label` on every option, so base-ui resolves what a value reads as.
+    <Select
+      value={selected}
+      disabled={disabled}
+      onValueChange={(next: string | null) => {
+        if (next !== null) onChange(next);
+      }}
+    >
+      <SelectTrigger id={id} className={TRIGGER_CLASS}>
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        {options.map((option) => (
+          <SelectItem key={option} value={option} label={option} className={OPTION_CLASS}>
+            {option}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+}
+
+/** Several choices out of an enum: a multi-select dropdown, or a checkbox list when asked for. */
+function MultiSelectField({
+  id,
+  options,
+  multiple,
+  value,
+  disabled,
+  onChange,
+}: {
+  id: string;
+  options: string[];
+  multiple: boolean;
+  value: unknown;
+  disabled: boolean;
+  onChange: (value: unknown) => void;
+}) {
+  const selected = Array.isArray(value) ? value.map(String) : [];
+
+  if (!multiple) {
+    return (
+      <div className="flex flex-wrap gap-x-3 gap-y-1">
+        {options.map((option) => (
+          <label key={option} className="flex items-center gap-1.5 text-[10px] text-foreground">
+            <input
+              type="checkbox"
+              className="size-3.5 accent-primary"
+              checked={selected.includes(option)}
+              disabled={disabled}
+              onChange={(event) =>
+                onChange(
+                  event.target.checked
+                    ? [...selected, option]
+                    : selected.filter((one) => one !== option),
+                )
+              }
+            />
+            {option}
+          </label>
+        ))}
+      </div>
+    );
+  }
+
+  return (
+    <Select
+      multiple
+      items={itemsOf(options)}
+      value={selected}
+      disabled={disabled}
+      onValueChange={(next: string[] | null) => {
+        if (next !== null) onChange(next);
+      }}
+    >
+      <SelectTrigger id={id} className={TRIGGER_CLASS}>
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        {options.map((option) => (
+          <SelectItem key={option} value={option} label={option} className={OPTION_CLASS}>
+            {option}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+}
+
+/**
+ * The levels editor: one row per navigator level, its bins as small inputs. The shape is the legacy
+ * `ArrayOfArraysField` — a row per level, a bin removable while the level holds more than one, a `+`
+ * to add one up to the level's bound, a `+` in the header for another level.
+ */
+function LevelsField({
+  property,
+  value,
+  disabled,
+  onChange,
+}: {
+  property: Property;
+  value: unknown;
+  disabled: boolean;
+  onChange: (value: unknown) => void;
+}) {
+  const levels = toLevels(value);
+  const maxItems = maxItemsFor(property);
+
+  return (
+    <div className="space-y-1 rounded-sm border border-border/20 bg-muted/20 p-1.5">
+      <div className="flex items-center justify-between">
+        <span className={LABEL_CLASS}>Levels</span>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-xs"
+          className="text-muted-foreground"
+          disabled={disabled}
+          title="Add a level"
+          onClick={() => onChange(addLevel(levels))}
+        >
+          <Plus className="h-3 w-3" />
+        </Button>
+      </div>
+
+      {levels.length === 0 ? (
+        <p className="text-[10px] text-muted-foreground">No levels defined in current state.</p>
+      ) : null}
+
+      {levels.map((items, level) => (
+        <div
+          key={level}
+          className="flex items-center gap-1 rounded-sm border border-border/30 bg-background/50 px-1.5 py-1"
+        >
+          <span className="min-w-max text-[9px] font-bold text-muted-foreground">
+            Level {level + 1}:
+          </span>
+          {items.map((item, index) => (
+            <span key={index} className="flex items-center gap-0.5">
+              <Input
+                type="number"
+                value={String(item)}
+                disabled={disabled}
+                className="h-5 w-12 rounded border border-border/50 bg-muted/50 px-1 text-[9px]"
+                onChange={(event) => onChange(setItem(levels, level, index, event.target.value))}
+              />
+              {items.length > 1 ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-xs"
+                  className="text-muted-foreground"
+                  disabled={disabled}
+                  title="Remove this bin"
+                  onClick={() => onChange(removeItem(levels, level, index))}
+                >
+                  <Trash2 className="h-2.5 w-2.5" />
+                </Button>
+              ) : null}
+            </span>
+          ))}
+          {items.length < maxItems ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-xs"
+              className="text-muted-foreground"
+              disabled={disabled}
+              title="Add a bin to this level"
+              onClick={() => onChange(addItem(levels, level, maxItems))}
+            >
+              <Plus className="h-2.5 w-2.5" />
+            </Button>
+          ) : null}
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-xs"
+            className="ml-auto text-muted-foreground"
+            disabled={disabled}
+            title={`Remove level ${level + 1}`}
+            onClick={() => onChange(removeLevel(levels, level))}
+          >
+            <Trash2 className="h-2.5 w-2.5" />
+          </Button>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** A list of scalars — a `point`, a list of names — with an input per entry and add/remove. */
+function ListField({
+  property,
+  value,
+  disabled,
+  onChange,
+}: {
+  property: Property;
+  value: unknown;
+  disabled: boolean;
+  onChange: (value: unknown) => void;
+}) {
+  const type = itemTypeOf(property);
+  const list = toList(value, type);
+
+  return (
+    <div className="space-y-1">
+      {list.map((item, index) => (
+        <span key={index} className="flex items-center gap-1">
+          <Input
+            type={type === "string" ? "text" : "number"}
+            value={String(item)}
+            disabled={disabled}
+            className={CONTROL_CLASS}
+            onChange={(event) => onChange(setListItem(list, index, event.target.value, type))}
+          />
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-xs"
+            className="shrink-0 text-muted-foreground"
+            disabled={disabled}
+            title="Remove this entry"
+            onClick={() => onChange(removeListItem(list, index))}
+          >
+            <Trash2 className="h-3 w-3" />
+          </Button>
+        </span>
+      ))}
+      <Button
+        type="button"
+        variant="ghost"
+        size="xs"
+        className="text-muted-foreground"
+        disabled={disabled}
+        title="Add an entry"
+        onClick={() => onChange(addListItem(list, type))}
+      >
+        <Plus className="h-3 w-3" />
+        Add
+      </Button>
     </div>
   );
 }
@@ -188,11 +515,34 @@ function propertiesOf(schema: Record<string, unknown> | undefined): Record<strin
   return out;
 }
 
-/** The string options of an `enum` property. */
+/**
+ * A property's options, wherever the schema keeps them: its own `enum`, the `enum` of its `items`, or
+ * — as the legacy form did — the `default` when that is a list.
+ */
 function enumOf(property: Property): string[] {
-  const values = property["enum"];
-  if (!Array.isArray(values)) return [];
+  const own = property["enum"];
+  if (Array.isArray(own)) return stringsOf(own);
+  const items = asObject(property["items"]);
+  if (items !== undefined && Array.isArray(items["enum"]))
+    return stringsOf(items["enum"] as unknown[]);
+  const fallback = property["default"];
+  if (Array.isArray(fallback)) return stringsOf(fallback);
+  return [];
+}
+
+/** base-ui's `Select` maps a value to its label through `items`. */
+function itemsOf(options: string[]): Record<string, string> {
+  return Object.fromEntries(options.map((option) => [option, option]));
+}
+
+function stringsOf(values: unknown[]): string[] {
   return values.filter((value): value is string => typeof value === "string");
+}
+
+function asObject(value: unknown): Record<string, unknown> | undefined {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined;
 }
 
 function stringify(value: unknown): string {

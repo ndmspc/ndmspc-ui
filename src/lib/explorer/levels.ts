@@ -1,0 +1,97 @@
+/**
+ * NDMSPC UI — the `levels` value of a reshape.
+ *
+ * A levels argument is an array of arrays (`[[0],[1,2]]`): each inner array is the set of bins one
+ * navigator level projects onto. The operations here are the legacy form's
+ * (`app_old/components/forms/SidebarForm.tsx`, `ArrayOfArraysField` and its `cleanLevelsArray`), kept
+ * apart from the component so they can be tested without a DOM.
+ */
+
+/** The most items a level may hold; the legacy's bound for integer levels. */
+export const LEVELS_INTEGER_MAX_ITEMS = 3;
+/** The bound for levels of anything else. */
+export const LEVELS_MAX_ITEMS = 10;
+
+/** A level: the bins one navigator level projects onto. */
+export type Levels = number[][];
+
+/** One bin as the editor reads it: an integer, or zero when it is not a number at all. */
+export function toBin(value: unknown): number {
+  const number = typeof value === "number" ? value : Number(value);
+  return Number.isFinite(number) ? Math.trunc(number) : 0;
+}
+
+/**
+ * Read a value as levels, dropping what the editor would not have made: absent items, and levels left
+ * with nothing in them.
+ */
+export function toLevels(value: unknown): Levels {
+  if (!Array.isArray(value)) return [];
+  const levels: Levels = [];
+  for (const level of value) {
+    if (!Array.isArray(level)) continue;
+    const items: number[] = [];
+    for (const item of level) {
+      if (item === undefined || item === null || item === "") continue;
+      items.push(toBin(item));
+    }
+    if (items.length > 0) levels.push(items);
+  }
+  return levels;
+}
+
+/** Add a level, starting it with one bin — the legacy's `[0]`. */
+export function addLevel(levels: Levels): Levels {
+  return [...levels, [0]];
+}
+
+/** Drop a level. */
+export function removeLevel(levels: Levels, level: number): Levels {
+  return toLevels(levels.filter((_, at) => at !== level));
+}
+
+/** Add a bin to a level, up to what the level may hold. */
+export function addItem(
+  levels: Levels,
+  level: number,
+  maxItems: number = LEVELS_MAX_ITEMS,
+): Levels {
+  return toLevels(
+    levels.map((items, at) =>
+      at === level && items.length < maxItems ? [...items, 0] : [...items],
+    ),
+  );
+}
+
+/** Drop a bin from a level; a level left with nothing goes too, as the legacy's cleaning did. */
+export function removeItem(levels: Levels, level: number, item: number): Levels {
+  return toLevels(
+    levels.map((items, at) => (at === level ? items.filter((_, index) => index !== item) : items)),
+  );
+}
+
+/** Set one bin. An unreadable entry reads as zero, as the legacy's `parseInt(...) || 0` did. */
+export function setItem(levels: Levels, level: number, item: number, value: unknown): Levels {
+  return levels.map((items, at) =>
+    at === level ? items.map((current, index) => (index === item ? toBin(value) : current)) : items,
+  );
+}
+
+/** How many bins a level of this property may hold: integers are bounded more tightly. */
+export function maxItemsFor(property: Record<string, unknown>): number {
+  const items = asObject(property["items"]);
+  const inner = items === undefined ? undefined : asObject(items["items"]);
+  return inner?.["type"] === "integer" ? LEVELS_INTEGER_MAX_ITEMS : LEVELS_MAX_ITEMS;
+}
+
+/** Whether a property is levels: an array whose items are arrays. */
+export function isLevels(property: Record<string, unknown>): boolean {
+  const items = asObject(property["items"]);
+  return property["type"] === "array" && items !== undefined && items["type"] === "array";
+}
+
+function asObject(value: unknown): Record<string, unknown> | undefined {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined;
+}

@@ -1,33 +1,37 @@
 /**
  * NDMSPC UI — `NdmspcExplorer`.
  *
- * The combination manager: every action instance the session created, nested by dependency (a file,
- * the reshapes under it, the maps under those, the spectra under a map), and, beside it, the
- * **Inspector** for the selected path — the step's arguments and what may be added to it.
+ * The analysis view: the room's one websocket, in two panes.
  *
- * It is master–detail over the room's one websocket: the tree on the left is the pushed
- * `payload.combinations`, and both halves invoke through the same session. The tree's header carries
- * a **+** that starts another combination: it adds a **draft** row (so the user sees the new root
- * immediately, before anything is created), the Inspector fills its form in, and **Run** creates it —
- * the room's tree then carries it and the draft goes away. Ported in spirit from the legacy `app_old`
- * Inspector + workspace rail, reworked around the server's combination tree.
+ * - **Combination** — the picked branch as a stack of elements, one per level, each carrying its own
+ *   arguments and a list of the configurations that already exist at that level (see
+ *   `NdmspcCombinationEditor`). This replaced the separate tree and inspector panes: the tree's levels
+ *   are exactly those lists.
+ * - **Pads** — what the analysis draws, wired to the same session, so a Run lands in sight.
+ *
+ * Running a step and looking at the result used to be two different views; this is the loop in one.
+ * Panes are drag-resizable, and the sizes are not persisted (a reload starts from the defaults).
+ *
+ * Ported in spirit from the legacy `app_old` Inspector + workspace rail, reworked around the server's
+ * combination tree.
  */
-import { useRef, useSyncExternalStore, useState } from "react";
+import { Maximize2, Minimize2 } from "lucide-react";
+import { useSyncExternalStore, useState } from "react";
+import type { ReactNode } from "react";
 
-import { rootTools } from "../../explorer/actions";
-import type { NdmspcMcpTool } from "../../mcp";
+import { shownGroupOf } from "../../explorer/group";
 import type { NdmspcRoomSession } from "../../room/NdmspcRoomSession";
-import type { NdmspcCombinationNode } from "../../room/types";
-import { splitToolName } from "../../tools";
+import { groupTools } from "../../tools";
 import { cn } from "../../utils";
-import NdmspcCombinationTree from "../NdmspcCombinationTree";
-import type { NdmspcCombinationDraft } from "../NdmspcCombinationTree";
-import NdmspcInspector from "./NdmspcInspector";
+import NdmspcPadView from "../NdmspcPadView";
+import { Button } from "../ui/button";
+import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "../ui/resizable";
+import NdmspcCombinationEditor from "./NdmspcCombinationEditor";
 
 export interface NdmspcExplorerProps {
   /** The room session whose `ngnt` frames carry the combination tree. */
   session: NdmspcRoomSession;
-  /** Heading above the tree. */
+  /** Heading above the combination. */
   title?: string;
   /**
    * Whether the link this session was opened with may only read. A read-only room refuses every
@@ -35,110 +39,119 @@ export interface NdmspcExplorerProps {
    * room knows this (its access level); the session alone cannot tell.
    */
   readOnly?: boolean;
+  /** Where the pads pane remembers its grid; see `NdmspcPadView`. */
+  storageKey?: string;
+  /**
+   * The tool group to show, held by the caller (a room holds one across its views, and the picker sits
+   * in the pane above this one). The Explorer keeps its own when this is unset, so it stays usable on
+   * its own.
+   */
+  group?: string;
+  /** What the pads pane says when it has nothing to show. */
+  padsEmpty?: ReactNode;
   className?: string;
-}
-
-/** A combination started but not created yet: the action that will create it, and a local id. */
-interface Draft {
-  id: string;
-  /** The tool (by name) whose form will create it. */
-  tool: string;
 }
 
 export default function NdmspcExplorer({
   session,
-  title = "Explorer",
+  title = "Combination",
   readOnly = false,
+  group,
+  storageKey,
+  padsEmpty,
   className,
 }: NdmspcExplorerProps) {
   const state = useSyncExternalStore(session.subscribe, session.getState, session.getState);
-  /** The selected path, as node ids from a root down — or a single draft id. */
-  const [selection, setSelection] = useState<string[]>([]);
-  /** Roots the user has started but not created yet. */
-  const [drafts, setDrafts] = useState<Draft[]>([]);
-  const nextDraft = useRef(0);
+  /** What the user picked, or `null` while they have picked nothing yet. */
+  const [picked, setPicked] = useState<string[] | null>(null);
+  /** Whether the pads have the view to themselves, the pane beside them hidden. */
+  const [focusPads, setFocusPads] = useState(false);
 
   const roots = state.combinations?.roots ?? [];
-  const startTool = rootTools(state.tools).at(0);
+  // Until something is picked, the pane describes the room rather than an empty step: the combination
+  // the room has active, else the first it holds. Connecting to a room that already has work in it —
+  // its session restored, say — then shows that work instead of "not created yet".
+  const active = state.combinations?.active ?? [];
+  const seed = active.length > 0 ? active : roots.length > 0 ? [roots[0].id] : [];
+  const path = picked ?? seed;
 
-  // The draft the selection names, if it names one (a draft id is not a node the room reported).
-  const draft = selection.length === 1 ? drafts.find((one) => one.id === selection[0]) : undefined;
-  const draftTool =
-    draft === undefined ? undefined : state.tools.find((tool) => tool.name === draft.tool);
-
-  // Resolve the selection against the tree as it is now: a node may have been deleted, or the tree
-  // replaced by a restore, in which case the selection shortens to what still exists.
-  const chain = resolveChain(roots, selection);
-  const selectedId = chain.length > 0 ? chain[chain.length - 1].id : draft?.id;
-
-  const addDraft = () => {
-    if (startTool === undefined) return;
-    nextDraft.current += 1;
-    const id = `draft-${nextDraft.current}`;
-    setDrafts((current) => [...current, { id, tool: startTool.name }]);
-    setSelection([id]);
-  };
-
-  const removeDraft = (id: string) => {
-    setDrafts((current) => current.filter((one) => one.id !== id));
-    setSelection((current) => (current.length === 1 && current[0] === id ? [] : current));
-  };
-
-  // A create from a draft makes it real: drop the draft and select the node the room reported.
-  const created = (path: string[]) => {
-    if (draft !== undefined) removeDraft(draft.id);
-    setSelection(path);
-  };
+  // Actions are grouped the way the tools view groups them, and one group is shown at a time: the
+  // caller's choice, else the first group the room declares. One rule, in the helper, so the pane's
+  // picker and the view below it cannot disagree about which group is being shown.
+  const groups = groupTools(state.tools);
+  const activeGroup = shownGroupOf(groups, { explicit: group });
+  const scoped =
+    groups.find((one) => one.name === activeGroup)?.tools.map((entry) => entry.tool) ?? [];
 
   return (
-    <div className={cn("flex min-h-0 flex-1 flex-col md:flex-row", className)}>
-      <NdmspcCombinationTree
-        session={session}
-        title={title}
-        selectedId={selectedId}
-        onSelectPath={setSelection}
-        drafts={drafts.map((one): NdmspcCombinationDraft => ({
-          id: one.id,
-          label: draftLabel(one, state.tools),
-        }))}
-        onRemoveDraft={removeDraft}
-        // A new combination is a new root; a read-only link (or a room with no start action) cannot
-        // add one, so no **+** is offered.
-        {...(readOnly || startTool === undefined ? {} : { onAdd: addDraft })}
-        className="min-h-0 flex-1 border-b border-border md:max-w-[45%] md:border-b-0 md:border-r"
-      />
-      <NdmspcInspector
-        session={session}
-        tools={state.tools}
-        toolsLoading={state.toolsLoading}
-        toolsError={state.toolsError}
-        toolsHint={state.toolsHint}
-        workspace={state.workspace}
-        readOnly={readOnly}
-        draftTool={draftTool}
-        chain={chain}
-        onSelect={setSelection}
-        onCreated={created}
-      />
-    </div>
+    <ResizablePanelGroup className={cn("min-h-0 flex-1", className)}>
+      {/* Focusing the pads **hides** the pane beside them rather than shrinking it: a sliver of a
+          combination is no more use than none, and the drawing is what the view is for while it is being
+          looked at. Panels carry explicit ids because the set changes; the pads pane is the one that
+          must stay mounted, since it holds what the room has drawn. */}
+      {focusPads ? null : (
+        <>
+          {/* The combination starts at the narrowest it is allowed to be — the pads are what the view is
+              usually about — and can be dragged wider when a step needs the room. Sizes here are
+              proportions, so the two panes' defaults must add up to 100 for the split to be what it says. */}
+          <ResizablePanel id="combination" defaultSize="25%" minSize="20%" className="min-h-0">
+            <NdmspcCombinationEditor
+              session={session}
+              title={title}
+              tools={scoped}
+              group={activeGroup}
+              toolsLoading={state.toolsLoading}
+              toolsError={state.toolsError}
+              toolsHint={state.toolsHint}
+              workspace={state.workspace}
+              readOnly={readOnly}
+              roots={roots}
+              path={path}
+              onSelect={setPicked}
+            />
+          </ResizablePanel>
+          <ResizableHandle withHandle />
+        </>
+      )}
+
+      {/* The drawing the rest of the view is about: the same panel a room shows on its own, fed by the
+          same session, so a Run is visible where it was started. */}
+      <ResizablePanel
+        id="pads"
+        defaultSize={focusPads ? "100%" : "75%"}
+        minSize="25%"
+        className="min-h-0"
+      >
+        <div className="flex h-full min-h-0 flex-col">
+          {/* The pane's own header, so the toggle stays reachable whatever the pads are showing — an
+              empty viewport draws no toolbar of its own, and the way back must not disappear. */}
+          <div className="flex shrink-0 items-center gap-1.5 border-b border-border px-3 py-2 text-[11px] tracking-wide text-muted-foreground uppercase">
+            Pads
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              className="ml-auto"
+              onClick={() => setFocusPads((current) => !current)}
+              title={focusPads ? "Show the combination again" : "Show the pads full screen"}
+              aria-label={focusPads ? "Show the combination again" : "Show the pads full screen"}
+              aria-pressed={focusPads}
+            >
+              {focusPads ? (
+                <Minimize2 className="h-3.5 w-3.5" />
+              ) : (
+                <Maximize2 className="h-3.5 w-3.5" />
+              )}
+            </Button>
+          </div>
+          <NdmspcPadView
+            session={session}
+            storageKey={storageKey}
+            empty={padsEmpty}
+            className="min-h-0 flex-1"
+          />
+        </div>
+      </ResizablePanel>
+    </ResizablePanelGroup>
   );
-}
-
-/** A draft row's label: the action's short name, until the room names the node it becomes. */
-function draftLabel(draft: Draft, tools: NdmspcMcpTool[]): string {
-  const tool = tools.find((candidate) => candidate.name === draft.tool);
-  return tool === undefined ? draft.tool : splitToolName(tool.name).action;
-}
-
-/** Walk `path` down `roots`, stopping at the first id that is no longer there. */
-function resolveChain(roots: NdmspcCombinationNode[], path: string[]): NdmspcCombinationNode[] {
-  const chain: NdmspcCombinationNode[] = [];
-  let level = roots;
-  for (const id of path) {
-    const node = level.find((candidate) => candidate.id === id);
-    if (node === undefined) break;
-    chain.push(node);
-    level = node.children;
-  }
-  return chain;
 }

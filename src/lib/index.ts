@@ -177,6 +177,51 @@ export type {
 export { useHttpTools, useOwnedRoomTools, useProvidedRoomTools } from "./react";
 export type { NdmspcToolsApi, UseHttpToolsOptions } from "./react";
 
+// Viewport: a grid of pads, each pad holding tabs of renderable objects. The pad model and the
+// renderer registry live in `src/lib/viewport`; a pad draws each object with the renderer its
+// `kind` names (add one with `registerRenderer`). `NdmspcRenderers` is the catalogue that shows
+// every renderer with a live sample.
+// `NdmspcPadView` is the pads wired and managed — it owns a pad source, so hand it a `layout` (or
+// plain `objects`) and optionally a room `session` to follow; `NdmspcViewport` is the grid beneath
+// it, and `useNdmspcViewport` the way to hold the source yourself.
+export { NdmspcPadView } from "./components/NdmspcPadView";
+export type { NdmspcPadViewProps } from "./components/NdmspcPadView";
+export { NdmspcPad, NdmspcRenderers, NdmspcViewport } from "./components/NdmspcViewport";
+export type {
+  NdmspcPadLayoutPatch,
+  NdmspcPadProps,
+  NdmspcRenderersProps,
+  NdmspcViewportProps,
+} from "./components/NdmspcViewport";
+export {
+  emptyLayout,
+  findRenderer,
+  layoutCells,
+  NdmspcPadSource,
+  padNumberOf,
+  registerRenderer,
+  renderers,
+  sessionDispatcher,
+  subscribeRenderers,
+  useNdmspcViewport,
+} from "./viewport";
+export type {
+  NdmspcActionReporter,
+  NdmspcPad as NdmspcPadModel,
+  NdmspcPadGrid,
+  NdmspcPadLayout,
+  NdmspcPadSnapshot,
+  NdmspcPadSourceOptions,
+  NdmspcPadTab,
+  NdmspcRenderAction,
+  NdmspcRenderHandlers,
+  NdmspcRenderable,
+  NdmspcRenderer,
+  NdmspcRendererProps,
+  NdmspcViewportApi,
+  UseNdmspcViewportOptions,
+} from "./viewport";
+
 // Boot splash: an app-wide startup overlay driven by a small store, so any boot
 // work — the auth redirect round-trip among others — can cover the viewport.
 export { NdmspcBootSplash } from "./components/NdmspcBootSplash";

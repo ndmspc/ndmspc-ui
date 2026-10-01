@@ -11,9 +11,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import type { NdmspcRoomSession } from "../../room/NdmspcRoomSession";
 import type { NdmspcCombinationNode } from "../../room/types";
-import { splitToolName } from "../../tools";
-import { rootTools } from "../../explorer/actions";
-import type { NdmspcMcpTool } from "../../mcp";
+import { groupOfAction } from "../../explorer/group";
 import { cn } from "../../utils";
 import { Button } from "../ui/button";
 
@@ -34,6 +32,14 @@ export interface NdmspcCombinationTreeProps {
   session: NdmspcRoomSession;
   /** Heading above the tree. */
   title?: string;
+  /**
+   * Show only the combinations of this tool group (`ngnt`, `schema`, …): the room's tree holds every
+   * group's nodes, and this view is about one group at a time. A node in another group is still shown
+   * while it hangs under one of these — a chain is not cut in half.
+   */
+  group?: string;
+  /** The action that starts a combination in the shown group: the empty state and the **+**. */
+  startAction?: string;
   /** The selected node's id, when a parent owns the selection. */
   selectedId?: string;
   /** Called with the node's path (ids) when one is selected. */
@@ -53,6 +59,8 @@ export interface NdmspcCombinationTreeProps {
 export default function NdmspcCombinationTree({
   session,
   title = "Combinations",
+  group,
+  startAction = "",
   selectedId,
   onSelectPath,
   drafts = [],
@@ -67,11 +75,17 @@ export default function NdmspcCombinationTree({
   // A parent that passes `selectedId` owns the selection; without one the tree keeps its own.
   const selected = selectedId ?? internalSelected;
 
-  const roots = combinations?.roots ?? [];
+  const allRoots = combinations?.roots ?? [];
+  // One group at a time: only the combinations this group starts. Descendants are shown whatever group
+  // they belong to, because they hang under a root of this one.
+  const roots =
+    group === undefined || group === ""
+      ? allRoots
+      : allRoots.filter((node) => groupOfAction(node.action) === group);
   const active = combinations?.active ?? [];
   const activeId = active.length > 0 ? active[active.length - 1] : "";
   // The room's own action that starts a combination — the only name this panel ever shows.
-  const start = startAction(state.tools);
+  const start = startAction;
 
   const toggle = (id: string) => {
     setCollapsed((current) => {
@@ -282,10 +296,4 @@ function countNodes(nodes: NdmspcCombinationNode[]): number {
   let total = 0;
   for (const node of nodes) total += 1 + countNodes(node.children);
   return total;
-}
-
-/** The short name of the action that starts a combination, from the room's own tools. */
-function startAction(tools: NdmspcMcpTool[]): string {
-  const root = rootTools(tools)[0];
-  return root === undefined ? "" : splitToolName(root.name).action;
 }

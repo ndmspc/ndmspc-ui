@@ -25,14 +25,12 @@ import {
   Eye,
   Info,
   Loader2,
-  Network,
   PenLine,
   Plug,
   RefreshCw,
   ScrollText,
   Server,
   Unplug,
-  Wrench,
 } from "lucide-react";
 import { useMemo, useState } from "react";
 
@@ -44,8 +42,7 @@ import type { NdmspcRoomAccess, NdmspcRoomAccessLevel } from "../../rooms/types"
 import { roomUrlWithToken } from "../../rooms/url";
 import type { NdmspcToolsView } from "../../tools";
 import { cn } from "../../utils";
-import NdmspcExplorer from "../NdmspcExplorer";
-import { NdmspcGroupTools, NdmspcMcpTools } from "../NdmspcTools";
+import NdmspcRoomPane from "../NdmspcTools/NdmspcRoomPane";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
@@ -111,6 +108,35 @@ export interface NdmspcRoomProps {
   className?: string;
 }
 
+/**
+ * A value remembered under a key, or "" when there is none — or when there is no storage to ask (a
+ * private window, or a browser refusing it).
+ *
+ * Module-level rather than written inline, because the React Compiler cannot compile a conditional (or
+ * an optional chain) inside a `try`, and a storage read is exactly that shape. Keeping the `try` to a
+ * bare call and the branch outside it is what the pad view's own helpers do.
+ */
+function readStored(key: string): string {
+  if (key === "") return "";
+  let value: string | null = null;
+  try {
+    value = window.localStorage.getItem(key);
+  } catch {
+    value = null;
+  }
+  return value ?? "";
+}
+
+/** Remember a value under a key, when there is a key and somewhere to keep it. */
+function writeStored(key: string, value: string): void {
+  if (key === "") return;
+  try {
+    window.localStorage.setItem(key, value);
+  } catch {
+    // Storage unavailable (a private window): the choice simply is not remembered.
+  }
+}
+
 export default function NdmspcRoom({
   apiUrl = NDMSPC_ROOM_DEFAULT_API_URL,
   wsUrl,
@@ -143,9 +169,6 @@ export default function NdmspcRoom({
   const [wantConnected, setWantConnected] = useState(autoConnect);
   /** The level the session is at; it only moves when both tokens are known. */
   const [level, setLevel] = useState<NdmspcRoomAccessLevel>(accessLevel ?? "rw");
-  /** Which body the room shows: the tool panel, or the combination tree. */
-  const [body, setBody] = useState<"tools" | "combinations">("tools");
-
   // A read-only link may not list the room's tools at all: `tools/list` is a POST,
   // and the room refuses those. The session says so instead of being refused.
   const readOnly = level === "ro";
@@ -154,6 +177,19 @@ export default function NdmspcRoom({
    * a room nobody can ask the router about.
    */
   const roomId = room !== undefined && room !== "" ? room : roomIdOf(activeUrl);
+
+  /**
+   * The tool group the room is looking at: one per room, shared by the tools panel and the Explorer,
+   * so switching bodies keeps the same pipeline in front of you. Remembered under the room's own key,
+   * beside the pads' grid, so a reload starts where it left off; a bare `/api` URL has no id to file
+   * under. It sits after `roomId` because the key is built from it.
+   */
+  const groupKey = roomId === "" ? "" : `ndmspc.group.${roomId}`;
+  const [group, setGroup] = useState<string>(() => readStored(groupKey));
+  const changeGroup = (name: string) => {
+    setGroup(name);
+    writeStored(groupKey, name);
+  };
   /** The base its `/api` sits under — what the router is asked *about* the room through. */
   const routerBase = useMemo(() => roomRouterBaseOf(activeUrl), [activeUrl]);
   /**
@@ -351,25 +387,8 @@ export default function NdmspcRoom({
               Tools
             </Button>
           )}
-          {/* The combination tree lives beside the tool panel: a toggle swaps the body, so the
-              tree gets the space the tools would have used. */}
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() =>
-              setBody((current) => (current === "combinations" ? "tools" : "combinations"))
-            }
-            title={body === "combinations" ? "Show the tools" : "Show the Explorer"}
-            aria-pressed={body === "combinations"}
-          >
-            {body === "combinations" ? (
-              <Wrench className="h-3.5 w-3.5" />
-            ) : (
-              <Network className="h-3.5 w-3.5" />
-            )}
-            {body === "combinations" ? "Tools" : "Explorer"}
-          </Button>
+          {/* The bodies share one toolbar and one surface: a toggle swaps what fills it, so the
+              analysis gets the space the tools would have used. */}
           {room$.error !== null ? (
             <span className="truncate text-[11px] text-destructive" title={room$.error.message}>
               {room$.error.message}
@@ -378,16 +397,32 @@ export default function NdmspcRoom({
           ) : null}
         </div>
 
-        {/* The combination tree, or the tool panel; handing the tool panel this room's session
-            keeps both the panel and the toolbar's refresh on one connection, so the panel shows no
-            refresh button of its own. */}
-        {body === "combinations" ? (
-          <NdmspcExplorer session={room$.session} title="Explorer" readOnly={readOnly} />
-        ) : toolsView === "group" ? (
-          <NdmspcGroupTools apiUrl={activeUrl} session={room$.session} title="Tools" />
-        ) : (
-          <NdmspcMcpTools apiUrl={activeUrl} session={room$.session} title="Tools" />
-        )}
+        {/* The analysis view or the tool panel; handing the tool panel this room's session keeps both
+            the panel and the toolbar's refresh on one connection, so the panel shows no refresh
+            button of its own.
+
+            The Explorer holds the tree, the inspector and the pads, and the pads follow this room's
+            stream (a tool's envelopes fill them, and a click in a pad goes back out over the same
+            session), so it is only *hidden* while the tools are shown: unmounting it would throw away
+            what it holds and lose a drawing that arrives while the tools are in use. Its handler only
+            watches, so the tree keeps reading the same frames. */}
+        <NdmspcRoomPane
+          apiUrl={activeUrl}
+          session={room$.session}
+          toolsView={toolsView}
+          readOnly={readOnly}
+          {...(group === "" ? {} : { group })}
+          onGroupChange={changeGroup}
+          storageKey={roomId === "" ? undefined : `ndmspc.pads.${roomId}`}
+          padsEmpty={
+            <div className="flex flex-col items-center gap-1">
+              <span>Nothing drawn yet.</span>
+              <span className="text-[11px] text-muted-foreground">
+                A tool that draws sends its object here.
+              </span>
+            </div>
+          }
+        />
 
         {/* Clicking anywhere else closes the room-info panel, which hangs off the room's name in the
             header (see its trigger): this is only the overlay behind it. */}
