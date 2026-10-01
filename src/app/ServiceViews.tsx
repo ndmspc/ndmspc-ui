@@ -6,7 +6,7 @@
  * reads no environment variables.
  */
 import { Plug, RefreshCw, ScrollText, Unplug } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 
 import {
   NDMSPC_ROOM_DEFAULT_API_URL,
@@ -15,24 +15,37 @@ import {
   NdmspcGroupTools,
   NdmspcLogin,
   NdmspcMcpTools,
+  NdmspcPadSource,
+  NdmspcPadView,
   NdmspcRoom,
+  NdmspcViewport,
   RoomMessageLog,
   roomMcpUrl,
   roomWsUrl,
   useNdmspcRoom,
   useOptionalNdmspcAuth,
 } from "@/lib";
-import type { NdmspcToolsMode, NdmspcWsPhase } from "@/lib";
+import type { NdmspcPadLayout, NdmspcToolsMode, NdmspcWsPhase } from "@/lib";
 // Internal primitives, reached the same way `@/lib/utils` is: this app ships in
 // the library's own repo and is its sandbox, not a package consumer.
 import { Button } from "@/lib/components/ui/button";
 import { Input } from "@/lib/components/ui/input";
+// The built-in renderers' samples, so the pad demo draws exactly what the catalogue draws.
+import {
+  JSROOT_SAMPLE,
+  JSON_SAMPLE,
+  LOG_SAMPLE,
+  MARKDOWN_SAMPLE,
+  MERMAID_SAMPLE,
+} from "@/lib/viewport/renderers/samples";
 import { cn } from "@/lib/utils";
 import { env } from "@/lib/utils/runtimeEnv";
 
 import { AUTH_SERVICE } from "./services";
 import type { NdmspcService } from "./services";
 import { toolsViewFromEnv } from "./serviceList";
+import SchemaFields from "@/lib/explorer/schemaFields";
+import { defaultArguments } from "@/lib/tools/schema";
 
 /** Room `/api` URL, for the views that talk to a single room. */
 const ROOM_API_URL = env("VITE_NDMSPC_ROOM_API_URL") ?? NDMSPC_ROOM_DEFAULT_API_URL;
@@ -77,6 +90,296 @@ export function RoomView() {
       <NdmspcLogin>{room}</NdmspcLogin>
     </NdmspcAuthProvider>
   );
+}
+
+/**
+ * The schema view — every field kind the vocabulary supports, on one page.
+ *
+ * A diagnostic, not a demo: in a real form, a schema whose options never arrived and a widget that
+ * drops them look identical, and nothing tells the two apart. Each sample here is the declaration the
+ * server would send (`format`, `enum`, `items`, `title`, `hint`), the field it produces, and the value
+ * that field emits as it is used — so a widget that misbehaves shows up as a wrong value, right beside
+ * the declaration that asked for it.
+ */
+const SCHEMA_SAMPLES: readonly { name: string; note: string; property: Record<string, unknown> }[] =
+  [
+    {
+      name: "select",
+      note: "format select + enum",
+      property: {
+        type: "string",
+        format: "select",
+        title: "Select",
+        enum: ["V", "VE", "D"],
+        default: "V",
+      },
+    },
+    {
+      name: "selectEmpty",
+      note: "format select with NO enum — the empty case, made visible",
+      property: { type: "string", format: "select", title: "Select (no options)" },
+    },
+    {
+      name: "multiselect",
+      note: "format multiselect + items.enum",
+      property: {
+        type: "array",
+        format: "multiselect",
+        title: "Multi-select",
+        items: { type: "string", enum: ["phi", "eta", "pt"] },
+        default: ["phi"],
+      },
+    },
+    {
+      name: "multiselectCheckbox",
+      note: 'multiselect with a render "checkbox" hint',
+      property: {
+        type: "array",
+        format: "multiselect",
+        render: "checkbox",
+        title: "Multi-select (checkboxes)",
+        items: { type: "string", enum: ["a", "b", "c"] },
+      },
+    },
+    {
+      name: "levels",
+      note: "array of array of integer — the levels editor",
+      property: {
+        type: "array",
+        title: "Levels",
+        description: "A nested array of integers representing levels.",
+        items: { type: "array", items: { type: "integer" } },
+        default: [[0], [1, 2]],
+      },
+    },
+    {
+      name: "integers",
+      note: "array of integer — a list of numbers",
+      property: {
+        type: "array",
+        title: "List of integers",
+        items: { type: "integer" },
+        default: [1, 2, 3],
+      },
+    },
+    {
+      name: "strings",
+      note: "array of string — a list of names",
+      property: {
+        type: "array",
+        title: "List of strings",
+        items: { type: "string" },
+        default: ["phi"],
+      },
+    },
+    {
+      name: "boolean",
+      note: "boolean — a checkbox",
+      property: { type: "boolean", title: "Boolean", description: "A checkbox." },
+    },
+    { name: "number", note: "number", property: { type: "number", title: "Number", default: 1 } },
+    {
+      name: "string",
+      note: "string",
+      property: { type: "string", title: "String", default: "hello" },
+    },
+    {
+      name: "object",
+      note: "object — the JSON fallback",
+      property: { type: "object", title: "Object (JSON box)", default: { a: 1 } },
+    },
+  ];
+
+/** One form over every sample, with a root hint so the form-level line is shown too. */
+const SCHEMA_SAMPLE_FORM: Record<string, unknown> = {
+  type: "object",
+  hint: "A schema root hint, drawn above the fields — the reshape form lists its axes and bins this way.",
+  properties: Object.fromEntries(SCHEMA_SAMPLES.map((sample) => [sample.name, sample.property])),
+};
+
+export function SchemaView() {
+  const [values, setValues] = useState<Record<string, unknown>>(() =>
+    defaultArguments(SCHEMA_SAMPLE_FORM),
+  );
+
+  return (
+    <div className="min-h-0 flex-1 overflow-auto p-4">
+      <h2 className="text-[11px] tracking-wide text-muted-foreground uppercase">
+        Schema playground
+      </h2>
+      <p className="mt-1 mb-3 max-w-3xl text-[11px] text-muted-foreground">
+        Every field kind the vocabulary supports, with the declaration that produced it and the
+        value it emits. A select with nothing to select is a schema (or merge) problem rather than a
+        widget one, and the two are indistinguishable in a real form.
+      </p>
+      <div className="grid gap-4 lg:grid-cols-2">
+        <div className="rounded-sm border border-border/20 p-3">
+          <SchemaFields schema={SCHEMA_SAMPLE_FORM} values={values} onChange={setValues} />
+        </div>
+        <div className="space-y-2">
+          <div className="rounded-sm border border-border/20 bg-muted/10 p-2">
+            <div className="text-[10px] font-bold tracking-tight text-muted-foreground uppercase">
+              Values it emits
+            </div>
+            <pre className="mt-1 overflow-auto text-[10px]">{JSON.stringify(values, null, 2)}</pre>
+          </div>
+          {SCHEMA_SAMPLES.map((sample) => (
+            <details key={sample.name} className="rounded-sm border border-border/20 p-2">
+              <summary className="cursor-pointer text-[10px] font-bold tracking-tight text-muted-foreground uppercase">
+                {sample.name} — {sample.note}
+              </summary>
+              <pre className="mt-1 overflow-auto text-[10px]">
+                {JSON.stringify(sample.property, null, 2)}
+              </pre>
+            </details>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * The pad view — the library's `NdmspcPadView` on its own: one pad (`pad1`) with a tab per renderer
+ * kind, so each renderer is seen over a self-contained object and no room is needed. An object's
+ * click lands in the view's own action log — the same action a view wired to a room would send on —
+ * and the view's own **Load defaults** puts the samples back.
+ */
+export function PadView() {
+  const [playground, setPlayground] = useState(false);
+
+  return (
+    <div className="flex h-full w-full flex-col">
+      <div className="flex items-center gap-2 border-b border-border px-3 py-2">
+        <span className="text-[11px] tracking-wide text-muted-foreground uppercase">Pad</span>
+        <span className="ml-auto font-mono text-[10px] text-muted-foreground">
+          jsroot · log · json · markdown · mermaid · renderers
+        </span>
+        <Button
+          type="button"
+          variant="outline"
+          size="xs"
+          aria-pressed={playground}
+          title="Paste a payload and see the pads it asks for"
+          onClick={() => setPlayground((on) => !on)}
+        >
+          {playground ? "Samples" : "Playground"}
+        </Button>
+      </div>
+      {playground ? (
+        <PadPlayground />
+      ) : (
+        <NdmspcPadView
+          layout={demoLayout()}
+          showActions
+          // The demo's grid is remembered too, so a reload keeps the shape you were looking at.
+          storageKey="ndmspc.pads.demo"
+          empty="No pads."
+        />
+      )}
+    </div>
+  );
+}
+
+/**
+ * A payload to start from: two pads, two renderers, and a label each — the envelope contract in one
+ * screen. A tool author edits this to see what their own payload would draw.
+ */
+const PLAYGROUND_FIXTURE = `{
+  "pad": [
+    { "pad": "pad1", "kind": "markdown", "label": "Notes",
+      "value": "# Hello\\n\\nA rendered object is a **{ kind, value }** pair." },
+    { "pad": "pad2", "kind": "log", "label": "Log",
+      "value": ["first line", "second line"] }
+  ]
+}`;
+
+/**
+ * The payload playground: paste a payload, see the pads it asks for.
+ *
+ * It uses the same envelope a server writes, through the same source a room feeds — so a tool can be
+ * shaped here without a session, a room, or any change to the UI, which is the whole point of the
+ * contract.
+ */
+function PadPlayground() {
+  const [source] = useState(() => {
+    const created = new NdmspcPadSource();
+    try {
+      created.handle(JSON.parse(PLAYGROUND_FIXTURE));
+    } catch {
+      // The fixture is ours; if it ever stops parsing, the empty state says so plainly.
+    }
+    return created;
+  });
+  const [text, setText] = useState(PLAYGROUND_FIXTURE);
+  const [error, setError] = useState("");
+  const snapshot = useSyncExternalStore(source.subscribe, source.getState, source.getState);
+
+  const render = () => {
+    let payload: unknown;
+    try {
+      payload = JSON.parse(text);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+      return;
+    }
+    // A fresh look each time, so a paste does not pile up on the last one.
+    source.clear();
+    source.handle(payload);
+    setError("");
+  };
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="flex shrink-0 flex-col gap-1 border-b border-border p-2">
+        <textarea
+          value={text}
+          spellCheck={false}
+          aria-label="Payload"
+          onChange={(event) => setText(event.target.value)}
+          className="h-32 w-full resize-y rounded-lg border border-border bg-muted/20 p-2 font-mono text-[11px] outline-none focus-visible:border-ring"
+        />
+        <div className="flex items-center gap-2">
+          <Button type="button" size="xs" onClick={render}>
+            Render
+          </Button>
+          {error === "" ? (
+            <span className="truncate text-[11px] text-muted-foreground">
+              a payload with a `pad` envelope — one, or a list of them
+            </span>
+          ) : (
+            <span className="truncate text-[11px] text-destructive" title={error}>
+              {error}
+            </span>
+          )}
+        </div>
+      </div>
+      <NdmspcViewport
+        layout={snapshot.layout}
+        empty="Nothing to show — paste a payload and press Render."
+      />
+    </div>
+  );
+}
+
+/** The demo layout: one pad, a tab per renderer kind (the objects the catalogue also draws). */
+function demoLayout(): NdmspcPadLayout {
+  return {
+    pads: [
+      {
+        id: "pad1",
+        title: "pad1",
+        tabs: [
+          { id: "jsroot", label: "jsroot", objects: [JSROOT_SAMPLE] },
+          { id: "log", label: "Log", objects: [LOG_SAMPLE] },
+          { id: "json", label: "JSON", objects: [JSON_SAMPLE] },
+          { id: "markdown", label: "Markdown", objects: [MARKDOWN_SAMPLE] },
+          { id: "mermaid", label: "Mermaid", objects: [MERMAID_SAMPLE] },
+          { id: "renderers", label: "Renderers", objects: [{ kind: "renderers", value: null }] },
+        ],
+      },
+    ],
+  };
 }
 
 /**

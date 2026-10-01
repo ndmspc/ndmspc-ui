@@ -4,7 +4,7 @@ import { cn } from "@/lib/utils";
 import { NdmspcBootSplash, NdmspcRoomLink } from "@/lib";
 import { env } from "@/lib/utils/runtimeEnv";
 import NdmspcNgntAppOld from "@/app_old/components/pages/NdmspcNgntAppOld";
-import { RoomView, RoomsView, ToolsView } from "./ServiceViews";
+import { PadView, RoomView, RoomsView, SchemaView, ToolsView } from "./ServiceViews";
 import { AUTH_SERVICE, SERVICES } from "./services";
 import type { NdmspcService, NdmspcServiceKey } from "./services";
 import { boolFromEnv, toolsViewFromEnv } from "./serviceList";
@@ -144,6 +144,8 @@ function ServicePane({ service }: { service: NdmspcService }) {
   if (service.key === "rooms") return <RoomsView />;
   if (service.key === "room") return <RoomView />;
   if (service.key === "tools") return <ToolsView service={service} />;
+  if (service.key === "pad") return <PadView />;
+  if (service.key === "schema") return <SchemaView />;
   return null;
 }
 

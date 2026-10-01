@@ -10,6 +10,7 @@
  *   room         "Room"  — the single-room view (`NdmspcApp`, `roomsEnabled={false}`)
  *   tools        "Tools" — the tool panel on its own, over its own websocket
  *   tools:http   "Tools" — the same panel against the room's MCP endpoint over HTTP
+ *   pad          "Pad"   — the viewport: one pad, a tab per renderer kind (self-contained)
  *
  * Nothing set, or nothing recognised, falls back to `room,tools`: the single-room
  * view and its tool panel, which is what the app is for. The legacy app is off

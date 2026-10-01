@@ -174,8 +174,8 @@ function workspaceOf(payload: Record<string, unknown>): NdmspcWorkspace | null {
  * workspace schema, whose `default`s are what the Inspector's forms start from.
  */
 const ngntHandler: NdmspcMessageHandler = {
-  name: "ngnt",
-  match: matchesEvent("ngnt"),
+  name: "message",
+  match: matchesEvent("message"),
   handle: (frame, ctx: NdmspcHandlerContext) => {
     const payload = payloadOf(frame);
     const combinations = combinationsOf(payload);

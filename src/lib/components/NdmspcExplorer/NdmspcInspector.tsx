@@ -16,6 +16,7 @@ import { useState } from "react";
 
 import {
   childTools,
+  createdPathOf,
   failureOf,
   rootTools,
   toolNameOf,
@@ -32,8 +33,13 @@ import JsonTree from "../NdmspcRoom/JsonTree";
 export interface NdmspcInspectorProps {
   /** The room's session; actions are invoked over its one websocket. */
   session: NdmspcRoomSession;
-  /** The room's tools (from `tools/list`), for the schemas and the dependency order. */
+  /**
+   * The tools of the group the Explorer is showing — what this pane offers as actions. The Explorer
+   * owns the choice, since it is the group the whole view is about.
+   */
   tools: NdmspcMcpTool[];
+  /** Every tool, whichever group it is in: a selected node's own action may belong to another one. */
+  allTools: NdmspcMcpTool[];
   /** Whether a tool listing is in flight (the room's tools arrive after it connects). */
   toolsLoading: boolean;
   /** The last tool-listing failure; empty when none. */
@@ -61,6 +67,7 @@ export interface NdmspcInspectorProps {
 export default function NdmspcInspector({
   session,
   tools,
+  allTools,
   toolsLoading,
   toolsError,
   toolsHint,
@@ -123,11 +130,15 @@ export default function NdmspcInspector({
               />
             )}
             <NodeDetails
+              key={node.id}
               session={session}
               node={node}
+              tools={allTools}
+              workspace={workspace}
               path={path}
               canDelete={blocked.text === ""}
               onDeleted={() => onSelect(path.slice(0, -1))}
+              onCreated={onCreated}
             />
           </div>
         )}
@@ -183,9 +194,13 @@ function RootActions({
 }) {
   const roots = rootTools(tools);
   if (roots.length === 0) {
+    // A group where nothing declares `dependsOn` is a set of plain tools: they belong to the Tools
+    // panel. Saying that beats the room appearing to have no combinations at all, when it is only the
+    // group shown here that has none.
     return (
       <p className="text-[11px] text-muted-foreground">
-        This room's tools do not form combinations.
+        The tools shown here are not part of a combination — a plain tool appears in the Tools panel
+        instead.
       </p>
     );
   }
@@ -292,9 +307,9 @@ function ActionForm({
   };
 
   return (
-    <div className="space-y-2 rounded-lg border border-border p-2.5">
+    <div className="mb-2 space-y-1.5 rounded-sm border border-border/20 bg-muted/10 p-2">
       <div className="flex items-center gap-2">
-        <span className="text-xs font-medium text-foreground">
+        <span className="text-[10px] font-bold tracking-tight text-muted-foreground uppercase">
           {splitToolName(tool.name).action}
         </span>
         <Button type="button" size="sm" className="ml-auto" disabled={busy} onClick={run}>
@@ -319,17 +334,32 @@ function ActionForm({
 function NodeDetails({
   session,
   node,
+  tools,
+  workspace,
   path,
   canDelete,
   onDeleted,
+  onCreated,
 }: {
   session: NdmspcRoomSession;
   node: NdmspcCombinationNode;
+  /** Every tool, not only the shown group's: the node's own action may belong to another group. */
+  tools: NdmspcMcpTool[];
+  workspace: NdmspcWorkspace | null;
   path: string[];
   /** Whether this session may delete at all (a read-only link, or no tools, may not). */
   canDelete: boolean;
   onDeleted: () => void;
+  /** Called with the path a Run resolved to (this node when nothing changed). */
+  onCreated: (path: string[]) => void;
 }) {
+  const tool = tools.find((candidate) => candidate.name === toolNameOf(node.action));
+  const schema = tool === undefined ? undefined : actionSchema(tool, workspace);
+  const [args, setArgs] = useState<Record<string, unknown>>(() =>
+    typeof node.params === "object" && node.params !== null && !Array.isArray(node.params)
+      ? { ...(node.params as Record<string, unknown>) }
+      : {},
+  );
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -356,20 +386,66 @@ function NodeDetails({
       });
   };
 
+  // The same Run the create forms offer, against this node's parent: identical arguments are the same
+  // instance (the server refreshes this node), changed ones are a different instance and come back as
+  // its sibling — which is why the resolved path is handed up rather than assumed.
+  const run = () => {
+    if (tool === undefined) return;
+    setBusy(true);
+    setError("");
+    void session
+      .invoke(tool.name, { ...args, path: path.slice(0, -1) })
+      .then((payload: unknown) => {
+        const failure = failureOf(payload);
+        if (failure !== "") {
+          setError(failure);
+          return;
+        }
+        const created = createdPathOf(payload);
+        if (created !== undefined) onCreated(created);
+      })
+      .catch((reason: unknown) => setError(messageOf(reason)))
+      .finally(() => setBusy(false));
+  };
+
   return (
-    <div className="space-y-2 rounded-lg border border-border p-2.5">
+    <div className="space-y-2 rounded-sm border border-border/20 bg-muted/10 p-2">
       <div className="flex items-center gap-2">
-        <span className="text-xs font-medium text-foreground">This step</span>
+        <span className="text-[10px] font-bold tracking-tight text-muted-foreground uppercase">
+          This step
+        </span>
         <span className="font-mono text-[10px] text-muted-foreground">
           {node.action} · {node.id}
         </span>
       </div>
-      {node.params !== undefined ? (
-        <div>
+      {schema === undefined ? (
+        node.params !== undefined ? (
+          <div>
+            <p className="text-[10px] tracking-wide text-muted-foreground uppercase">Arguments</p>
+            <JsonTree value={node.params} />
+          </div>
+        ) : null
+      ) : (
+        <div className="space-y-1.5">
           <p className="text-[10px] tracking-wide text-muted-foreground uppercase">Arguments</p>
-          <JsonTree value={node.params} />
+          {/* The node's own arguments as the fields that created them — the tool's schema — so a step
+              that is already there is edited where it is being looked at, not in a JSON box. */}
+          <SchemaFields schema={schema} values={args} onChange={setArgs} disabled={busy} />
+          <div className="flex flex-wrap items-center gap-2">
+            <Button type="button" size="sm" disabled={busy} onClick={run}>
+              {busy ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Play className="h-3.5 w-3.5" />
+              )}
+              Run
+            </Button>
+            <span className="text-[10px] text-muted-foreground">
+              Same arguments refresh this step; changed ones create a sibling.
+            </span>
+          </div>
         </div>
-      ) : null}
+      )}
       {node.state !== undefined ? (
         <div>
           <p className="text-[10px] tracking-wide text-muted-foreground uppercase">State</p>
@@ -439,17 +515,6 @@ function Breadcrumb({ chain }: { chain: NdmspcCombinationNode[] }) {
       ))}
     </div>
   );
-}
-
-/** The path a create reported, so the new node can be selected. */
-function createdPathOf(payload: unknown): string[] | undefined {
-  if (typeof payload !== "object" || payload === null) return undefined;
-  const combination = (payload as Record<string, unknown>)["combination"];
-  if (typeof combination !== "object" || combination === null) return undefined;
-  const path = (combination as Record<string, unknown>)["path"];
-  if (!Array.isArray(path)) return undefined;
-  const ids = path.filter((id): id is string => typeof id === "string");
-  return ids.length > 0 ? ids : undefined;
 }
 
 /** A node's display label: its own, or the action's short name when it has none. */

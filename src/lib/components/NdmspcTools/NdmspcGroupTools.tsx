@@ -20,6 +20,10 @@ export interface NdmspcGroupToolsProps extends NdmspcToolsBaseProps {
   defaultGroup?: string;
   /** Groups to offer, in this order. All of the room's groups when unset. */
   groups?: string[];
+  /** The group to show, held by the caller (a room holds one across its views); own when unset. */
+  group?: string;
+  /** Called with the chosen group's name. */
+  onGroupChange?: (name: string) => void;
   /** Tool selected on first render, by full name (e.g. `ngnt_open`). */
   defaultTool?: string;
 }
@@ -39,6 +43,8 @@ export default function NdmspcGroupTools({
   showRefresh,
   defaultGroup,
   groups,
+  group,
+  onGroupChange,
   defaultTool,
   className,
 }: NdmspcGroupToolsProps) {
@@ -63,6 +69,8 @@ export default function NdmspcGroupTools({
           showRefresh={showRefresh ?? session === undefined}
           defaultGroup={defaultGroup}
           groups={groups}
+          group={group}
+          onGroupChange={onGroupChange}
           defaultTool={defaultTool}
           className={className}
         />

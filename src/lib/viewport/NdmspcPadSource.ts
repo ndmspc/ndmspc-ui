@@ -1,0 +1,371 @@
+/**
+ * NDMSPC UI — `NdmspcPadSource`.
+ *
+ * The piece between the wire and the viewport: it turns what a room sends into the pads a viewport
+ * draws, and reports an object's action back to the caller.
+ *
+ * - `handle(payload)` reads one frame's `payload` and folds it in: the envelopes a tool writes under
+ *   `payload.pad` — one, or a list of them — each naming the pad to fill, the renderer to draw with
+ *   (`kind`), what to draw (`value`), its `options`, the tab `label`, and the `handlers` a click on it
+ *   means. That is the whole vocabulary: a tool the viewport has never heard of shows up here without
+ *   a change in this file. A payload with no envelope is ignored.
+ * - `show(padId, object, …)`, `setLayout` and `clear` let a caller direct objects itself, without a
+ *   server: the viewport is equally usable as a plain display.
+ * - `dispatch(action, args)` hands an object's action on — the room session, in a wired view.
+ *
+ * `getState()`/`subscribe()` make it a store (see `useNdmspcViewport`), and the value it returns is
+ * frozen, so React's `useSyncExternalStore` is happy with it.
+ */
+import { NDMSPC_DEFAULT_PAD, padNumberOf } from "./types";
+import type {
+  NdmspcActionReporter,
+  NdmspcPad,
+  NdmspcPadLayout,
+  NdmspcPadTab,
+  NdmspcRenderAction,
+  NdmspcRenderHandlers,
+  NdmspcRenderable,
+} from "./types";
+
+/** Options for {@link NdmspcPadSource}. */
+export interface NdmspcPadSourceOptions {
+  /** The layout to start from. */
+  layout?: NdmspcPadLayout;
+  /** Where an object's action goes; without one, `dispatch` records that it had nowhere to go. */
+  dispatch?: NdmspcActionReporter;
+  /** The pad an object with no target goes to. Defaults to `pad1`; the layout's `targetPad` wins. */
+  defaultPad?: string;
+  /** The tab an object with no target goes to. Defaults to `main`. */
+  defaultTab?: string;
+}
+
+/** What a viewport draws, plus where the last object arrived and the last complaint. */
+export interface NdmspcPadSnapshot {
+  layout: NdmspcPadLayout;
+  /** The pad and tab the last object went to, so a view can follow the stream. */
+  active?: { padId: string; tabId: string };
+  /** Why an action could not be carried out; empty when none. */
+  error: string;
+}
+
+/** One object, and where it belongs. */
+interface Placement {
+  padId: string;
+  tabId: string;
+  tabLabel: string;
+  object: NdmspcRenderable;
+  /** `replace` overwrites the tab; `append` adds one (a drill-down that keeps what came before). */
+  mode: "replace" | "append";
+}
+
+export class NdmspcPadSource {
+  private layout: NdmspcPadLayout;
+  private active: { padId: string; tabId: string } | undefined;
+  private error = "";
+  private readonly dispatchFn: NdmspcActionReporter | undefined;
+  private readonly defaultPad: string;
+  private readonly defaultTab: string;
+  private snapshot: NdmspcPadSnapshot;
+  private readonly listeners = new Set<() => void>();
+
+  constructor(options: NdmspcPadSourceOptions = {}) {
+    this.layout = options.layout ?? { pads: [] };
+    this.dispatchFn = options.dispatch;
+    this.defaultPad = options.defaultPad ?? NDMSPC_DEFAULT_PAD;
+    this.defaultTab = options.defaultTab ?? "main";
+    this.snapshot = this.rebuild();
+  }
+
+  /** Stable snapshot for `useSyncExternalStore` and manual subscription. */
+  getState = (): NdmspcPadSnapshot => this.snapshot;
+
+  /** Subscribes to changes; returns an unsubscribe function. */
+  subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  };
+
+  /**
+   * Read one websocket payload (an `ngnt` frame's `payload`).
+   *
+   * A payload that carries nothing to show is ignored, so the source can be handed every frame.
+   */
+  handle(payload: unknown): void {
+    if (!isRecord(payload)) return;
+    const pad = this.padInHand();
+    const placements = placementsOf(payload, pad, this.defaultTab);
+    if (placements.length === 0) return;
+
+    for (const placement of placements) this.placeInto(placement);
+    // In rotate mode the pads take turns: the one used hands over to the next selected pad.
+    if (placements.some((placement) => placement.padId === pad)) this.handOver(pad);
+    this.publish();
+  }
+
+  /**
+   * Show an object in a pad.
+   * @param padId The pad to show it in.
+   * @param object The object to draw.
+   * @param options The tab to use (`tabId`), what to call it (`label`), and whether to add a tab
+   *        (`append`) rather than replace the one with that id.
+   */
+  show(
+    padId: string,
+    object: NdmspcRenderable,
+    options: { tabId?: string; label?: string; append?: boolean } = {},
+  ): void {
+    const label = options.label ?? object.label ?? object.kind;
+    this.place({
+      padId,
+      tabId: options.tabId ?? slug(label),
+      tabLabel: label,
+      object,
+      mode: options.append === true ? "append" : "replace",
+    });
+  }
+
+  /** Replace the whole layout. */
+  setLayout(layout: NdmspcPadLayout): void {
+    this.layout = layout;
+    this.publish();
+  }
+
+  /**
+   * Forget what is shown. The pads themselves stay — emptied, in their cells, with the grid and its
+   * toolbar — so a viewer can still shape the grid for what comes next, and `Load defaults` (or the
+   * next payload) can fill them again. Only the content goes.
+   * @param padId The pad to empty; without one, every pad is.
+   */
+  clear(padId?: string): void {
+    this.layout = {
+      ...this.layout,
+      pads: this.layout.pads.map((pad) =>
+        padId === undefined || pad.id === padId ? { ...pad, tabs: [] } : pad,
+      ),
+    };
+    if (padId === undefined || this.active?.padId === padId) this.active = undefined;
+    this.publish();
+  }
+
+  /**
+   * Carry out an object's action (or record that there is nowhere to carry it out).
+   *
+   * Bound, so it can be handed straight to a viewport's `onAction`.
+   */
+  dispatch = (action: NdmspcRenderAction, args?: Record<string, unknown>): void => {
+    if (this.dispatchFn === undefined) {
+      this.error = `${action.method} ${action.path}: no dispatch handler is wired up`;
+      this.publish();
+      return;
+    }
+    this.error = "";
+    this.dispatchFn(action, args);
+  };
+
+  /**
+   * The pad an object that names none of its own goes to: the one in hand, or — in `rotate` mode —
+   * the selected pad whose turn it is.
+   */
+  private padInHand(): string {
+    const turning = this.turningPads();
+    if (turning === undefined) return this.layout.targetPad ?? this.defaultPad;
+    const wanted = this.layout.targetPad ?? "";
+    return turning.includes(wanted) ? wanted : turning[0];
+  }
+
+  /** The pads that take turns, when the layout is in `rotate` mode and has any. */
+  private turningPads(): string[] | undefined {
+    if (this.layout.mode !== "rotate") return undefined;
+    const pads = this.layout.rotatePads ?? [];
+    return pads.length === 0 ? undefined : pads;
+  }
+
+  /** Hand the turn over to the next selected pad. */
+  private handOver(used: string): void {
+    const turning = this.turningPads();
+    if (turning === undefined) return;
+    const index = turning.indexOf(used);
+    const next = turning[(index + 1) % turning.length];
+    if (next !== undefined && next !== this.layout.targetPad) {
+      this.layout = { ...this.layout, targetPad: next };
+    }
+  }
+
+  private place(placement: Placement): void {
+    this.placeInto(placement);
+    this.publish();
+  }
+
+  /** Fold one object in, without telling anyone yet (a payload may bring several). */
+  private placeInto(placement: Placement): void {
+    const { padId, tabId, tabLabel, object, mode } = placement;
+    const pads = [...this.layout.pads];
+    const index = pads.findIndex((pad) => pad.id === padId);
+
+    if (index === -1) {
+      pads.push({
+        id: padId,
+        title: padId,
+        tabs: [{ id: tabId, label: tabLabel, objects: [object] }],
+      });
+    } else {
+      const pad = pads[index];
+      pads[index] = { ...pad, tabs: withTab(pad.tabs, tabId, tabLabel, object, mode) };
+    }
+
+    this.layout = { ...this.layout, pads: orderPads(pads) };
+    this.active = { padId, tabId };
+    this.publish();
+  }
+
+  private publish(): void {
+    this.snapshot = this.rebuild();
+    for (const listener of this.listeners) listener();
+  }
+
+  private rebuild(): NdmspcPadSnapshot {
+    return Object.freeze({
+      layout: this.layout,
+      ...(this.active === undefined ? {} : { active: this.active }),
+      error: this.error,
+    });
+  }
+}
+
+/**
+ * Pads in grid order — the numbered ones by number (`pad2` before `pad10`), any other ids after them
+ * in the order they arrived — so the layout's array reads like the grid however payloads arrive.
+ */
+function orderPads(pads: NdmspcPad[]): NdmspcPad[] {
+  return [...pads].sort((left, right) => rank(left.id) - rank(right.id));
+}
+
+function rank(id: string): number {
+  return padNumberOf(id) ?? Number.MAX_SAFE_INTEGER;
+}
+
+/** A pad's tabs with the object placed: the tab replaced, or a new one added. */
+function withTab(
+  tabs: NdmspcPadTab[],
+  tabId: string,
+  tabLabel: string,
+  object: NdmspcRenderable,
+  mode: "replace" | "append",
+): NdmspcPadTab[] {
+  if (mode === "replace") {
+    const index = tabs.findIndex((tab) => tab.id === tabId);
+    if (index === -1) return [...tabs, { id: tabId, label: tabLabel, objects: [object] }];
+    const next = [...tabs];
+    next[index] = { ...tabs[index], label: tabLabel, objects: [object] };
+    return next;
+  }
+
+  // Appending keeps what came before, so the tab's id has to be free (a second drill-down of the
+  // same name would otherwise overwrite the first).
+  const id = uniqueId(
+    tabs.map((tab) => tab.id),
+    tabId,
+  );
+  return [...tabs, { id, label: tabLabel, objects: [object] }];
+}
+
+function uniqueId(taken: string[], wanted: string): string {
+  const base = wanted === "" ? "tab" : wanted;
+  if (!taken.includes(base)) return base;
+  for (let suffix = 2; ; suffix += 1) {
+    const candidate = `${base}-${suffix}`;
+    if (!taken.includes(candidate)) return candidate;
+  }
+}
+
+/**
+ * The objects a payload asks to show, and where each belongs.
+ *
+ * The only display path is the envelope a tool writes under `payload.pad` — one, or a list of them —
+ * so a tool the viewport has never heard of needs no change here. Anything else in the payload is a
+ * tool's own business and is ignored.
+ */
+function placementsOf(
+  payload: Record<string, unknown>,
+  defaultPad: string,
+  defaultTab: string,
+): Placement[] {
+  const envelope = payload["pad"];
+  if (envelope === undefined) return [];
+
+  const envelopes = (Array.isArray(envelope) ? envelope : [envelope]).filter(isRecord);
+  return envelopes.map((one) => envelopePlacement(one, defaultPad, defaultTab));
+}
+
+/** One generic envelope: the object it carries, and where the server wants it shown. */
+function envelopePlacement(
+  envelope: Record<string, unknown>,
+  defaultPad: string,
+  defaultTab: string,
+): Placement {
+  const label =
+    stringOf(envelope["tab"]) ||
+    stringOf(envelope["label"]) ||
+    stringOf(envelope["kind"]) ||
+    defaultTab;
+  return {
+    padId: stringOf(envelope["pad"]) || defaultPad,
+    tabId: slug(label),
+    tabLabel: label,
+    mode: envelope["append"] === true ? "append" : "replace",
+    object: {
+      kind: stringOf(envelope["kind"]) || "json",
+      value: envelope["value"],
+      options: isRecord(envelope["options"]) ? envelope["options"] : undefined,
+      handlers: handlersOf(envelope["handlers"]),
+      label: stringOf(envelope["label"]),
+    },
+  };
+}
+
+/** The click/hover handlers a payload carries, when it carries any. */
+function handlersOf(value: unknown): NdmspcRenderHandlers | undefined {
+  if (!isRecord(value)) return undefined;
+  const handlers: NdmspcRenderHandlers = {};
+  const click = actionsOf(value["click"]);
+  const dblclick = actionsOf(value["dblclick"]);
+  const hover = actionsOf(value["hover"]);
+  if (click !== undefined) handlers.click = click;
+  if (dblclick !== undefined) handlers.dblclick = dblclick;
+  if (hover !== undefined) handlers.hover = hover;
+  return Object.keys(handlers).length === 0 ? undefined : handlers;
+}
+
+/** The actions of one handler: the ones this library carries out (`http`), others dropped. */
+function actionsOf(value: unknown): NdmspcRenderAction | NdmspcRenderAction[] | undefined {
+  if (Array.isArray(value)) {
+    const actions = value.filter(isAction);
+    return actions.length === 0 ? undefined : actions;
+  }
+  return isAction(value) ? value : undefined;
+}
+
+function isAction(value: unknown): value is NdmspcRenderAction {
+  return (
+    isRecord(value) && typeof value["method"] === "string" && typeof value["path"] === "string"
+  );
+}
+
+/** A tab id from a label: lowercase, alphanumerics and dashes. */
+function slug(label: string): string {
+  const text = label
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/(^-|-$)/g, "");
+  return text === "" ? "tab" : text;
+}
+
+function stringOf(value: unknown): string {
+  return typeof value === "string" ? value : "";
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}

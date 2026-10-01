@@ -62,7 +62,12 @@ export class NdmspcWsClient {
   private readonly authTimeoutMs: number;
   private readonly maxLogEntries: number;
   private getToken: () => string | null;
-  private handlers: NdmspcMessageHandler[];
+  /** The handlers consulted, in order (see {@link rebuildHandlers}). */
+  private handlers: NdmspcMessageHandler[] = [];
+  /** Handlers added with {@link addHandler}; they outlive a {@link setHandlers} call. */
+  private extraHandlers: NdmspcMessageHandler[] = [];
+  /** The caller-supplied handlers (from the options, or the last {@link setHandlers}). */
+  private baseHandlers: NdmspcMessageHandler[] = [];
 
   private socket: WebSocket | null = null;
   private snapshot: NdmspcWsState;
@@ -92,7 +97,8 @@ export class NdmspcWsClient {
     this.getToken = options.getToken ?? (() => null);
     this.authTimeoutMs = options.authTimeoutMs ?? DEFAULT_AUTH_TIMEOUT_MS;
     this.maxLogEntries = options.maxLogEntries ?? DEFAULT_MAX_LOG_ENTRIES;
-    this.handlers = [...(options.handlers ?? []), ...defaultHandlers()];
+    this.baseHandlers = options.handlers ?? [];
+    this.rebuildHandlers();
     this.snapshot = Object.freeze({ ...INITIAL_STATE, endpoint: this.endpoint });
   }
 
@@ -119,8 +125,27 @@ export class NdmspcWsClient {
 
   /** Replaces the caller-supplied handlers (built-ins always follow them). */
   setHandlers = (handlers: NdmspcMessageHandler[] | undefined): void => {
-    this.handlers = [...(handlers ?? []), ...defaultHandlers()];
+    this.baseHandlers = handlers ?? [];
+    this.rebuildHandlers();
   };
+
+  /**
+   * Add a handler ahead of the session's own, and keep it across {@link setHandlers} calls.
+   * @returns A call that removes it again.
+   */
+  addHandler = (handler: NdmspcMessageHandler): (() => void) => {
+    this.extraHandlers = [...this.extraHandlers, handler];
+    this.rebuildHandlers();
+    return () => {
+      this.extraHandlers = this.extraHandlers.filter((candidate) => candidate !== handler);
+      this.rebuildHandlers();
+    };
+  };
+
+  /** The handlers consulted, in order: added ones, the caller's, then the built-ins. */
+  private rebuildHandlers(): void {
+    this.handlers = [...this.extraHandlers, ...this.baseHandlers, ...defaultHandlers()];
+  }
 
   /** Opens the socket (idempotent while connecting or connected). */
   connect = (): void => {
@@ -334,7 +359,7 @@ export class NdmspcWsClient {
       this.setPhase("ready", { authEnabled: false, error: null });
     }
 
-    if (event === "ngnt_reply") this.settle(requestId, frame);
+    if (event === "message_reply") this.settle(requestId, frame);
 
     this.dispatch(frame);
   }
@@ -467,7 +492,9 @@ export class NdmspcWsClient {
       } catch (error) {
         this.logEntry("error", handler.name, messageOf(error));
       }
-      return;
+      // An observing handler only watches: the search goes on, so the handler that owns the frame
+      // still runs. The first handler that claims it ends the search.
+      if (handler.observe !== true) return;
     }
   }
 

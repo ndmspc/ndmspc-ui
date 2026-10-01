@@ -37,6 +37,10 @@ export interface ToolsPaneProps {
   defaultGroup?: string;
   /** Groups to show, in this order, when only some are wanted. */
   groups?: string[];
+  /** The group to show, held by the caller; the pane keeps its own when this is unset. */
+  group?: string;
+  /** Called with the chosen group's name, so a caller can carry it across its own views. */
+  onGroupChange?: (name: string) => void;
   className?: string;
 }
 
@@ -48,6 +52,8 @@ export default function ToolsPane({
   defaultTool,
   defaultGroup,
   groups,
+  group,
+  onGroupChange,
   className,
 }: ToolsPaneProps) {
   const [selected, setSelected] = useState(defaultTool ?? "");
@@ -66,7 +72,7 @@ export default function ToolsPane({
   const activeGroup =
     grouped.length === 0
       ? undefined
-      : (grouped.find((group) => group.name === chosenGroup) ?? grouped[0]);
+      : (grouped.find((entry) => entry.name === (group ?? chosenGroup)) ?? grouped[0]);
   const entries: NdmspcToolEntry[] =
     view === "group"
       ? (activeGroup?.tools ?? [])
@@ -164,7 +170,14 @@ export default function ToolsPane({
 
         {view === "group" && grouped.length > 0 ? (
           <div className="px-2 pb-2">
-            <GroupSelect groups={grouped} value={activeGroup?.name ?? ""} onChange={selectGroup} />
+            <GroupSelect
+              groups={grouped}
+              value={activeGroup?.name ?? ""}
+              onChange={(name) => {
+                selectGroup(name);
+                onGroupChange?.(name);
+              }}
+            />
           </div>
         ) : null}
 

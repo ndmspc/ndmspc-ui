@@ -145,6 +145,17 @@ export class NdmspcRoomSession {
     this.ws.setHandlers(handlers);
   };
 
+  /**
+   * Add a handler ahead of the session's own, and keep it across {@link setHandlers} calls.
+   *
+   * A handler that can see a frame the session already reads (an `ngnt` frame, say) declares itself
+   * observing (`observe: true`), so it watches the frame without hiding the handler that owns it.
+   *
+   * @param handler The handler to add.
+   * @returns A call that removes it again.
+   */
+  addHandler = (handler: NdmspcMessageHandler): (() => void) => this.ws.addHandler(handler);
+
   /** Connects the websocket (when `autoConnect`) and starts mirroring state. */
   start = (): void => {
     if (this.started) return;

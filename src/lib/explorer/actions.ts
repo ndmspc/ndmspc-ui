@@ -60,6 +60,23 @@ export function failureOf(payload: unknown): string {
 }
 
 /**
+ * The path a create resolved to, or undefined when the answer does not name one.
+ *
+ * A node action answers with the combination it landed on (`{"combination":{"path":["i1","i4"]}}`):
+ * the node it reused when nothing changed, or the sibling it made when something did. Reading it is
+ * what lets a caller select what actually happened, instead of assuming.
+ */
+export function createdPathOf(payload: unknown): string[] | undefined {
+  if (typeof payload !== "object" || payload === null) return undefined;
+  const combination = (payload as Record<string, unknown>)["combination"];
+  if (typeof combination !== "object" || combination === null) return undefined;
+  const path = (combination as Record<string, unknown>)["path"];
+  if (!Array.isArray(path)) return undefined;
+  const ids = path.filter((id): id is string => typeof id === "string");
+  return ids.length > 0 ? ids : undefined;
+}
+
+/**
  * A tool's `inputSchema` with the server's live `default`s merged in.
  *
  * The tool's schema says what a field *is* (its type, enum, description, and a placeholder default);
@@ -67,6 +84,9 @@ export function failureOf(payload: unknown): string {
  * — the file last opened, the levels last used, the pads last drawn on. The live `default` wins, so
  * a form starts on what the room would do again.
  */
+/** The keywords the live workspace is the authority on; the tool's declaration carries the rest. */
+const LIVE_KEYWORDS = ["enum", "items", "format", "default"] as const;
+
 export function withLiveDefaults(
   schema: Record<string, unknown> | undefined,
   live: Record<string, unknown> | undefined,
@@ -78,9 +98,19 @@ export function withLiveDefaults(
   const own = isRecord(schema["properties"]) ? schema["properties"] : {};
   const properties: Record<string, unknown> = { ...own };
   for (const [key, value] of Object.entries(liveProperties)) {
-    if (!isRecord(value) || value["default"] === undefined) continue;
+    if (!isRecord(value)) continue;
     const current = isRecord(properties[key]) ? (properties[key] as Record<string, unknown>) : {};
-    properties[key] = { ...current, default: value["default"] };
+    const next: Record<string, unknown> = { ...current };
+    let changed = false;
+    // The same four keywords the server merges into `tools/list`: a form built from a schema fetched
+    // before this action first ran would otherwise offer nothing — a select with nothing to select, a
+    // multi-select with no names — because the options only exist in the live workspace schema.
+    for (const keyword of LIVE_KEYWORDS) {
+      if (value[keyword] === undefined) continue;
+      next[keyword] = value[keyword];
+      changed = true;
+    }
+    if (changed) properties[key] = next;
   }
   return { ...schema, properties };
 }

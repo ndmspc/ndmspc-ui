@@ -7,7 +7,7 @@
 import type { NdmspcToolsView } from "@/lib";
 
 /** A view this build can show. */
-export type NdmspcServiceKey = "legacy" | "rooms" | "room" | "tools";
+export type NdmspcServiceKey = "legacy" | "rooms" | "room" | "tools" | "pad" | "schema";
 
 /** One offered view, as a tab. */
 export interface NdmspcService {
@@ -24,6 +24,8 @@ export const SERVICE_LABELS: Record<NdmspcServiceKey, string> = {
   rooms: "Current",
   room: "Room",
   tools: "Tools",
+  pad: "Pad",
+  schema: "Schema",
 };
 
 /** What a build that lists nothing offers: the room itself, and its tools. */
@@ -40,12 +42,14 @@ const FALLBACK: readonly NdmspcService[] = [
  */
 export function servicesFromEnv(value: string | undefined): NdmspcService[] {
   const services: NdmspcService[] = [];
+  const known: readonly NdmspcServiceKey[] = ["legacy", "rooms", "room", "tools", "pad", "schema"];
   for (const entry of (value ?? "").split(",")) {
     const [name, option] = entry.trim().toLowerCase().split(":");
-    if (name !== "legacy" && name !== "rooms" && name !== "room" && name !== "tools") continue;
-    if (services.some((service) => service.key === name)) continue;
-    const service: NdmspcService = { key: name, label: SERVICE_LABELS[name] };
-    if (name === "tools" && option === "http") service.mode = "http";
+    if (!known.includes(name as NdmspcServiceKey)) continue;
+    const key = name as NdmspcServiceKey;
+    if (services.some((service) => service.key === key)) continue;
+    const service: NdmspcService = { key, label: SERVICE_LABELS[key] };
+    if (key === "tools" && option === "http") service.mode = "http";
     services.push(service);
   }
   if (services.length === 0) return FALLBACK.map((service) => ({ ...service }));
