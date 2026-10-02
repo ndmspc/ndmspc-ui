@@ -36,7 +36,11 @@ import { roomMcpEndpoint } from "./url";
 const PROTOCOL_VERSION = "2025-06-18";
 const CLIENT_NAME = "ndmspc-ui";
 const CLIENT_VERSION = "1.0.0";
-const DEFAULT_TIMEOUT_MS = 15_000;
+/**
+ * How long a room call may take. Five minutes: opening a room starts a pod and waits for it, which is
+ * measured in minutes, not seconds.
+ */
+const DEFAULT_TIMEOUT_MS = 300_000;
 
 /** A room router error: a handler failure, an authentication rejection or a transport problem. */
 export class NdmspcRoomError extends Error {

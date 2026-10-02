@@ -27,7 +27,15 @@ import type {
 /** How long to wait for an anonymous `welcome` before assuming auth is required. */
 const CONNECTED_GRACE_MS = 2_500;
 const DEFAULT_AUTH_TIMEOUT_MS = 10_000;
-const DEFAULT_REQUEST_TIMEOUT_MS = 15_000;
+/**
+ * How long to wait for an action's reply.
+ *
+ * Five minutes, not fifteen seconds: a reshape or a map over a real tree is not a request that answers
+ * quickly, and a report that "nothing answered" while the room is still working is worse than waiting.
+ * A caller that wants its own limit passes `timeoutMs` on the request, or through
+ * {@link NdmspcRoomSessionOptions.timeoutMs}.
+ */
+export const DEFAULT_REQUEST_TIMEOUT_MS = 300_000;
 const DEFAULT_MAX_LOG_ENTRIES = 200;
 // How long the server may be silent before the connection is taken for lost. It sends a heartbeat
 // every few seconds, so this is several missed ones - long enough not to fire on a slow moment.

@@ -8,7 +8,7 @@
  */
 import { NdmspcMcpClient } from "../mcp";
 import type { NdmspcMcpTool } from "../mcp";
-import { NdmspcWsClient } from "./NdmspcWsClient";
+import { DEFAULT_REQUEST_TIMEOUT_MS, NdmspcWsClient } from "./NdmspcWsClient";
 import type { NdmspcMessageHandler, NdmspcServerStats, NdmspcWsState } from "./types";
 import { roomWsUrl } from "./url";
 
@@ -44,6 +44,12 @@ export interface NdmspcRoomSessionOptions {
   token?: string;
   /** Bearer token for the `authenticate` frame; empty for an anonymous server. */
   getToken?: () => string | null;
+  /**
+   * How long to wait for a tool call's reply, in milliseconds. Defaults to
+   * {@link DEFAULT_REQUEST_TIMEOUT_MS} — five minutes — because a reshape over a real tree can take
+   * minutes, and the reply arrives when the work is done.
+   */
+  timeoutMs?: number;
   /** Supplies the `Authorization` header for MCP `POST {api}/mcp`. */
   getAuthHeaders?: () => Record<string, string>;
   /** Extra websocket message handlers, tried before the built-in ones. */
@@ -83,11 +89,14 @@ export class NdmspcRoomSession {
   private started = false;
   private unsubscribe: (() => void) | null = null;
   private snapshot: NdmspcRoomSnapshot;
+  /** How long an action's reply is waited for; see {@link NdmspcRoomSessionOptions.timeoutMs}. */
+  private readonly timeoutMs: number;
   private readonly listeners = new Set<() => void>();
 
   constructor(options: NdmspcRoomSessionOptions) {
     this.autoConnect = options.autoConnect ?? true;
     this.readOnly = options.readOnly ?? false;
+    this.timeoutMs = options.timeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
     this.ws = new NdmspcWsClient({
       wsUrl:
         options.wsUrl || roomWsUrl(options.apiUrl, { room: options.room, token: options.token }),
@@ -98,6 +107,8 @@ export class NdmspcRoomSession {
       baseUrl: options.apiUrl,
       getAuthHeaders: options.getAuthHeaders,
       fetchImpl: options.fetchImpl,
+      // The same limit as the websocket path, so a slow action behaves the same whichever way it is run.
+      ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
     });
     this.snapshot = Object.freeze({
       ...this.ws.getState(),
@@ -224,6 +235,7 @@ export class NdmspcRoomSession {
       method: typeof method === "string" ? method : "POST",
       path: name.replace(/_/g, "/"),
       payload,
+      timeoutMs: this.timeoutMs,
     });
     return reply.payload;
   };
