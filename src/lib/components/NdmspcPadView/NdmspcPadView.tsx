@@ -126,6 +126,8 @@ export default function NdmspcPadView({
         layout={viewport.layout}
         onAction={viewport.onAction}
         onLayoutChange={change}
+        onActiveTabChange={(padId, tabId) => viewport.source.setActiveTab(padId, tabId)}
+        onCloseTab={(padId, tabId) => viewport.source.closeTab(padId, tabId)}
         onClear={(padId) => viewport.source.clear(padId)}
         onClearAll={() => viewport.source.clear()}
         actions={hasDefaults ? defaults : undefined}

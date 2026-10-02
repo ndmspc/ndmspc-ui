@@ -10,6 +10,7 @@
  *
  * | shape | widget |
  * | --- | --- |
+ * | `format:"tree"` | a tree picker over the property's `nodes` (`../components/NdmspcTree`) |
  * | `array` of `array` | the levels editor (`./levels`) |
  * | `format:"multiselect"`, or an `array` with options (own `enum`, or `items.enum`) | multi-select |
  * | `format:"select"`, or options on anything else | single select |
@@ -24,6 +25,10 @@ import { useState } from "react";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
 import { Label } from "../components/ui/label";
+import NdmspcTree from "../components/NdmspcTree/NdmspcTree";
+import { nodesOf } from "../tree/model";
+import type { NdmspcTreeNode } from "../tree/model";
+import type { NdmspcRenderAction } from "../viewport/types";
 import {
   Select,
   SelectContent,
@@ -62,6 +67,11 @@ export interface SchemaFieldsProps {
   onChange: (next: Record<string, unknown>) => void;
   /** Disable every field (e.g. while the action runs). */
   disabled?: boolean;
+  /**
+   * Report an action a tree node carries (expanding a folder, drawing an object) to the caller, which
+   * carries it out. A plain form ignores it; the Inspector sends it over the room session.
+   */
+  onAction?: (action: NdmspcRenderAction) => void;
 }
 
 /** The transport's `method` and the node `path` are the panel's to set, not the user's. */
@@ -78,7 +88,13 @@ const TEXTAREA_CLASS =
   "min-h-16 w-full resize-y rounded-sm border-none bg-muted/30 px-2 py-1.5 font-mono text-[10px] text-foreground outline-none focus-visible:ring-1 focus-visible:ring-ring/50 disabled:opacity-50";
 const OPTION_CLASS = "text-[10px]";
 
-export default function SchemaFields({ schema, values, onChange, disabled }: SchemaFieldsProps) {
+export default function SchemaFields({
+  schema,
+  values,
+  onChange,
+  disabled,
+  onAction,
+}: SchemaFieldsProps) {
   const properties = propertiesOf(schema);
   const names = Object.keys(properties).filter((name) => !HIDDEN.has(name));
   // A tool may say something about the whole form (the reshape hint lists the axes and their bins).
@@ -101,6 +117,7 @@ export default function SchemaFields({ schema, values, onChange, disabled }: Sch
           value={values[name]}
           disabled={disabled ?? false}
           onChange={(value) => onChange({ ...values, [name]: value })}
+          onAction={onAction}
         />
       ))}
     </div>
@@ -113,12 +130,14 @@ function SchemaField({
   value,
   disabled,
   onChange,
+  onAction,
 }: {
   name: string;
   property: Property;
   value: unknown;
   disabled: boolean;
   onChange: (value: unknown) => void;
+  onAction?: (action: NdmspcRenderAction) => void;
 }) {
   const id = `ndmspc-field-${name}`;
   const type = typeof property["type"] === "string" ? (property["type"] as string) : "string";
@@ -134,6 +153,7 @@ function SchemaField({
   const multi =
     format === "multiselect" || (format !== "select" && type === "array" && options.length > 0);
   const single = format === "select" || (format === "" && type !== "array" && options.length > 0);
+  const isTree = format === "tree";
 
   return (
     <div className="mb-2 space-y-1">
@@ -141,7 +161,15 @@ function SchemaField({
         {/* The key is the argument a tool takes; `title` is what a form calls it. */}
         {typeof property["title"] === "string" ? (property["title"] as string) : name}
       </Label>
-      {isLevels(property) ? (
+      {isTree ? (
+        <TreeField
+          property={property}
+          value={value}
+          disabled={disabled}
+          onChange={onChange}
+          onAction={onAction}
+        />
+      ) : isLevels(property) ? (
         <LevelsField property={property} value={value} disabled={disabled} onChange={onChange} />
       ) : multi ? (
         <MultiSelectField
@@ -299,6 +327,51 @@ function MultiSelectField({
         ))}
       </SelectContent>
     </Select>
+  );
+}
+
+/**
+ * A `format:"tree"` field: a collapsible tree whose value is the selected node's `id`. The tree comes
+ * from the property's `nodes` — supplied live by the workspace, the way a select's `enum` is. A node
+ * may also carry an `action` (draw it) and a `loadAction` (expand it): both are reported through
+ * `onAction`, so a browser tree browses in place — click an object to draw it, expand a folder to load
+ * its children — while the field's value still names what was picked.
+ */
+function TreeField({
+  property,
+  value,
+  disabled,
+  onChange,
+  onAction,
+}: {
+  property: Property;
+  value: unknown;
+  disabled: boolean;
+  onChange: (value: unknown) => void;
+  onAction?: (action: NdmspcRenderAction) => void;
+}) {
+  const nodes = nodesOf(property);
+  if (nodes.length === 0) {
+    return <p className="text-[10px] text-muted-foreground">No tree available.</p>;
+  }
+  const selected = value === undefined || value === null ? "" : String(value);
+  return (
+    <div className="rounded-sm border border-border/20 bg-muted/20 p-1.5">
+      <NdmspcTree
+        nodes={nodes}
+        selectedId={selected}
+        disabled={disabled}
+        onNodeClick={(node: NdmspcTreeNode) => {
+          onChange(node.id);
+          if (node.action !== undefined) onAction?.(node.action);
+        }}
+        onToggle={(node: NdmspcTreeNode, open: boolean) => {
+          if (open && node.children === undefined && node.loadAction !== undefined) {
+            onAction?.(node.loadAction);
+          }
+        }}
+      />
+    </div>
   );
 }
 

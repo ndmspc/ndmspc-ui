@@ -137,6 +137,8 @@ describe("reading a payload", () => {
           ],
         },
       ],
+      // What was placed is what the pad shows.
+      activeTabId: "notes",
     });
   });
 
@@ -205,6 +207,70 @@ describe("reading a payload", () => {
     const source = new NdmspcPadSource();
     source.dispatch(action);
     expect(source.getState().error).toBe("PATCH a-tool/drill: no dispatch handler is wired up");
+  });
+});
+
+describe("the shown tab", () => {
+  it("shows what it just placed, even beside older tabs", () => {
+    const source = new NdmspcPadSource();
+    source.handle({ pad: { pad: "pad1", tab: "First", kind: "log", value: ["a"] } });
+    expect(source.getState().layout.pads[0]?.activeTabId).toBe("first");
+
+    source.handle({ pad: { pad: "pad1", tab: "Second", kind: "log", value: ["b"] } });
+    expect(source.getState().layout.pads[0]?.activeTabId).toBe("second");
+  });
+
+  it("lets a caller pin the tab a user picked", () => {
+    const source = new NdmspcPadSource();
+    source.handle({ pad: { pad: "pad1", tab: "First", kind: "log", value: ["a"] } });
+    source.handle({ pad: { pad: "pad1", tab: "Second", kind: "log", value: ["b"] } });
+
+    source.setActiveTab("pad1", "first");
+    expect(source.getState().layout.pads[0]?.activeTabId).toBe("first");
+    expect(source.getState().active).toEqual({ padId: "pad1", tabId: "first" });
+  });
+
+  it("stops pointing at a tab when the pad is cleared", () => {
+    const source = new NdmspcPadSource();
+    source.handle({ pad: { pad: "pad1", tab: "Only", kind: "log", value: ["a"] } });
+    source.clear("pad1");
+    expect(source.getState().layout.pads[0]?.activeTabId).toBeUndefined();
+  });
+});
+
+describe("closing a tab", () => {
+  it("removes it and shows another in its place", () => {
+    const source = new NdmspcPadSource();
+    source.handle({ pad: { pad: "pad1", tab: "First", kind: "log", value: ["a"] } });
+    source.handle({ pad: { pad: "pad1", tab: "Second", kind: "log", value: ["b"] } });
+    expect(source.getState().layout.pads[0]?.activeTabId).toBe("second");
+
+    source.closeTab("pad1", "second");
+    expect(source.getState().layout.pads[0]?.tabs.map((tab) => tab.id)).toEqual(["first"]);
+    expect(source.getState().layout.pads[0]?.activeTabId).toBe("first");
+  });
+
+  it("keeps the shown tab when another one is closed", () => {
+    const source = new NdmspcPadSource();
+    source.handle({ pad: { pad: "pad1", tab: "First", kind: "log", value: ["a"] } });
+    source.handle({ pad: { pad: "pad1", tab: "Second", kind: "log", value: ["b"] } });
+    source.handle({ pad: { pad: "pad1", tab: "Third", kind: "log", value: ["c"] } });
+    source.setActiveTab("pad1", "second");
+
+    source.closeTab("pad1", "first");
+    expect(source.getState().layout.pads[0]?.activeTabId).toBe("second");
+    expect(source.getState().layout.pads[0]?.tabs.map((tab) => tab.id)).toEqual([
+      "second",
+      "third",
+    ]);
+  });
+
+  it("leaves the pad in place, empty, when its last tab is closed", () => {
+    const source = new NdmspcPadSource();
+    source.handle({ pad: { pad: "pad1", tab: "Only", kind: "log", value: ["a"] } });
+    source.closeTab("pad1", "only");
+    expect(source.getState().layout.pads[0]?.tabs).toEqual([]);
+    expect(source.getState().layout.pads[0]?.activeTabId).toBeUndefined();
   });
 });
 

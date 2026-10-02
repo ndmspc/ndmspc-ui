@@ -8,11 +8,28 @@
  * part — `health`, `state` and the room actions stay out of the Explorer.
  */
 import type { NdmspcMcpTool } from "../mcp";
+import type { NdmspcRoomSession } from "../room/NdmspcRoomSession";
 import { splitToolName } from "../tools";
+import type { NdmspcRenderAction } from "../viewport/types";
 
 /** The tool name of a handler key (`ngnt/map` → `ngnt_map`). */
 export function toolNameOf(handlerKey: string): string {
   return handlerKey.replace(/\//g, "_");
+}
+
+/**
+ * Carry out an action a form's tree node carries — expanding a folder, drawing an object — over the
+ * session. The `path` is the combination the form belongs to (the parent a new step would attach to);
+ * an action that is not part of a combination (the browser's internal ones) ignores it.
+ */
+export function dispatchFieldAction(
+  session: NdmspcRoomSession,
+  action: NdmspcRenderAction,
+  path: string[],
+): void {
+  const args: Record<string, unknown> = { method: action.method, ...(action.payload ?? {}) };
+  if (path.length > 0) args["path"] = path;
+  void session.invoke(toolNameOf(action.path), args).catch(() => {});
 }
 
 /**
@@ -85,7 +102,7 @@ export function createdPathOf(payload: unknown): string[] | undefined {
  * a form starts on what the room would do again.
  */
 /** The keywords the live workspace is the authority on; the tool's declaration carries the rest. */
-const LIVE_KEYWORDS = ["enum", "items", "format", "default"] as const;
+const LIVE_KEYWORDS = ["enum", "items", "format", "default", "nodes"] as const;
 
 export function withLiveDefaults(
   schema: Record<string, unknown> | undefined,
@@ -102,9 +119,10 @@ export function withLiveDefaults(
     const current = isRecord(properties[key]) ? (properties[key] as Record<string, unknown>) : {};
     const next: Record<string, unknown> = { ...current };
     let changed = false;
-    // The same four keywords the server merges into `tools/list`: a form built from a schema fetched
+    // The same keywords the server merges into `tools/list`: a form built from a schema fetched
     // before this action first ran would otherwise offer nothing — a select with nothing to select, a
-    // multi-select with no names — because the options only exist in the live workspace schema.
+    // multi-select with no names, a tree with no nodes — because the options only exist in the live
+    // workspace schema.
     for (const keyword of LIVE_KEYWORDS) {
       if (value[keyword] === undefined) continue;
       next[keyword] = value[keyword];

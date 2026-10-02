@@ -6,7 +6,9 @@
  * means is reported through `onAction`, so the caller decides how to carry it out.
  *
  * A pad can hold more tabs than its strip can show (a drill-down adds one per histogram), so the
- * strip scrolls — with the arrows that flank it — and the picker names every tab at once.
+ * strip scrolls — with the arrows that flank it — and the picker names every tab at once. Both are
+ * shown whenever the pad has a tab, not only when it has several, so the header does not shift as
+ * tabs come and go (the arrows stay disabled until the strip actually overflows).
  *
  * A pad can also take the whole window (the header's maximize toggle, Escape to leave), which is
  * worth having in a grid of small cells. It does so **in place**: the same element is styled
@@ -17,7 +19,7 @@
  * The shown tab is the pad's own state unless the layout pins `activeTabId` (a server that decides
  * what is on screen sets it; the user's own choice otherwise).
  */
-import { ChevronLeft, ChevronRight, Maximize2, Minimize2, Trash2 } from "lucide-react";
+import { ChevronLeft, ChevronRight, Maximize2, Minimize2, Trash2, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import { cn } from "../../utils";
@@ -42,6 +44,11 @@ export interface NdmspcPadProps {
   /** Called when the shown tab changes (a server that tracks it can react). */
   onActiveTabChange?: (padId: string, tabId: string) => void;
   /**
+   * Remove one tab. Without it the tabs offer no close button, so a caller that keeps the content
+   * elsewhere is the only one that can drop a tab.
+   */
+  onCloseTab?: (tabId: string) => void;
+  /**
    * Clear what the pad shows. Without it the pad offers no Clear button, so a caller that keeps the
    * content elsewhere is the only one that can empty it.
    */
@@ -53,13 +60,20 @@ export default function NdmspcPad({
   pad,
   onAction,
   onActiveTabChange,
+  onCloseTab,
   onClear,
   className,
 }: NdmspcPadProps) {
   const [chosen, setChosen] = useState("");
   const tabs = pad.tabs;
   const first = tabs.length > 0 ? tabs[0].id : "";
-  const activeTabId = pad.activeTabId ?? (tabs.some((tab) => tab.id === chosen) ? chosen : first);
+  // A pinned tab wins — but only while it still exists, so a cleared or replaced tab cannot leave the
+  // pad pointing at nothing (which would show no content at all).
+  const pinned =
+    pad.activeTabId !== undefined && tabs.some((tab) => tab.id === pad.activeTabId)
+      ? pad.activeTabId
+      : undefined;
+  const activeTabId = pinned ?? (tabs.some((tab) => tab.id === chosen) ? chosen : first);
 
   const select = (tabId: string) => {
     setChosen(tabId);
@@ -134,7 +148,7 @@ export default function NdmspcPad({
             {pad.title ?? pad.id}
           </span>
 
-          {tabs.length > 1 ? (
+          {tabs.length > 0 ? (
             // The whole tab list in one place: a strip that scrolls hides the far tabs, and a pad can
             // have a lot of them.
             <Select
@@ -161,7 +175,7 @@ export default function NdmspcPad({
             </Select>
           ) : null}
 
-          {tabs.length > 1 ? (
+          {tabs.length > 0 ? (
             <Button
               type="button"
               variant="ghost"
@@ -185,11 +199,35 @@ export default function NdmspcPad({
             {tabs.map((tab) => (
               <TabsTrigger key={tab.id} value={tab.id} className="text-[11px]">
                 {tab.label}
+                {onCloseTab === undefined || tabs.length <= 1 ? null : (
+                  // A span, not a button: the trigger is already one, and a button inside a button is
+                  // invalid. Stopping the event keeps the close from also selecting the tab.
+                  <span
+                    role="button"
+                    tabIndex={0}
+                    aria-label={`Close ${tab.label}`}
+                    title={`Close ${tab.label}`}
+                    className="pointer-events-auto -mr-0.5 ml-0.5 inline-flex shrink-0 items-center rounded p-0.5 text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      event.preventDefault();
+                      onCloseTab(tab.id);
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key !== "Enter" && event.key !== " ") return;
+                      event.stopPropagation();
+                      event.preventDefault();
+                      onCloseTab(tab.id);
+                    }}
+                  >
+                    <X className="size-3" />
+                  </span>
+                )}
               </TabsTrigger>
             ))}
           </TabsList>
 
-          {tabs.length > 1 ? (
+          {tabs.length > 0 ? (
             <Button
               type="button"
               variant="ghost"

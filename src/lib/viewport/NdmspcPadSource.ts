@@ -133,6 +133,44 @@ export class NdmspcPadSource {
   }
 
   /**
+   * Pin which tab a pad shows, without changing what it holds. A placement does this for what it puts
+   * on screen; a caller does it when the user picks a tab (the pad reports it through
+   * `onActiveTabChange`), so the pad and the source never disagree about what is shown.
+   */
+  setActiveTab(padId: string, tabId: string): void {
+    const pads = this.layout.pads.map((pad) =>
+      pad.id === padId ? { ...pad, activeTabId: tabId } : pad,
+    );
+    this.layout = { ...this.layout, pads };
+    this.active = { padId, tabId };
+    this.publish();
+  }
+
+  /**
+   * Remove one tab from a pad. If it was the shown one, the next tab (or none) is shown instead; a
+   * pad whose last tab is closed stays, emptied, in its cell.
+   */
+  closeTab(padId: string, tabId: string): void {
+    const pad = this.layout.pads.find((entry) => entry.id === padId);
+    if (pad === undefined || !pad.tabs.some((tab) => tab.id === tabId)) return;
+
+    const tabs = pad.tabs.filter((tab) => tab.id !== tabId);
+    const activeTabId =
+      pad.activeTabId !== undefined && pad.activeTabId !== tabId ? pad.activeTabId : tabs[0]?.id;
+
+    this.layout = {
+      ...this.layout,
+      pads: this.layout.pads.map((entry) =>
+        entry.id === padId ? { ...entry, tabs, activeTabId } : entry,
+      ),
+    };
+    if (this.active?.padId === padId && this.active.tabId === tabId) {
+      this.active = activeTabId === undefined ? undefined : { padId, tabId: activeTabId };
+    }
+    this.publish();
+  }
+
+  /**
    * Forget what is shown. The pads themselves stay — emptied, in their cells, with the grid and its
    * toolbar — so a viewer can still shape the grid for what comes next, and `Load defaults` (or the
    * next payload) can fill them again. Only the content goes.
@@ -142,7 +180,9 @@ export class NdmspcPadSource {
     this.layout = {
       ...this.layout,
       pads: this.layout.pads.map((pad) =>
-        padId === undefined || pad.id === padId ? { ...pad, tabs: [] } : pad,
+        padId === undefined || pad.id === padId
+          ? { ...pad, tabs: [], activeTabId: undefined }
+          : pad,
       ),
     };
     if (padId === undefined || this.active?.padId === padId) this.active = undefined;
@@ -209,10 +249,16 @@ export class NdmspcPadSource {
         id: padId,
         title: padId,
         tabs: [{ id: tabId, label: tabLabel, objects: [object] }],
+        // What was just placed is what the pad shows, so a click that adds a tab switches to it.
+        activeTabId: tabId,
       });
     } else {
       const pad = pads[index];
-      pads[index] = { ...pad, tabs: withTab(pad.tabs, tabId, tabLabel, object, mode) };
+      pads[index] = {
+        ...pad,
+        tabs: withTab(pad.tabs, tabId, tabLabel, object, mode),
+        activeTabId: tabId,
+      };
     }
 
     this.layout = { ...this.layout, pads: orderPads(pads) };
