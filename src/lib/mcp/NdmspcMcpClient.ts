@@ -187,13 +187,24 @@ function toTool(value: unknown): NdmspcMcpTool {
   const inputSchema = tool["inputSchema"];
   const title = asString(tool["title"]);
   const dependsOn = dependsOnOf(tool["_meta"]);
+  const runButton = runButtonOf(tool["_meta"]);
   return {
     name: asString(tool["name"]),
     description: asString(tool["description"]),
     inputSchema: isRecord(inputSchema) ? inputSchema : {},
     ...(title === "" ? {} : { title }),
     ...(dependsOn.length === 0 ? {} : { dependsOn }),
+    ...(runButton ? {} : { runButton: false }),
   };
+}
+
+/**
+ * Whether a tool gives its step a Run button. A tool that works through its own form says so under
+ * `_meta["ndmspc.io/run"]`; every other tool is run, so the flag is only ever published as `false`.
+ */
+function runButtonOf(meta: unknown): boolean {
+  if (!isRecord(meta)) return true;
+  return meta["ndmspc.io/run"] !== false;
 }
 
 /** The prerequisites a tool published under `_meta["ndmspc.io/dependsOn"]`. */

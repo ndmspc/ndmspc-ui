@@ -26,10 +26,13 @@ export function dispatchFieldAction(
   session: NdmspcRoomSession,
   action: NdmspcRenderAction,
   path: string[],
-): void {
+): Promise<unknown> {
   const args: Record<string, unknown> = { method: action.method, ...(action.payload ?? {}) };
   if (path.length > 0) args["path"] = path;
-  void session.invoke(toolNameOf(action.path), args).catch(() => {});
+  // The reply is handed back rather than dropped: a click on a tree node (expanding a folder, drawing
+  // an object) that the room refuses has to be able to say why - otherwise it looks like the control
+  // is dead, and the reason is only in the message log.
+  return session.invoke(toolNameOf(action.path), args);
 }
 
 /**

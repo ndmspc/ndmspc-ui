@@ -58,6 +58,7 @@ export default function RoomTable({
             <span>State</span>
             <span>Pods</span>
             <span title="The pod profile the room was created at">Profile</span>
+            <span title="The image tag the room runs">Image</span>
             <span title="The most the room's containers may use: their limits">Resources max</span>
             {/* When the idle sweep takes a room is what a user acts on; how long ago the router was last
                 asked about it is the tooltip. */}
@@ -93,7 +94,7 @@ export default function RoomTable({
 
 /**
  * The grid the header and every row share: one track per column, in the order
- * they render — room, [owner], state, pods, profile, resources, seen. Kept in one
+ * they render — room, [owner], state, pods, profile, image, resources, seen. Kept in one
  * place because a track that only one of the two knows about shifts every cell
  * after it.
  *
@@ -106,8 +107,8 @@ export default function RoomTable({
  */
 function columnTemplate(showOwner: boolean): string {
   return showOwner
-    ? "grid-cols-[minmax(7rem,1.5fr)_minmax(4.5rem,0.8fr)_minmax(4.5rem,0.8fr)_minmax(3rem,0.4fr)_minmax(4.5rem,0.6fr)_minmax(6rem,1fr)_minmax(8rem,1fr)]"
-    : "grid-cols-[minmax(7rem,1.7fr)_minmax(4.5rem,0.9fr)_minmax(3rem,0.4fr)_minmax(4.5rem,0.6fr)_minmax(6rem,1fr)_minmax(8rem,1fr)]";
+    ? "grid-cols-[minmax(7rem,1.5fr)_minmax(4.5rem,0.8fr)_minmax(4.5rem,0.8fr)_minmax(3rem,0.4fr)_minmax(4.5rem,0.6fr)_minmax(4.5rem,0.7fr)_minmax(6rem,1fr)_minmax(8rem,1fr)]"
+    : "grid-cols-[minmax(7rem,1.7fr)_minmax(4.5rem,0.9fr)_minmax(3rem,0.4fr)_minmax(4.5rem,0.6fr)_minmax(4.5rem,0.7fr)_minmax(6rem,1fr)_minmax(8rem,1fr)]";
 }
 
 function RoomRow({
@@ -166,6 +167,14 @@ function RoomRow({
         }
       >
         {room.profile !== undefined && room.profile !== "" ? room.profile : "–"}
+      </span>
+      {/* The tag the room runs. The router reports the image and its tag on its own, so this
+          column shows the tag and the detail pane shows the whole reference. */}
+      <span
+        className="truncate text-muted-foreground"
+        title={room.image !== undefined && room.image !== "" ? room.image : ""}
+      >
+        {room.imageTag !== undefined && room.imageTag !== "" ? room.imageTag : "–"}
       </span>
       {/* What the room may use, from its Service: known while it is scaled to
           zero too, which is when the number matters most. */}

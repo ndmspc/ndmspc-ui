@@ -93,8 +93,22 @@ export default function NdmspcCombinationEditor({
   // deepest. It is the one that starts open, so the stack reads as a summary with the live step in
   // front. Which elements are open is the pane's business rather than each element's, since collapsing
   // them all is one action about all of them.
-  const pending = elements.findIndex((one) => one.nodeId === "");
-  const current = pending === -1 ? elements.length - 1 : pending;
+  /** The nodes a run has produced while this pane was up, so a session it just started counts as run. */
+  const [ran, setRan] = useState<Set<string>>(() => new Set());
+  // A session that has been started but has not run its first step is working on that first step: its
+  // root is in the tree already, yet nothing has happened in it, so the stack must not move on to the
+  // next step it *could* do. Its own arguments say so (the room marks a started session as not run) -
+  // and a run that has just succeeded says so at once, so the stack moves on the moment the step runs
+  // rather than when the tree comes back around.
+  const unrun =
+    path.length > 0 &&
+    !ran.has(path[0] ?? "") &&
+    roots.find((one) => one.id === path[0])?.params?.["pending"] === true;
+  // Such a session is only its first step: the steps after it are not offered until it has run, since
+  // there is nothing yet for them to work on.
+  const stack = unrun ? elements.slice(0, 1) : elements;
+  const pending = stack.findIndex((one) => one.nodeId === "");
+  const current = pending === -1 ? stack.length - 1 : pending;
   const [open, setOpen] = useState<Set<number>>(() => new Set([current]));
   /**
    * Whether the pane decides which steps are open: with it on, **only the step being worked on** is
@@ -204,7 +218,7 @@ export default function NdmspcCombinationEditor({
           </p>
         ) : (
           <div className="space-y-1">
-            {elements.map((element) => (
+            {stack.map((element) => (
               <NdmspcElement
                 // The fields are reseeded when the step being described changes, so a pick lands.
                 key={`${element.action}:${element.nodeId}`}
@@ -215,6 +229,7 @@ export default function NdmspcCombinationEditor({
                 onToggle={() => toggle(element.depth)}
                 readOnly={readOnly}
                 onSelect={onSelect}
+                onRan={(nodeId) => setRan((previous) => new Set(previous).add(nodeId))}
               />
             ))}
             {blocked.text !== "" ? <Notice {...blocked} /> : null}
@@ -265,6 +280,7 @@ function NdmspcElement({
   onToggle,
   readOnly,
   onSelect,
+  onRan,
 }: {
   session: NdmspcRoomSession;
   element: StackElement;
@@ -276,6 +292,8 @@ function NdmspcElement({
   onToggle: () => void;
   readOnly: boolean;
   onSelect: (path: string[]) => void;
+  /** Called with the node id a run produced, once it succeeded. */
+  onRan: (nodeId: string) => void;
 }) {
   const [values, setValues] = useState<Record<string, unknown>>(() => element.values);
   const [confirming, setConfirming] = useState(false);
@@ -306,7 +324,12 @@ function NdmspcElement({
           return;
         }
         const created = createdPathOf(payload);
-        if (created !== undefined) onSelect(created);
+        if (created !== undefined) {
+          // Say which node the run produced, so the pane can move on to the next step: for a session's
+          // first step that is the session itself, and what follows it exists only once this has run.
+          onRan(created[created.length - 1] ?? "");
+          onSelect(created);
+        }
       })
       .catch((reason: unknown) => setError(messageOf(reason)))
       .finally(() => setBusy(false));
@@ -443,28 +466,38 @@ function NdmspcElement({
               values={values}
               onChange={setValues}
               disabled={busy}
-              onAction={(action) => dispatchFieldAction(session, action, parentPath)}
+              onAction={(action) => {
+                // Say why when the room refuses a click - a folder that will not expand, an object that
+                // will not draw - on the step's own error line. Without it a refused click looks like a
+                // dead control, and the reason is only in the message log.
+                void dispatchFieldAction(session, action, parentPath)
+                  .then((payload: unknown) => setError(failureOf(payload)))
+                  .catch((reason: unknown) => setError(messageOf(reason)));
+              }}
             />
           )}
 
+          {/* A step that works through its own form has nothing to run: its tool says so, and the button
+              and its note stay out (a click in the form is what does the work). */}
           <div className="flex flex-wrap items-center gap-2">
-            <Button
-              type="button"
-              size="sm"
-              disabled={busy || element.tool === undefined}
-              onClick={run}
-              title={`Run ${element.action}`}
-            >
-              {busy ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <Play className="h-3.5 w-3.5" />
-              )}
-              Run
-            </Button>
-            <span className="text-[10px] text-muted-foreground">
-              Same arguments refresh this step; changed ones create a sibling.
-            </span>
+            {element.tool?.runButton === false ? null : (
+              <>
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={busy || element.tool === undefined}
+                  onClick={run}
+                  title={`Run ${element.action}`}
+                >
+                  {busy ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Play className="h-3.5 w-3.5" />
+                  )}
+                  Run
+                </Button>
+              </>
+            )}
           </div>
 
           {element.state === undefined ? null : (

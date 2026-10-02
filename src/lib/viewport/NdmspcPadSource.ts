@@ -98,7 +98,26 @@ export class NdmspcPadSource {
     const placements = placementsOf(payload, pad, this.defaultTab);
     if (placements.length === 0) return;
 
-    for (const placement of placements) this.placeInto(placement);
+    // One object in a pad is "show me this": a browser click draws a single object, and the pad has to
+    // switch to it — even when its tab is one that is already there, so clicking an object again brings
+    // it back up. Several objects in one pad (a map's layers) are one showing: only the **first** may
+    // move the pad, and only when it is a tab that was not there, so re-drawing the same layers never
+    // pulls the user off the tab they chose.
+    const perPad = new Map<string, number>();
+    for (const placement of placements) {
+      perPad.set(placement.padId, (perPad.get(placement.padId) ?? 0) + 1);
+    }
+
+    const taken = new Set<string>();
+    for (const placement of placements) {
+      const solo = (perPad.get(placement.padId) ?? 0) === 1;
+      const first = !taken.has(placement.padId);
+      taken.add(placement.padId);
+      const known = (this.layout.pads.find((one) => one.id === placement.padId)?.tabs ?? []).some(
+        (tab) => tab.id === placement.tabId,
+      );
+      this.placeInto(placement, solo || (first && !known));
+    }
     // In rotate mode the pads take turns: the one used hands over to the next selected pad.
     if (placements.some((placement) => placement.padId === pad)) this.handOver(pad);
     this.publish();
@@ -234,12 +253,16 @@ export class NdmspcPadSource {
   }
 
   private place(placement: Placement): void {
-    this.placeInto(placement);
+    this.placeInto(placement, true);
     this.publish();
   }
 
-  /** Fold one object in, without telling anyone yet (a payload may bring several). */
-  private placeInto(placement: Placement): void {
+  /**
+   * Fold one object in, without telling anyone yet (a payload may bring several). `reveal` is whether
+   * the pad follows it — decided by {@link handle}, which knows whether the payload put one object in
+   * the pad ("show me this", always shown) or several (a showing whose tab the user keeps).
+   */
+  private placeInto(placement: Placement, reveal: boolean): void {
     const { padId, tabId, tabLabel, object, mode } = placement;
     const pads = [...this.layout.pads];
     const index = pads.findIndex((pad) => pad.id === padId);
@@ -249,15 +272,17 @@ export class NdmspcPadSource {
         id: padId,
         title: padId,
         tabs: [{ id: tabId, label: tabLabel, objects: [object] }],
-        // What was just placed is what the pad shows, so a click that adds a tab switches to it.
-        activeTabId: tabId,
+        ...(reveal ? { activeTabId: tabId } : {}),
       });
     } else {
       const pad = pads[index];
+      const tabs = withTab(pad.tabs, tabId, tabLabel, object, mode);
+      // An appended tab has a fresh id and sits last; a replaced one is the tab the placement names.
+      const shown = reveal ? (mode === "append" ? tabs[tabs.length - 1]?.id : tabId) : undefined;
       pads[index] = {
         ...pad,
-        tabs: withTab(pad.tabs, tabId, tabLabel, object, mode),
-        activeTabId: tabId,
+        tabs,
+        ...(shown === undefined ? {} : { activeTabId: shown }),
       };
     }
 

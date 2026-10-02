@@ -11,6 +11,7 @@ import type {
   NdmspcCombinations,
   NdmspcHandlerContext,
   NdmspcMessageHandler,
+  NdmspcSessionRef,
   NdmspcWorkspace,
   NdmspcWsClientInfo,
   NdmspcWsFrame,
@@ -166,7 +167,92 @@ function workspaceOf(payload: Record<string, unknown>): NdmspcWorkspace | null {
 
   const group =
     schema !== null && typeof schema["group"] === "string" ? schema["group"] : undefined;
-  return { ...(group === undefined ? {} : { group }), properties };
+  const session =
+    schema !== null && typeof schema["session"] === "string" ? schema["session"] : undefined;
+  return {
+    ...(group === undefined ? {} : { group }),
+    ...(session === undefined ? {} : { session }),
+    properties,
+  };
+}
+
+/**
+ * Reads `payload.workspaces` — every group's schemas, kept apart — as the join frame carries it, or
+ * null when the frame does not.
+ *
+ * A group's schemas belong to that group, and two groups may publish the same short key (`open`): the
+ * flat `payload.workspace.schema` is one map labelled with a single group, so a client that used it
+ * would file every group's keys under that one - the browser taking the file the analysis tool had
+ * open for its own default.
+ */
+function workspacesOf(payload: Record<string, unknown>): Record<string, NdmspcWorkspace> | null {
+  const all = payload["workspaces"];
+  if (!isRecord(all)) return null;
+
+  const out: Record<string, NdmspcWorkspace> = {};
+  for (const [group, value] of Object.entries(all)) {
+    if (!isRecord(value)) continue;
+    const properties: Record<string, Record<string, unknown>> = {};
+    for (const [key, schema] of Object.entries(value)) {
+      if (isRecord(schema)) properties[key] = schema;
+    }
+    if (Object.keys(properties).length > 0) out[group] = { group, properties };
+  }
+  return Object.keys(out).length > 0 ? out : null;
+}
+
+/**
+ * Reads `payload.sessionWorkspaces` — every session's schemas, kept apart — as the join frame carries
+ * it, or null when the frame does not.
+ *
+ * A session is one open file and its steps. Two sessions of one tool both publish a short key
+ * (`open`), so a client that filed them together would open one session on the other's file - which
+ * is exactly what several live sessions are for.
+ */
+function sessionWorkspacesOf(
+  payload: Record<string, unknown>,
+): Record<string, NdmspcWorkspace> | null {
+  const all = payload["sessionWorkspaces"];
+  if (!isRecord(all)) return null;
+
+  const out: Record<string, NdmspcWorkspace> = {};
+  for (const [session, value] of Object.entries(all)) {
+    if (!isRecord(value)) continue;
+    const properties: Record<string, Record<string, unknown>> = {};
+    for (const [key, schema] of Object.entries(value)) {
+      if (isRecord(schema)) properties[key] = schema;
+    }
+    if (Object.keys(properties).length > 0) out[session] = { session, properties };
+  }
+  return Object.keys(out).length > 0 ? out : null;
+}
+
+/** The room's active session and its session list, as a frame reports them. */
+function sessionsOf(payload: Record<string, unknown>): {
+  activeSession?: string;
+  sessions?: NdmspcSessionRef[];
+} {
+  const active = payload["session"];
+  const list = payload["sessions"];
+  // A drawing names the session it drew *in* for the client's routing, not the room's choice — the
+  // same rule the group follows — so adopting it would yank every client onto the drawing session.
+  const drawing = payload["pad"] !== undefined;
+  return {
+    ...(typeof active === "string" && active !== "" && !drawing ? { activeSession: active } : {}),
+    ...(Array.isArray(list)
+      ? {
+          sessions: list
+            .filter(isRecord)
+            .map((one) => ({
+              id: typeof one["id"] === "string" ? one["id"] : "",
+              group: typeof one["group"] === "string" ? one["group"] : "",
+              label: typeof one["label"] === "string" ? one["label"] : "",
+              hash: typeof one["hash"] === "string" ? one["hash"] : "",
+            }))
+            .filter((one) => one.id !== ""),
+        }
+      : {}),
+  };
 }
 
 /**
@@ -175,26 +261,77 @@ function workspaceOf(payload: Record<string, unknown>): NdmspcWorkspace | null {
  */
 const ngntHandler: NdmspcMessageHandler = {
   name: "message",
-  match: matchesEvent("message"),
+  // A live draw arrives as `message`; the state a client is sent when it joins arrives as `ngnt`
+  // (see NHttpServer::SessionState). Both carry the same shape, so both are read here — without the
+  // second a client that joins an existing room would show an empty tree and empty pads.
+  match: (frame) => frame.event === "message" || frame.event === "ngnt",
   handle: (frame, ctx: NdmspcHandlerContext) => {
     const payload = payloadOf(frame);
     const combinations = combinationsOf(payload);
     const workspace = workspaceOf(payload);
-    if (combinations === null && workspace === null) return;
+    const perGroup = workspacesOf(payload);
+    const perSession = sessionWorkspacesOf(payload);
+    // The room's active session and its session list - the `session` action's broadcast carries both.
+    const active = sessionsOf(payload);
+    // The room's tool group, read before the "nothing to do" test because the `group` action's
+    // broadcast carries neither a tree nor a workspace. A frame that draws (`pad`) names the group it
+    // drew *in* for the viewport's routing, not the room's choice — reading that as a choice would let
+    // a replayed draw (a room waking) yank every client onto the group that drew.
+    const roomGroup =
+      payload["pad"] === undefined && typeof payload["group"] === "string" ? payload["group"] : "";
+    if (
+      combinations === null &&
+      workspace === null &&
+      perGroup === null &&
+      perSession === null &&
+      roomGroup === "" &&
+      active.activeSession === undefined &&
+      active.sessions === undefined
+    ) {
+      return;
+    }
 
     // A frame may carry only some of the actions' schemas, so a workspace is merged into what is
-    // already known rather than replacing it.
-    const merged =
-      workspace === null
-        ? undefined
-        : {
-            ...workspace,
-            properties: { ...(ctx.state.workspace?.properties ?? {}), ...workspace.properties },
-          };
+    // already known for **its group** rather than replacing it. Groups are kept apart because two of
+    // them can publish the same short key (`ngnt/open`, `browser/open`): one shared map would hand a
+    // group the other's live default, so the browser would open on the file ngnt had opened.
+    let workspaces: Record<string, NdmspcWorkspace> | undefined;
+    if (perGroup !== null || perSession !== null) {
+      // The join frame carries every group's and every session's schemas, kept apart by the server
+      // (see SessionState). It replaces the flat `workspace.schema`, whose one label would file every
+      // group's - and every session's - keys under whichever wrote last.
+      workspaces = { ...ctx.state.workspaces };
+      for (const [group, entry] of Object.entries(perGroup ?? {})) {
+        workspaces[group] = {
+          ...entry,
+          properties: { ...(workspaces[group]?.properties ?? {}), ...entry.properties },
+        };
+      }
+      for (const [session, entry] of Object.entries(perSession ?? {})) {
+        workspaces[session] = {
+          ...entry,
+          properties: { ...(workspaces[session]?.properties ?? {}), ...entry.properties },
+        };
+      }
+    } else if (workspace !== null) {
+      // Keyed by the session it belongs to when the frame names one - two sessions of a tool publish
+      // the same short key (`open`), and each must keep its own - else by its group.
+      const key = workspace.session ?? workspace.group ?? "";
+      const known = ctx.state.workspaces[key];
+      workspaces = {
+        ...ctx.state.workspaces,
+        [key]: {
+          ...workspace,
+          properties: { ...(known?.properties ?? {}), ...workspace.properties },
+        },
+      };
+    }
 
     ctx.patch({
       ...(combinations === null ? {} : { combinations }),
-      ...(merged === undefined ? {} : { workspace: merged }),
+      ...(workspaces === undefined ? {} : { workspaces }),
+      ...(roomGroup === "" ? {} : { group: roomGroup }),
+      ...active,
     });
   },
 };

@@ -148,6 +148,13 @@ export interface NdmspcRoomInfo {
   resources?: NdmspcRoomResources;
   /** The pod profile the room was created at; absent for a deployment that offers none. */
   profile?: string;
+  /**
+   * The image the room runs, tag included (e.g. `registry.gitlab.com/ndmspc/ndmspc/base:v1.4.0-rc12`).
+   * Absent for a room the router has not reported one for (e.g. still being created).
+   */
+  image?: string;
+  /** That image's tag on its own (e.g. `v1.4.0-rc12`), which the table's image column shows. */
+  imageTag?: string;
   /** Why its container last died; absent for a room that has never died. */
   lastError?: NdmspcRoomLastError;
   /**
@@ -274,6 +281,10 @@ export interface NdmspcRoomStatus {
   resources?: NdmspcRoomResources;
   /** The pod profile the room was created at (see {@link NdmspcRoomProfile}). */
   profile?: string;
+  /** The image the room runs, tag included (see {@link NdmspcRoomInfo.image}). */
+  image?: string;
+  /** That image's tag on its own (see {@link NdmspcRoomInfo.imageTag}). */
+  imageTag?: string;
   /** Why its container last died (see {@link NdmspcRoomLastError}). */
   lastError?: NdmspcRoomLastError;
   /** Who the room belongs to, when the router knows (see {@link NdmspcRoomInfo.owner}). */

@@ -81,6 +81,8 @@ export interface NdmspcCombinations {
 export interface NdmspcWorkspace {
   /** The group the workspace's actions belong to (e.g. `ngnt`). */
   group?: string;
+  /** The session the schemas belong to: one open file and the steps under it (`i1`, `i2`, …). */
+  session?: string;
   /** One schema per action, keyed by its short name. */
   properties: Record<string, Record<string, unknown>>;
 }
@@ -125,6 +127,21 @@ export interface NdmspcLogEntry {
   text: string;
 }
 
+/**
+ * One of a room's sessions: the combination a tool opened, i.e. one open file and the steps under it.
+ * A room can hold several at once - several browsers, several analyses - and shares one active one.
+ */
+export interface NdmspcSessionRef {
+  /** The session's id (the root node of its combination), e.g. `i1`. */
+  id: string;
+  /** The tool group it belongs to (`ngnt`, `browser`, …). */
+  group: string;
+  /** What it is, for a picker: the file it opened. */
+  label: string;
+  /** The id it is identified by, apart from the name it is called — a short hash. */
+  hash: string;
+}
+
 /** Immutable snapshot returned by {@link NdmspcWsClient.getState}. */
 export interface NdmspcWsState {
   /** Connection lifecycle. */
@@ -149,8 +166,28 @@ export interface NdmspcWsState {
   clientHistory: NdmspcClientSample[];
   /** The session's combination tree, from `ngnt` payloads (null until reported). */
   combinations: NdmspcCombinations | null;
-  /** The workspace schema (the live form defaults), from `ngnt` payloads (null until reported). */
-  workspace: NdmspcWorkspace | null;
+  /**
+   * The workspace schema (the live form defaults), from `ngnt` payloads, **per tool group**.
+   *
+   * Kept per group rather than merged into one: two groups can publish a step under the same short
+   * name (`ngnt/open`, `browser/open`), so one map would hand a group the other's live default — the
+   * browser would open on the file ngnt had opened. A view reads only its own group's entry. A frame
+   * that names no group lands under `""`.
+   */
+  workspaces: Record<string, NdmspcWorkspace>;
+  /**
+   * The tool group the room is looking at, as the server holds it ("" until it has said). One room is
+   * one session, so the group is shared: changing it is told to the server (the `group` action) and
+   * every client — including one that joins later — is answered the same group.
+   */
+  group: string;
+  /**
+   * The room's active session - the open file it shares - as the server holds it ("" until it has
+   * said). Every client follows it: PATCHing the `session` action sets it for all of them.
+   */
+  activeSession: string;
+  /** The room's sessions, one per open file, each with its group and label for a picker. */
+  sessions: NdmspcSessionRef[];
   /** This client's `wsId`, from `welcome`. */
   selfId: number | null;
   /** Server start time (epoch ms), when reported. */

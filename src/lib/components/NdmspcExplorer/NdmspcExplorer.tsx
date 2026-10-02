@@ -16,10 +16,10 @@
  * combination tree.
  */
 import { Maximize2, Minimize2 } from "lucide-react";
-import { useSyncExternalStore, useState } from "react";
+import { useEffect, useSyncExternalStore, useState } from "react";
 import type { ReactNode } from "react";
 
-import { shownGroupOf } from "../../explorer/group";
+import { groupOfAction, shownGroupOf } from "../../explorer/group";
 import type { NdmspcRoomSession } from "../../room/NdmspcRoomSession";
 import { groupTools } from "../../tools";
 import { cn } from "../../utils";
@@ -27,6 +27,9 @@ import NdmspcPadView from "../NdmspcPadView";
 import { Button } from "../ui/button";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "../ui/resizable";
 import NdmspcCombinationEditor from "./NdmspcCombinationEditor";
+
+/** What counts as a narrow screen: two panes side by side do not fit, so the Explorer stacks them. */
+const NARROW_QUERY = "(max-width: 768px)";
 
 export interface NdmspcExplorerProps {
   /** The room session whose `ngnt` frames carry the combination tree. */
@@ -62,18 +65,25 @@ export default function NdmspcExplorer({
   className,
 }: NdmspcExplorerProps) {
   const state = useSyncExternalStore(session.subscribe, session.getState, session.getState);
-  /** What the user picked, or `null` while they have picked nothing yet. */
-  const [picked, setPicked] = useState<string[] | null>(null);
   /** Whether the pads have the view to themselves, the pane beside them hidden. */
   const [focusPads, setFocusPads] = useState(false);
-
-  const roots = state.combinations?.roots ?? [];
-  // Until something is picked, the pane describes the room rather than an empty step: the combination
-  // the room has active, else the first it holds. Connecting to a room that already has work in it —
-  // its session restored, say — then shows that work instead of "not created yet".
-  const active = state.combinations?.active ?? [];
-  const seed = active.length > 0 ? active : roots.length > 0 ? [roots[0].id] : [];
-  const path = picked ?? seed;
+  /** Whether the screen is too narrow for the two panes to sit side by side (see the layout below). */
+  const [narrow, setNarrow] = useState(
+    () => typeof window !== "undefined" && window.matchMedia(NARROW_QUERY).matches,
+  );
+  useEffect(() => {
+    const media = window.matchMedia(NARROW_QUERY);
+    const onChange = () => setNarrow(media.matches);
+    media.addEventListener("change", onChange);
+    return () => media.removeEventListener("change", onChange);
+  }, []);
+  /**
+   * What the user picked in each session. Kept per session so a session's pick is that session's
+   * business: switching sessions shows the other session's own step rather than the one that was
+   * selected before - and a session that has just been started has nothing picked, so the Inspector
+   * lands on its first step.
+   */
+  const [pickedBySession, setPickedBySession] = useState<Record<string, string[]>>({});
 
   // Actions are grouped the way the tools view groups them, and one group is shown at a time: the
   // caller's choice, else the first group the room declares. One rule, in the helper, so the pane's
@@ -82,6 +92,108 @@ export default function NdmspcExplorer({
   const activeGroup = shownGroupOf(groups, { explicit: group });
   const scoped =
     groups.find((one) => one.name === activeGroup)?.tools.map((entry) => entry.tool) ?? [];
+
+  // Only this group's combinations: the room's tree holds every group's, and a step this group's tools
+  // cannot describe is not one to show here.
+  const roots = (state.combinations?.roots ?? []).filter(
+    (one) => groupOfAction(one.action) === activeGroup,
+  );
+  // Until something is picked, the pane describes this group's work: the combination the room has
+  // active, but only while it is this group's — the room's active path is one path, so a group that
+  // did not make it starts on its own first combination. Connecting to a room that already has work in
+  // it then shows that work instead of "not created yet", without handing a group the other's file.
+  const active = state.combinations?.active ?? [];
+  const activeHere = active.length > 0 && roots.some((one) => one.id === active[0]);
+  const seed = activeHere ? active : roots.length > 0 ? [roots[0].id] : [];
+  // The session the pane shows: the room's active session while it belongs to this group, else the
+  // group's first root. Its defaults are its own - two sessions of one tool publish the same short
+  // key (`open`), so reading the group's would open one on the other's file.
+  const shownSession =
+    state.sessions.find((one) => one.id === state.activeSession && one.group === activeGroup)?.id ??
+    roots[0]?.id ??
+    "";
+  const picked = pickedBySession[shownSession] ?? null;
+  const path = picked ?? seed;
+  const setPicked = (next: string[]) =>
+    setPickedBySession((previous) => ({ ...previous, [shownSession]: next }));
+
+  const combinationPane = (
+    <NdmspcCombinationEditor
+      session={session}
+      title={title}
+      tools={scoped}
+      group={activeGroup}
+      toolsLoading={state.toolsLoading}
+      toolsError={state.toolsError}
+      toolsHint={state.toolsHint}
+      workspace={state.workspaces[shownSession] ?? state.workspaces[activeGroup] ?? null}
+      readOnly={readOnly}
+      roots={roots}
+      path={path}
+      onSelect={setPicked}
+    />
+  );
+
+  // The drawing the rest of the view is about: the same panel a room shows on its own, fed by the same
+  // session, so a Run is visible where it was started.
+  const padsPane = (
+    <div className="flex h-full min-h-0 flex-col">
+      {/* The pane's name and its focus button are the pads' *toolbar's* own leading, so there is one row
+          rather than two. A narrow screen folds that toolbar away and shows the leading itself (see the
+          pads view), and the empty view has no toolbar, so it leads with it too. */}
+      <NdmspcPadView
+        leading={
+          <span className="text-[10px] tracking-wide text-muted-foreground uppercase">Pads</span>
+        }
+        trailing={
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            onClick={() => setFocusPads((current) => !current)}
+            title={focusPads ? "Show the combination again" : "Show the pads full screen"}
+            aria-label={focusPads ? "Show the combination again" : "Show the pads full screen"}
+            aria-pressed={focusPads}
+          >
+            {focusPads ? (
+              <Minimize2 className="h-3.5 w-3.5" />
+            ) : (
+              <Maximize2 className="h-3.5 w-3.5" />
+            )}
+          </Button>
+        }
+        session={session}
+        group={activeGroup}
+        {...(shownSession === "" ? {} : { sessionId: shownSession })}
+        {...(narrow ? { vertical: true } : {})}
+        // The grid is remembered per session too, so one session's arrangement is not handed to another
+        // (two browsers each keep their own rows, columns and pad in hand).
+        {...(storageKey === undefined
+          ? {}
+          : {
+              storageKey: `${storageKey}.${activeGroup}${shownSession === "" ? "" : `.${shownSession}`}`,
+            })}
+        empty={padsEmpty}
+        className="min-h-0 flex-1"
+      />
+    </div>
+  );
+
+  // A narrow screen has no room for two panes side by side, so they stack: the combination above, the
+  // pads below, each taking half of what there is. Focusing the pads still gives them everything, which
+  // is the way to work a drawing on a phone.
+  if (narrow) {
+    return (
+      <div className={cn("flex min-h-0 flex-1 flex-col", className)}>
+        {focusPads ? null : (
+          <div className="flex min-h-0 flex-1 flex-col overflow-auto border-b border-border">
+            {combinationPane}
+          </div>
+        )}
+        <div className="flex min-h-0 flex-1 flex-col">{padsPane}</div>
+      </div>
+    );
+  }
 
   return (
     <ResizablePanelGroup className={cn("min-h-0 flex-1", className)}>
@@ -95,62 +207,19 @@ export default function NdmspcExplorer({
               usually about — and can be dragged wider when a step needs the room. Sizes here are
               proportions, so the two panes' defaults must add up to 100 for the split to be what it says. */}
           <ResizablePanel id="combination" defaultSize="25%" minSize="20%" className="min-h-0">
-            <NdmspcCombinationEditor
-              session={session}
-              title={title}
-              tools={scoped}
-              group={activeGroup}
-              toolsLoading={state.toolsLoading}
-              toolsError={state.toolsError}
-              toolsHint={state.toolsHint}
-              workspace={state.workspace}
-              readOnly={readOnly}
-              roots={roots}
-              path={path}
-              onSelect={setPicked}
-            />
+            {combinationPane}
           </ResizablePanel>
           <ResizableHandle withHandle />
         </>
       )}
 
-      {/* The drawing the rest of the view is about: the same panel a room shows on its own, fed by the
-          same session, so a Run is visible where it was started. */}
       <ResizablePanel
         id="pads"
         defaultSize={focusPads ? "100%" : "75%"}
         minSize="25%"
         className="min-h-0"
       >
-        <div className="flex h-full min-h-0 flex-col">
-          {/* The pane's own header, so the toggle stays reachable whatever the pads are showing — an
-              empty viewport draws no toolbar of its own, and the way back must not disappear. */}
-          <div className="flex shrink-0 items-center gap-1.5 border-b border-border px-3 py-2 text-[11px] tracking-wide text-muted-foreground uppercase">
-            Pads
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              className="ml-auto"
-              onClick={() => setFocusPads((current) => !current)}
-              title={focusPads ? "Show the combination again" : "Show the pads full screen"}
-              aria-label={focusPads ? "Show the combination again" : "Show the pads full screen"}
-              aria-pressed={focusPads}
-            >
-              {focusPads ? (
-                <Minimize2 className="h-3.5 w-3.5" />
-              ) : (
-                <Maximize2 className="h-3.5 w-3.5" />
-              )}
-            </Button>
-          </div>
-          <NdmspcPadView
-            session={session}
-            storageKey={storageKey}
-            empty={padsEmpty}
-            className="min-h-0 flex-1"
-          />
-        </div>
+        {padsPane}
       </ResizablePanel>
     </ResizablePanelGroup>
   );

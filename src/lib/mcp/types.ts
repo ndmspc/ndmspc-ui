@@ -21,6 +21,12 @@ export interface NdmspcMcpTool {
    * call whose prerequisite has not run, and lists the tools in this order.
    */
   dependsOn?: string[];
+  /**
+   * Whether the step is run with a Run button; `false` for a tool that works through its own form
+   * instead (`_meta["ndmspc.io/run"]: false`, e.g. `browse`, whose tree draws an object on a click).
+   * Absent means run, which is what almost every step is.
+   */
+  runButton?: boolean;
 }
 
 /** Result of `tools/call`: the handler's `payload` envelope (failures throw). */
