@@ -159,6 +159,10 @@ export default function RoomDetail({
         <Field name="resource" value={room.name} />
         {showOwner ? <Field name="owner" value={room.owner ? room.owner : "–"} /> : null}
         <Field name="revision" value={room.revision || "–"} />
+        {/* The image it runs, tag included: the table shows only the tag. */}
+        {room.image !== undefined && room.image !== "" ? (
+          <Field name="image" value={room.image} />
+        ) : null}
         <Field name="state" value={words.label} />
         {words.tone === "busy" ? <Field name="phase" value={room.phase || "service"} /> : null}
         <Field name="pods" value={pods} />

@@ -376,8 +376,11 @@ export class NdmspcWsClient {
     this.logEntry("error", "error", "websocket error");
     const phase = this.snapshot.phase;
     if (phase === "ready" || phase === "idle" || phase === "auth_error") return;
-    this.setPhase("auth_error", {
-      error: { code: "unknown", message: "WebSocket error.", retryable: false },
+    // A socket that cannot be reached is not an authentication problem, and saying it was one left the
+    // room on a sign-in it could not use. It is recorded as what it is, and the phase is left for
+    // `onClose` to settle - which is also what lets the reconnect happen.
+    this.setState({
+      error: { code: "connection_failed", message: "WebSocket error.", retryable: true },
     });
   }
 
@@ -554,9 +557,12 @@ export class NdmspcWsClient {
 
   private fail(event: string, message: string): void {
     this.logEntry("error", event, message);
-    this.setPhase("auth_error", {
-      error: { code: "unknown", message, retryable: true },
+    // The same for a connection that never got as far as a socket - a bad URL, say. Nothing will fire a
+    // close for it, so the phase is settled here and the retry asked for here.
+    this.setPhase("idle", {
+      error: { code: "connection_failed", message, retryable: true },
     });
+    if (this.wanted) this.scheduleReconnect();
   }
 
   private appendLog = (entry: NdmspcLogEntry): void => {
@@ -594,7 +600,10 @@ const INITIAL_STATE: NdmspcWsState = {
   clientList: [],
   clientHistory: [],
   combinations: null,
-  workspace: null,
+  workspaces: {},
+  group: "",
+  activeSession: "",
+  sessions: [],
   selfId: null,
   serverStartedAt: null,
   error: null,

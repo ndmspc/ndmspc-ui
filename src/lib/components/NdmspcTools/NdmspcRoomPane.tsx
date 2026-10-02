@@ -10,14 +10,18 @@
  * while the tools panel is mounted on demand (it fetches its list when it appears).
  */
 import type { ReactNode } from "react";
-import { useSyncExternalStore, useState } from "react";
+import { useEffect, useRef, useSyncExternalStore, useState } from "react";
+
+import { Maximize2, Minimize2, Pencil, Trash2 } from "lucide-react";
 
 import type { NdmspcRoomSession } from "../../room/NdmspcRoomSession";
 import type { NdmspcToolsView } from "../../tools";
 import { groupTools } from "../../tools";
 import { cn } from "../../utils";
 import NdmspcExplorer from "../NdmspcExplorer";
+import { Button } from "../ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select";
+import NdmspcSessionDialog from "./NdmspcSessionDialog";
 import { NdmspcGroupTools, NdmspcMcpTools } from ".";
 
 export interface NdmspcRoomPaneProps {
@@ -33,6 +37,14 @@ export interface NdmspcRoomPaneProps {
   group?: string;
   /** Called with the chosen group's name, by whichever view changed it. */
   onGroupChange?: (name: string) => void;
+  /** Called with a session id when the room's active session (open file) is changed. */
+  onSessionChange?: (id: string) => void;
+  /** Called with a session id and a new name when the active session is renamed. */
+  onSessionRename?: (id: string, name: string) => void;
+  /** Called with a tool group and a name when the room should start a fresh session for it. */
+  onSessionNew?: (group: string, name: string) => void;
+  /** Called with a session and the action it started with when the room should delete it. */
+  onSessionDelete?: (id: string, action: string) => void;
   /** Where the pads pane remembers its grid. */
   storageKey?: string;
   /** What the pads pane says when it has nothing to show. */
@@ -51,6 +63,10 @@ export default function NdmspcRoomPane({
   readOnly = false,
   group,
   onGroupChange,
+  onSessionChange,
+  onSessionRename,
+  onSessionNew,
+  onSessionDelete,
   storageKey,
   padsEmpty,
   toolsLabel = "Tools",
@@ -65,9 +81,64 @@ export default function NdmspcRoomPane({
   // The group is the room's own choice; until one is made the first group is shown, so the picker and
   // the view always name the same thing and neither moves on its own.
   const selected = group === undefined || group === "" ? (groups[0]?.name ?? "") : group;
+  // The sessions the shown group has: a room can hold several browsers or analyses at once, and shares
+  // one active session.
+  const sessions = state.sessions.filter((one) => one.group === selected);
+  // The session the room is on, while it belongs to the group being shown: the room has one active
+  // session, and it may be another group's.
+  const activeSessionId = sessions.some((one) => one.id === state.activeSession)
+    ? state.activeSession
+    : "";
+  // What the room calls the session it is on, and the name a new one would be given: the room, and
+  // which of its sessions this would be (the same name the server would derive, so confirming is a
+  // no-op and typing replaces it).
+  const activeName = sessions.find((one) => one.id === activeSessionId)?.label ?? "";
+  const activeHash = sessions.find((one) => one.id === activeSessionId)?.hash ?? "";
+  // The action a session was started with: deleting it is deleting that step, which is how its file and
+  // everything under it are closed (the tool's own DELETE does that).
+  const activeAction =
+    state.combinations?.roots.find((one) => one.id === activeSessionId)?.action ?? "";
+  const nextName = `${selected} ${sessions.length + 1}`;
+  // Naming is one dialog in two modes: starting a session, or editing the name of the one the room is
+  // on.
+  const [naming, setNaming] = useState<"new" | "rename" | null>(null);
+  /** Deleting from the bar asks first, in the bar: it takes the session and everything done in it. */
+  const [deleting, setDeleting] = useState(false);
+  /** Whether the room's work has the window to itself, the room's own chrome put away. */
+  const [fullscreen, setFullscreen] = useState(false);
+  // Escape leaves it, the way it leaves anything else that takes the screen; the listener is only there
+  // while it is up.
+  useEffect(() => {
+    if (!fullscreen) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setFullscreen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [fullscreen]);
+
+  // A group always has a session: the first one is started for it as soon as the room is ready, named by
+  // the room ("browser 1"), rather than left to a control somebody has to find. Once per group while
+  // this view lives - the room keeps it, so a client that joins later finds it already there.
+  const started = useRef<Set<string>>(new Set());
+  const ready = state.phase === "ready";
+  useEffect(() => {
+    if (!ready || selected === "" || sessions.length > 0) return;
+    if (onSessionNew === undefined || started.current.has(selected)) return;
+    started.current.add(selected);
+    onSessionNew(selected, "");
+  }, [ready, selected, sessions.length, onSessionNew]);
 
   return (
-    <div className={cn("flex min-h-0 flex-1 flex-col", className)}>
+    <div
+      className={cn(
+        "flex min-h-0 flex-1 flex-col",
+        // Full screen is this row and everything under it, filling the window over the room's own chrome
+        // - the same gesture as giving the pads the view.
+        fullscreen && "fixed inset-0 z-50 bg-background p-2",
+        className,
+      )}
+    >
       {/* The room's own view choice, as a select for now — where it belongs once the pane has a layout
           of its own is a decision for later. */}
       <div className="flex shrink-0 items-center gap-2 border-b border-border px-2 py-1">
@@ -122,7 +193,165 @@ export default function NdmspcRoomPane({
             </Select>
           </>
         ) : null}
+
+        {/* Which session of that group the room is on: several can be live at once (several browsers,
+            several analyses) and the room shares one, so this is told to the server and every client
+            follows it. Always on the bar — with a single session there is nothing to choose, but the
+            name is what says which session is in front of you. */}
+        {onSessionChange !== undefined && selected !== "" ? (
+          <>
+            <span className="text-[10px] tracking-wide text-muted-foreground uppercase">
+              Session
+            </span>
+            {/* Nothing to pick yet: the session is being started for the room, and this is the name it
+                carries - the room names it, nobody has to. */}
+            {sessions.length === 0 ? (
+              <span className="px-2 text-[10px] text-muted-foreground">{nextName}</span>
+            ) : (
+              <>
+                <Select
+                  items={Object.fromEntries(sessions.map((one) => [one.id, one.label || one.id]))}
+                  value={activeSessionId}
+                  onValueChange={(next: string | null) => {
+                    if (next !== null) onSessionChange(next);
+                  }}
+                >
+                  <SelectTrigger className="h-7 w-36 rounded-sm border-none bg-muted/30 px-2 text-[10px]">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {sessions.map((one) => (
+                      <SelectItem
+                        key={one.id}
+                        value={one.id}
+                        label={one.label || one.id}
+                        className="text-[10px]"
+                      >
+                        {one.label || one.id}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+
+                {/* What the room calls it: set in the dialog, never typed straight into the bar — a
+                    rename is a deliberate act, and there is one place it happens. */}
+                {onSessionRename !== undefined && activeSessionId !== "" ? (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    onClick={() => setNaming("rename")}
+                    title={`Edit this session (${activeName})`}
+                    aria-label="Edit session"
+                    className="h-7 w-7 rounded-sm"
+                  >
+                    <Pencil className="h-3.5 w-3.5" />
+                  </Button>
+                ) : null}
+
+                {/* And the session itself can go, next to the pencil: asked once here rather than only
+                    inside the dialog, so it is not a hunt. */}
+                {onSessionDelete !== undefined && activeAction !== "" && activeSessionId !== "" ? (
+                  deleting ? (
+                    <>
+                      <span className="text-[10px] text-muted-foreground">
+                        Delete &ldquo;{activeName}&rdquo;?
+                      </span>
+                      <Button
+                        type="button"
+                        variant="destructive"
+                        onClick={() => {
+                          onSessionDelete(activeSessionId, activeAction);
+                          setDeleting(false);
+                        }}
+                        className="h-7 rounded-sm px-2 text-[10px]"
+                      >
+                        Delete
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        onClick={() => setDeleting(false)}
+                        className="h-7 rounded-sm px-2 text-[10px]"
+                      >
+                        Keep
+                      </Button>
+                    </>
+                  ) : (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      onClick={() => setDeleting(true)}
+                      title={`Delete this session (${activeName})`}
+                      aria-label="Delete session"
+                      className="h-7 w-7 rounded-sm text-destructive hover:text-destructive"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </Button>
+                  )
+                ) : null}
+              </>
+            )}
+          </>
+        ) : null}
+
+        {/* Another session of the shown group, once it has one: the room makes it, names it and everyone
+            follows. Its first step is ready with the tool's defaults, and running it fills this session
+            rather than starting another — so the same file in two sessions stays two sessions. */}
+        {onSessionNew !== undefined && selected !== "" && sessions.length > 0 ? (
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => setNaming("new")}
+            title={`Start a new ${selected} session`}
+            className="h-7 rounded-sm px-2 text-[10px]"
+          >
+            + New
+          </Button>
+        ) : null}
+
+        {/* This row is the top of the room's work, so it is where the room's work takes the screen. */}
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          onClick={() => setFullscreen((on) => !on)}
+          title={fullscreen ? "Leave full screen (Esc)" : "Full screen"}
+          aria-label={fullscreen ? "Leave full screen" : "Full screen"}
+          className="ml-auto h-7 w-7 rounded-sm"
+        >
+          {fullscreen ? (
+            <Minimize2 className="h-3.5 w-3.5" />
+          ) : (
+            <Maximize2 className="h-3.5 w-3.5" />
+          )}
+        </Button>
       </div>
+
+      {naming === "rename" && activeSessionId !== "" && onSessionRename !== undefined ? (
+        <NdmspcSessionDialog
+          mode="rename"
+          group={selected}
+          name={activeName}
+          hash={activeHash}
+          onClose={() => setNaming(null)}
+          onSubmit={(name) => onSessionRename(activeSessionId, name)}
+          {...(onSessionDelete === undefined || activeAction === ""
+            ? {}
+            : { onDelete: () => onSessionDelete(activeSessionId, activeAction) })}
+        />
+      ) : null}
+
+      {naming === "new" && onSessionNew !== undefined ? (
+        <NdmspcSessionDialog
+          mode="new"
+          group={selected}
+          name={nextName}
+          onClose={() => setNaming(null)}
+          onSubmit={(name) => onSessionNew(selected, name)}
+        />
+      ) : null}
 
       {view === "explorer" ? null : toolsView === "group" ? (
         <NdmspcGroupTools

@@ -34,6 +34,7 @@ import {
 } from "lucide-react";
 import { useMemo, useState } from "react";
 
+import { toolNameOf } from "../../explorer/actions";
 import { useNdmspcRoom } from "../../react/useNdmspcRoom";
 import { useOptionalNdmspcAuth } from "../../react/useOptionalNdmspcAuth";
 import { roomIdOf, roomRouterBaseOf } from "../../room";
@@ -191,11 +192,9 @@ export default function NdmspcRoom({
    * under. It sits after `roomId` because the key is built from it.
    */
   const groupKey = roomId === "" ? "" : `ndmspc.group.${roomId}`;
-  const [group, setGroup] = useState<string>(() => readStored(groupKey));
-  const changeGroup = (name: string) => {
-    setGroup(name);
-    writeStored(groupKey, name);
-  };
+  // The last group this browser picked. The room's own (the server's) wins once it is known, so a
+  // switch is shared; this stands in before that, and where there is no room id to file one under.
+  const [storedGroup, setStoredGroup] = useState<string>(() => readStored(groupKey));
   /** The base its `/api` sits under — what the router is asked *about* the room through. */
   const routerBase = useMemo(() => roomRouterBaseOf(activeUrl), [activeUrl]);
   /**
@@ -221,6 +220,43 @@ export default function NdmspcRoom({
   });
 
   const { connected, messages } = room$;
+
+  /**
+   * The tool group the room is looking at. The server's wins, so a switch is shared: the client tells
+   * the server (the `group` action), which broadcasts it, and every view — including one that joins
+   * later — is shown the same pipeline. The last group this browser picked stands in before the server
+   * has said, and where there is no room id to file one under.
+   */
+  const group = room$.group !== "" ? room$.group : storedGroup;
+  const changeGroup = (name: string) => {
+    setStoredGroup(name);
+    writeStored(groupKey, name);
+    // Tell the room, so the others follow rather than staying on the group they had.
+    void room$.invoke("group", { method: "PATCH", group: name }).catch(() => {});
+  };
+  const changeSession = (id: string) => {
+    // The server holds it, so every client - including one that joins later - follows the same
+    // session, and the combination tree's active path moves with it (the `session` action broadcasts
+    // both).
+    void room$.invoke("session", { method: "PATCH", session: id }).catch(() => {});
+  };
+  const renameSession = (id: string, name: string) => {
+    // The name is the room's too, so everyone reads the same one. It is only what the session is
+    // called - its file, objects, defaults and pads are untouched, and it survives a re-open.
+    void room$.invoke("session", { method: "PATCH", session: id, name }).catch(() => {});
+  };
+  const deleteSession = (id: string, action: string) => {
+    // Deleting a session is deleting its first step: the tool's own DELETE closes what the session holds
+    // - its file, its objects - and the room drops the node, exactly as deleting that step from the tree
+    // does. One way for a session to go away, and the room follows (the broadcast carries the sessions).
+    void room$.invoke(toolNameOf(action), { method: "DELETE", path: [id] }).catch(() => {});
+  };
+  const newSession = (group: string, name: string) => {
+    // A fresh session for that group: the room starts it - its first step ready with the tool's own
+    // defaults - and names it, and it becomes the session everyone is on. Its first step then fills it,
+    // so the same file in two sessions stays two.
+    void room$.invoke("session", { method: "PATCH", new: true, group, name }).catch(() => {});
+  };
 
   // A live connection, or one being established: the toolbar shows `Disconnect`
   // and the URL field is locked, so it can only be changed once disconnected.
@@ -420,6 +456,10 @@ export default function NdmspcRoom({
           readOnly={readOnly}
           {...(group === "" ? {} : { group })}
           onGroupChange={changeGroup}
+          onSessionChange={changeSession}
+          onSessionRename={renameSession}
+          onSessionNew={newSession}
+          onSessionDelete={deleteSession}
           storageKey={roomId === "" ? undefined : `ndmspc.pads.${roomId}`}
           padsEmpty={
             <div className="flex flex-col items-center gap-1">

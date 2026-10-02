@@ -46,6 +46,15 @@ export interface NdmspcPadLayoutPatch {
 export interface NdmspcViewportProps {
   /** The pads to show, and the shape of the grid they sit in. */
   layout: NdmspcPadLayout;
+  /**
+   * Whether the pads are stacked, one to a row (a narrow screen). The grid then keeps each pad a usable
+   * height and scrolls, rather than squeezing every row into the little there is.
+   */
+  vertical?: boolean;
+  /** What the grid's toolbar leads with — the pane's own name, say. */
+  leading?: ReactNode;
+  /** What it ends with, beside Clear all — the pane's focus button, say. */
+  trailing?: ReactNode;
   /** Report what an object produced to the caller, with the renderer's own `args`. */
   onAction?: NdmspcActionReporter;
   /** Called when a pad's shown tab changes. */
@@ -75,17 +84,24 @@ export default function NdmspcViewport({
   onClearAll,
   actions,
   empty,
+  vertical = false,
+  leading,
+  trailing,
   className,
 }: NdmspcViewportProps) {
   if (layout.pads.length === 0) {
+    // No pads means no toolbar of the grid's own, so what the toolbar would lead with leads this instead:
+    // a pane's name and its way back must not disappear just because nothing has been drawn yet.
     return (
-      <div
-        className={cn(
-          "flex min-h-0 flex-1 items-center justify-center p-6 text-xs text-muted-foreground",
-          className,
+      <div className={cn("flex min-h-0 flex-1 flex-col", className)}>
+        {leading === undefined ? null : (
+          <div className="flex shrink-0 flex-wrap items-center gap-3 border-b border-border px-2 py-1">
+            {leading}
+          </div>
         )}
-      >
-        {empty ?? "Nothing to show yet."}
+        <div className="flex min-h-0 flex-1 items-center justify-center p-6 text-xs text-muted-foreground">
+          {empty ?? "Nothing to show yet."}
+        </div>
       </div>
     );
   }
@@ -100,6 +116,9 @@ export default function NdmspcViewport({
           // What the caller asked for (what Reset restores), not what the pads grew it to.
           reserved={layout.maxPads ?? grid.perPage}
           auto={layout.auto !== false}
+          vertical={vertical}
+          leading={leading}
+          trailing={trailing}
           targetPad={layout.targetPad ?? NDMSPC_DEFAULT_PAD}
           mode={layout.mode ?? "fixed"}
           rotatePads={layout.rotatePads ?? []}
@@ -156,6 +175,9 @@ function GridControls({
   grid,
   reserved,
   auto,
+  vertical = false,
+  leading,
+  trailing,
   targetPad,
   mode,
   rotatePads,
@@ -169,6 +191,15 @@ function GridControls({
   reserved: number;
   /** Whether the grid grows to fit the pads as they fill. */
   auto: boolean;
+  /**
+   * Whether the pads are one to a page (a narrow screen). The pager is then how you reach them, so the
+   * grid's shape and the pad set are not the toolbar's to set.
+   */
+  vertical?: boolean;
+  /** What the toolbar leads with (the pane's own name). */
+  leading?: ReactNode;
+  /** What it ends with, beside Clear all (the pane's focus button). */
+  trailing?: ReactNode;
   /** The pad in hand — where an object that names none goes. */
   targetPad: string;
   /** How those objects are placed: one pad, or the selected pads in turn. */
@@ -188,12 +219,16 @@ function GridControls({
 
   return (
     <div className="flex shrink-0 flex-wrap items-center gap-3 border-b border-border px-2 py-1">
+      {/* With growing on, the grid is the pads' to set: the steppers and the presets would be overridden
+          by the next drawing, so they are left out rather than left looking like they decide it. */}
+      {leading}
       <Stepper
         name="rows"
         label="Rows"
         icon={<Rows3 className="h-3.5 w-3.5" />}
         value={grid.rows}
         onChange={(rows) => onChange({ rows })}
+        disabled={auto || vertical}
       />
       <Stepper
         name="columns"
@@ -201,6 +236,7 @@ function GridControls({
         icon={<Columns3 className="h-3.5 w-3.5" />}
         value={grid.columns}
         onChange={(columns) => onChange({ columns })}
+        disabled={auto || vertical}
       />
       {/* Growing is a choice: off, the grid is exactly what the steppers and presets set, and the pads
           that do not fit go on a later page, which the pager reaches. A checkbox, not a toggle button —
@@ -249,6 +285,7 @@ function GridControls({
             className="h-6 w-24 px-1.5 text-[11px]"
             title="A ready-made grid"
             aria-label="Grid"
+            disabled={auto || vertical}
           >
             <SelectValue />
           </SelectTrigger>
@@ -287,7 +324,7 @@ function GridControls({
           variant="ghost"
           size="xs"
           title="Reset max pads to rows × cols"
-          disabled={reserved <= grid.perPage}
+          disabled={vertical || reserved <= grid.perPage}
           onClick={() => onChange({ maxPads: grid.perPage })}
         >
           Reset
@@ -413,6 +450,9 @@ function GridControls({
           </Button>
         )}
 
+        {/* The pane's own button, with the pages it controls: between Clear all and the pager. */}
+        {trailing}
+
         {grid.pages > 1 ? (
           <>
             <Button
@@ -497,6 +537,7 @@ function Stepper({
   icon,
   value,
   onChange,
+  disabled = false,
 }: {
   /** The plural name, for the buttons' labels ("More rows"). */
   name: string;
@@ -505,6 +546,8 @@ function Stepper({
   icon: ReactNode;
   value: number;
   onChange: (value: number) => void;
+  /** Left out while the grid is not the steppers' to set (see the Auto box). */
+  disabled?: boolean;
 }) {
   return (
     <div className="flex items-center gap-1">
@@ -518,7 +561,7 @@ function Stepper({
         size="icon-xs"
         title={`Fewer ${name}`}
         aria-label={`Fewer ${name}`}
-        disabled={value <= 1}
+        disabled={disabled || value <= 1}
         onClick={() => onChange(value - 1)}
       >
         <Minus />
@@ -530,7 +573,7 @@ function Stepper({
         size="icon-xs"
         title={`More ${name}`}
         aria-label={`More ${name}`}
-        disabled={value >= MAX_SIDE}
+        disabled={disabled || value >= MAX_SIDE}
         onClick={() => onChange(value + 1)}
       >
         <Plus />

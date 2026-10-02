@@ -527,6 +527,10 @@ function toRoomInfo(value: unknown): NdmspcRoomInfo {
     owner: asString(object["owner"]),
     // And the profile, which says what size the room was created at.
     profile: asString(object["profile"]),
+    // And the image it runs, whole and as its tag alone: the table shows the tag, the detail pane the
+    // reference, and both come from the router rather than from either view parsing the other.
+    image: asString(object["image"]),
+    imageTag: asString(object["imageTag"]),
     // And what that size allows, so a view can show the numbers rather than only the name.
     resources: toRoomResources(object["resources"]),
     // And why it died last, if it did: the one thing the room itself can no longer report.

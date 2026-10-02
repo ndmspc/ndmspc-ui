@@ -220,6 +220,50 @@ describe("the shown tab", () => {
     expect(source.getState().layout.pads[0]?.activeTabId).toBe("second");
   });
 
+  it("keeps the first tab a payload of several puts in one pad", () => {
+    // One showing, several tabs (a map's layers, an entry's objects): the pad shows the first, as it
+    // always did — it does not jump to the last.
+    const source = new NdmspcPadSource();
+    source.handle({
+      pad: [
+        { pad: "pad1", tab: "Top", kind: "log", value: ["a"] },
+        { pad: "pad1", tab: "Deeper", kind: "log", value: ["b"] },
+      ],
+    });
+    expect(source.getState().layout.pads[0]?.tabs.map((tab) => tab.id)).toEqual(["top", "deeper"]);
+    expect(source.getState().layout.pads[0]?.activeTabId).toBe("top");
+  });
+
+  it("keeps the tab a user picked when a payload re-renders the pad", () => {
+    // A mapping click draws its layers as tabs; clicking another point draws the same layers again, so
+    // their content is replaced in place. The pad has to stay on the tab the user chose rather than
+    // snap back to the first one the payload places.
+    const source = new NdmspcPadSource();
+    const layers = [
+      { pad: "pad2", tab: "Top", kind: "log", value: ["a"] },
+      { pad: "pad2", tab: "Deeper", kind: "log", value: ["b"] },
+      { pad: "pad2", tab: "Deepest", kind: "log", value: ["c"] },
+    ];
+    source.handle({ pad: layers });
+    expect(source.getState().layout.pads[0]?.activeTabId).toBe("top");
+
+    source.setActiveTab("pad2", "deeper");
+    source.handle({ pad: layers });
+    expect(source.getState().layout.pads[0]?.activeTabId).toBe("deeper");
+  });
+
+  it("shows a single object a payload draws, even when its tab is already there", () => {
+    // A browser click draws one object: the pad has to switch to it — clicking an object again brings
+    // its tab back up rather than leaving the user on whatever tab they had selected.
+    const source = new NdmspcPadSource();
+    source.handle({ pad: { pad: "pad1", tab: "First", kind: "log", value: ["a"] } });
+    source.handle({ pad: { pad: "pad1", tab: "Second", kind: "log", value: ["b"] } });
+    source.setActiveTab("pad1", "first");
+
+    source.handle({ pad: { pad: "pad1", tab: "Second", kind: "log", value: ["b2"] } });
+    expect(source.getState().layout.pads[0]?.activeTabId).toBe("second");
+  });
+
   it("lets a caller pin the tab a user picked", () => {
     const source = new NdmspcPadSource();
     source.handle({ pad: { pad: "pad1", tab: "First", kind: "log", value: ["a"] } });
@@ -235,6 +279,21 @@ describe("the shown tab", () => {
     source.handle({ pad: { pad: "pad1", tab: "Only", kind: "log", value: ["a"] } });
     source.clear("pad1");
     expect(source.getState().layout.pads[0]?.activeTabId).toBeUndefined();
+  });
+
+  it("empties the cells only when the pads are replaced, which is what a group switch needs", () => {
+    // `clear` keeps each pad in its cell (so a viewer can put content back); a view moving to another
+    // tool group replaces the pads instead, or the group before it would leave its cells behind and a
+    // one-pad browser would show four.
+    const source = new NdmspcPadSource();
+    source.handle({ pad: { pad: "pad1", tab: "A", kind: "log", value: [] } });
+    source.handle({ pad: { pad: "pad2", tab: "B", kind: "log", value: [] } });
+
+    source.clear();
+    expect(source.getState().layout.pads.map((pad) => pad.id)).toEqual(["pad1", "pad2"]);
+
+    source.setLayout({ ...source.getState().layout, pads: [] });
+    expect(source.getState().layout.pads).toEqual([]);
   });
 });
 

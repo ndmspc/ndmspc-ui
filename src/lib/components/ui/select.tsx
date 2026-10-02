@@ -61,7 +61,9 @@ function SelectItem({ className, children, ...props }: SelectPrimitive.Item.Prop
     <SelectPrimitive.Item
       data-slot="select-item"
       className={cn(
-        "relative flex w-full cursor-default items-center gap-2 rounded-md py-1 pr-7 pl-2 text-xs text-foreground outline-none select-none data-disabled:pointer-events-none data-disabled:opacity-50 data-highlighted:bg-accent data-highlighted:text-accent-foreground",
+        // The item under the pointer reads as such: `accent` is a shade away from the popup in this theme,
+        // so the highlight is a wash of the foreground instead, which is visible on any surface.
+        "relative flex w-full cursor-default items-center gap-2 rounded-md py-1 pr-7 pl-2 text-xs text-foreground outline-none select-none data-disabled:pointer-events-none data-disabled:opacity-50 data-highlighted:bg-foreground/10 data-highlighted:text-foreground",
         className,
       )}
       {...props}

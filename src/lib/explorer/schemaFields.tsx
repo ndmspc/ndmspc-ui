@@ -77,6 +77,20 @@ export interface SchemaFieldsProps {
 /** The transport's `method` and the node `path` are the panel's to set, not the user's. */
 const HIDDEN = new Set(["method", "path"]);
 
+/**
+ * Whether a field is the form's to show. A tool may mark a property it *takes* but nobody types — the
+ * drill-down `point`, which a click in the mapping sets — with `"hidden": true`, so the form and the
+ * arguments it carries stay apart without the panel knowing what such an argument is called.
+ */
+function isHidden(name: string, property: unknown): boolean {
+  if (HIDDEN.has(name)) return true;
+  return (
+    typeof property === "object" &&
+    property !== null &&
+    (property as Record<string, unknown>)["hidden"] === true
+  );
+}
+
 // The legacy form's own recipe: a 10px uppercase muted label, and a control that reads as a wash
 // rather than a box.
 const LABEL_CLASS = "text-[10px] font-medium tracking-tighter text-muted-foreground uppercase";
@@ -96,7 +110,7 @@ export default function SchemaFields({
   onAction,
 }: SchemaFieldsProps) {
   const properties = propertiesOf(schema);
-  const names = Object.keys(properties).filter((name) => !HIDDEN.has(name));
+  const names = Object.keys(properties).filter((name) => !isHidden(name, properties[name]));
   // A tool may say something about the whole form (the reshape hint lists the axes and their bins).
   const hint = typeof schema?.["hint"] === "string" ? (schema["hint"] as string) : "";
 

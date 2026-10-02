@@ -9,8 +9,10 @@
  * `NdmspcViewport` is the presentational grid this is built on; a caller that wants the source
  * itself (`show`, `setLayout`, its own dispatch) uses `useNdmspcViewport` directly.
  */
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
+
+import { SlidersHorizontal } from "lucide-react";
 
 import type { NdmspcRoomSession } from "../../room";
 import { cn } from "../../utils";
@@ -38,6 +40,30 @@ export interface NdmspcPadViewProps {
   objects?: NdmspcRenderable[];
   /** Follow this room's stream; without it the view is a plain display. */
   session?: NdmspcRoomSession;
+  /**
+   * The tool group whose pads are shown. Each group keeps its own drawings, so a group switch clears
+   * the view and restores that group's objects rather than adding to the one before (see
+   * `useNdmspcViewport`).
+   */
+  group?: string;
+  /**
+   * The session (open file) whose pads are shown. A room can hold several sessions of one group, and
+   * each keeps its own drawings, so a session switch clears the view and restores that session's
+   * objects rather than adding to the one before. Falls back to the group when the caller names none.
+   */
+  sessionId?: string;
+  /**
+   * Whether the pads are stacked, one to a row. A narrow screen says so: the session's own shape still
+   * decides how many pads there are (its rows × columns), and they are shown as that many rows of one.
+   */
+  vertical?: boolean;
+  /**
+   * What the pads' toolbar leads with — a pane's own name and its focus button, say. On a narrow screen
+   * the toolbar is folded away, and this is shown in the row above the pads instead.
+   */
+  leading?: ReactNode;
+  /** What the toolbar ends with, beside Clear all — a pane's focus button, say. */
+  trailing?: ReactNode;
   /** Where an object's action goes when there is no session to carry it out. */
   onAction?: NdmspcActionReporter;
   /** Draw the actions reported so far under the pads — where a click went. */
@@ -57,6 +83,11 @@ export default function NdmspcPadView({
   layout,
   objects,
   session,
+  group,
+  sessionId,
+  vertical = false,
+  leading,
+  trailing,
   onAction,
   showActions = false,
   storageKey,
@@ -73,6 +104,9 @@ export default function NdmspcPadView({
   /** Whether there is anything to put back, i.e. whether this view was given pads to start from. */
   const hasDefaults = layout !== undefined || (objects !== undefined && objects.length > 0);
 
+  /** The caller's own grid shape — what a group with nothing remembered starts from. */
+  const [baseGrid] = useState<NdmspcPadLayoutPatch>(() => gridPatchOf(layout));
+
   /** Where an action is carried out: the caller's own reporter, or the session's request. */
   const target = useMemo<NdmspcActionReporter | undefined>(
     () => onAction ?? (session === undefined ? undefined : sessionDispatcher(session)),
@@ -82,6 +116,8 @@ export default function NdmspcPadView({
   // Every reported action is kept (cheap and capped) and drawn only with `showActions`, so turning
   // the log on or off never rebuilds the source.
   const [actions, setActions] = useState<string[]>([]);
+  /** Whether the grid's own toolbar is folded out; folded away it is, on a narrow screen. */
+  const [showTools, setShowTools] = useState(false);
   const dispatch = useMemo<NdmspcActionReporter>(
     () => (action, args) => {
       setActions((current) => [...current, actionLine(action, args)].slice(-ACTION_LOG_LIMIT));
@@ -90,7 +126,26 @@ export default function NdmspcPadView({
     [target],
   );
 
-  const viewport = useNdmspcViewport(session, { layout: seed, dispatch });
+  const viewport = useNdmspcViewport(session, {
+    layout: seed,
+    dispatch,
+    ...(group === undefined ? {} : { group }),
+    ...(sessionId === undefined ? {} : { sessionId }),
+  });
+
+  // The grid is remembered per key, and a caller passes the group's own key, so switching groups brings
+  // back that group's own arrangement — its rows, columns, page and pad in hand. It is **replaced**, not
+  // merged: the keys the group did not store fall back to the caller's shape (the default when there is
+  // none), so a group never keeps the shape, or the pad in hand, the group before it was left with.
+  // Only the arrangement is touched; the pads themselves are the viewport's (restored per group).
+  const source = viewport.source;
+  useEffect(() => {
+    source.setLayout({
+      pads: source.getState().layout.pads,
+      ...baseGrid,
+      ...rememberedGrid(storageKey),
+    });
+  }, [source, storageKey, baseGrid]);
 
   /** Merge a grid change in, and remember it for next time. */
   const change = (patch: NdmspcPadLayoutPatch) => {
@@ -120,12 +175,81 @@ export default function NdmspcPadView({
     </Button>
   );
 
+  // One pad to a page, so the pages are the pads the session holds: the pager is what walks them. On a
+  // narrow screen the grid's own toolbar is folded away behind the toggle - the shape is 1x1 and not the
+  // user's to set there - and comes back when it is wanted.
+  //
+  // The shape is derived here, on every render, rather than written into the layout: a step that draws into
+  // a second or third pad must get a page for it as it arrives, and the session's own (wide-screen) grid
+  // must be left as it was for when the phone is put down.
+  const drawnPads = viewport.layout.pads.reduce((most, pad) => {
+    const number = Number(String(pad.id).replace(/[^0-9]/g, ""));
+    return Number.isFinite(number) && number > most ? number : most;
+  }, 0);
+  const shownLayout = vertical
+    ? {
+        ...viewport.layout,
+        rows: 1,
+        columns: 1,
+        auto: false,
+        maxPads: Math.max(drawnPads, viewport.layout.maxPads ?? 0, 1),
+      }
+    : viewport.layout;
+  const page = shownLayout.page ?? 0;
+  const pages = Math.max(shownLayout.maxPads ?? 1, 1);
+
   return (
     <div className={cn("flex min-h-0 flex-1 flex-col", className)}>
+      {vertical ? (
+        <div className="flex shrink-0 items-center gap-3 border-b border-border px-2 py-1 text-[10px] text-muted-foreground uppercase">
+          {showTools ? null : (
+            <>
+              {leading}
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                onClick={() => change({ page: Math.max(page - 1, 0) })}
+                disabled={page <= 0}
+              >
+                Prev
+              </Button>
+              <span>
+                Page {page + 1} / {pages}
+              </span>
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                onClick={() => change({ page: Math.min(page + 1, pages - 1) })}
+                disabled={page >= pages - 1}
+              >
+                Next
+              </Button>
+            </>
+          )}
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            className="ml-auto"
+            onClick={() => setShowTools((on) => !on)}
+            title={showTools ? "Hide the grid controls" : "Show the grid controls"}
+            aria-label={showTools ? "Hide the grid controls" : "Show the grid controls"}
+            aria-pressed={showTools}
+          >
+            <SlidersHorizontal className="h-3.5 w-3.5" />
+          </Button>
+          {trailing}
+        </div>
+      ) : null}
       <NdmspcViewport
-        layout={viewport.layout}
+        layout={shownLayout}
+        vertical={vertical}
         onAction={viewport.onAction}
-        onLayoutChange={change}
+        // Folded away on a narrow screen until the toggle asks for it - and then the leading is shown in
+        // the row above instead, so the pane's name and its focus button never go with it.
+        {...(vertical && !showTools ? {} : { onLayoutChange: change, leading, trailing })}
         onActiveTabChange={(padId, tabId) => viewport.source.setActiveTab(padId, tabId)}
         onCloseTab={(padId, tabId) => viewport.source.closeTab(padId, tabId)}
         onClear={(padId) => viewport.source.clear(padId)}
@@ -181,6 +305,24 @@ function actionLine(action: NdmspcRenderAction, args?: Record<string, unknown>):
           .map(([key, value]) => `${key}=${String(value)}`)
           .join(" ");
   return `${action.method} ${action.path}${where === "" ? "" : `  (${where})`}`;
+}
+
+/**
+ * The grid fields of a caller's layout, and nothing else — the shape a group with nothing remembered
+ * falls back to. Only the arrangement is taken; the pads are the viewport's own.
+ */
+function gridPatchOf(layout: NdmspcPadLayout | undefined): NdmspcPadLayoutPatch {
+  const patch: NdmspcPadLayoutPatch = {};
+  if (layout === undefined) return patch;
+  if (layout.rows !== undefined) patch.rows = layout.rows;
+  if (layout.columns !== undefined) patch.columns = layout.columns;
+  if (layout.auto !== undefined) patch.auto = layout.auto;
+  if (layout.maxPads !== undefined) patch.maxPads = layout.maxPads;
+  if (layout.page !== undefined) patch.page = layout.page;
+  if (layout.targetPad !== undefined) patch.targetPad = layout.targetPad;
+  if (layout.mode !== undefined) patch.mode = layout.mode;
+  if (layout.rotatePads !== undefined) patch.rotatePads = layout.rotatePads;
+  return patch;
 }
 
 /**
