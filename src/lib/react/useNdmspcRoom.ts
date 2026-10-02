@@ -34,6 +34,12 @@ export interface UseNdmspcRoomOptions {
   fetchImpl?: typeof fetch;
   /** Whether the room is opened with a link that may only read (see the session). */
   readOnly?: boolean;
+  /**
+   * How long a tool call's reply is waited for, in milliseconds. Defaults to five minutes — a reshape
+   * over a real tree takes minutes, and a report that nothing answered while the room is still working
+   * is worse than waiting.
+   */
+  timeoutMs?: number;
 }
 
 /** Room websocket + tool state plus the actions exposed to components. */
@@ -56,7 +62,7 @@ export interface NdmspcRoomApi extends NdmspcRoomSnapshot {
 
 /** Subscribes React to one NDMSPC room connection. */
 export function useNdmspcRoom(options: UseNdmspcRoomOptions): NdmspcRoomApi {
-  const { apiUrl, wsUrl, room, token, autoConnect, fetchImpl, readOnly } = options;
+  const { apiUrl, wsUrl, room, token, autoConnect, fetchImpl, readOnly, timeoutMs } = options;
 
   const session = useMemo(() => {
     const sessionOptions: NdmspcRoomSessionOptions = { apiUrl, autoConnect };
@@ -65,8 +71,9 @@ export function useNdmspcRoom(options: UseNdmspcRoomOptions): NdmspcRoomApi {
     if (token !== undefined) sessionOptions.token = token;
     if (fetchImpl !== undefined) sessionOptions.fetchImpl = fetchImpl;
     if (readOnly !== undefined) sessionOptions.readOnly = readOnly;
+    if (timeoutMs !== undefined) sessionOptions.timeoutMs = timeoutMs;
     return new NdmspcRoomSession(sessionOptions);
-  }, [apiUrl, wsUrl, room, token, autoConnect, fetchImpl, readOnly]);
+  }, [apiUrl, wsUrl, room, token, autoConnect, fetchImpl, readOnly, timeoutMs]);
 
   // The providers are pushed in (the session reads them at call time), so a
   // re-render never rebuilds the session or tears the connection down. Declared

@@ -398,7 +398,7 @@ export interface NdmspcRoomClientOptions {
   getOwnerEmail?: () => string;
   /** `fetch` implementation; defaults to the global one. */
   fetchImpl?: typeof fetch;
-  /** Request timeout in milliseconds. Defaults to `15000`. */
+  /** Request timeout in milliseconds. Defaults to five minutes — opening a room can take minutes. */
   timeoutMs?: number;
   /** `fetch` credentials mode. Defaults to `"same-origin"`. */
   credentials?: RequestCredentials;

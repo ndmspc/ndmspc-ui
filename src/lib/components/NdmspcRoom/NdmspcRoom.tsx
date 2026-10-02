@@ -105,6 +105,11 @@ export interface NdmspcRoomProps {
   onExit?: () => void;
   /** Heading shown in the toolbar. Defaults to `"Room"`. */
   title?: string;
+  /**
+   * How long a tool call may take before it is reported as unanswered, in milliseconds. Defaults to
+   * five minutes: a reshape over a real tree is measured in minutes, not seconds.
+   */
+  timeoutMs?: number;
   className?: string;
 }
 
@@ -151,6 +156,7 @@ export default function NdmspcRoom({
   showUrl = true,
   onExit,
   title = "Room",
+  timeoutMs,
   className,
 }: NdmspcRoomProps) {
   const auth = useOptionalNdmspcAuth();
@@ -204,6 +210,7 @@ export default function NdmspcRoom({
   const room$ = useNdmspcRoom({
     apiUrl: activeUrl,
     autoConnect: wantConnected,
+    ...(timeoutMs === undefined ? {} : { timeoutMs }),
     readOnly,
     wsUrl,
     room,

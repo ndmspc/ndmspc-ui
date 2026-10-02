@@ -15,7 +15,11 @@ import type { NdmspcMcpClientOptions, NdmspcMcpTool, NdmspcMcpToolResult } from 
 const PROTOCOL_VERSION = "2025-06-18";
 const CLIENT_NAME = "ndmspc-ui";
 const CLIENT_VERSION = "1.0.0";
-const DEFAULT_TIMEOUT_MS = 15_000;
+/**
+ * How long an MCP request may take. Five minutes: `tools/call` runs the action itself, and a reshape
+ * over a real tree is not a request that answers quickly.
+ */
+const DEFAULT_TIMEOUT_MS = 300_000;
 
 /** An MCP transport or JSON-RPC failure. */
 export class NdmspcMcpError extends Error {
