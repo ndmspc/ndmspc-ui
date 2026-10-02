@@ -17,6 +17,7 @@ import { useState } from "react";
 import {
   childTools,
   createdPathOf,
+  dispatchFieldAction,
   failureOf,
   rootTools,
   toolNameOf,
@@ -321,7 +322,13 @@ function ActionForm({
           Run
         </Button>
       </div>
-      <SchemaFields schema={schema} values={values} onChange={setValues} disabled={busy} />
+      <SchemaFields
+        schema={schema}
+        values={values}
+        onChange={setValues}
+        disabled={busy}
+        onAction={(action) => dispatchFieldAction(session, action, path)}
+      />
       {tool.description !== "" ? (
         <p className="text-[10px] text-muted-foreground">{tool.description}</p>
       ) : null}
@@ -430,7 +437,13 @@ function NodeDetails({
           <p className="text-[10px] tracking-wide text-muted-foreground uppercase">Arguments</p>
           {/* The node's own arguments as the fields that created them — the tool's schema — so a step
               that is already there is edited where it is being looked at, not in a JSON box. */}
-          <SchemaFields schema={schema} values={args} onChange={setArgs} disabled={busy} />
+          <SchemaFields
+            schema={schema}
+            values={args}
+            onChange={setArgs}
+            disabled={busy}
+            onAction={(action) => dispatchFieldAction(session, action, path)}
+          />
           <div className="flex flex-wrap items-center gap-2">
             <Button type="button" size="sm" disabled={busy} onClick={run}>
               {busy ? (

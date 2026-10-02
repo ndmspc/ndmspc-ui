@@ -73,3 +73,55 @@ export const MERMAID_SAMPLE: NdmspcRenderable = {
     "  pad --> mermaid",
   ].join("\n"),
 };
+
+/**
+ * A ROOT file's directory/object tree, shaped the way `toolBrowser.C` sends it — for the `tree`
+ * renderer. A leaf's click draws (an action); a folder expands to its children (a load action).
+ */
+export const TREE_SAMPLE: NdmspcRenderable = {
+  kind: "tree",
+  value: {
+    root: "hsimple.root",
+    nodes: [
+      {
+        id: "hpx",
+        label: "hpx;1",
+        detail: "TH1F",
+        action: { type: "http", method: "POST", path: "rbrowser/draw", payload: { key: "hpx" } },
+      },
+      {
+        id: "hpxpy",
+        label: "hpxpy;1",
+        detail: "TH2F",
+        action: { type: "http", method: "POST", path: "rbrowser/draw", payload: { key: "hpxpy" } },
+      },
+      {
+        id: "hprof",
+        label: "hprof;1",
+        detail: "TH1F",
+        action: { type: "http", method: "POST", path: "rbrowser/draw", payload: { key: "hprof" } },
+      },
+      {
+        id: "ntuple",
+        label: "ntuple;1",
+        detail: "TNtuple",
+        expandable: true,
+        loaded: true,
+        action: { type: "http", method: "POST", path: "rbrowser/draw", payload: { key: "ntuple" } },
+        loadAction: {
+          type: "http",
+          method: "POST",
+          path: "rbrowser/ls",
+          payload: { key: "ntuple" },
+        },
+        children: [
+          { id: "ntuple/px", label: "px", detail: "px/F" },
+          { id: "ntuple/py", label: "py", detail: "py/F" },
+          { id: "ntuple/pz", label: "pz", detail: "pz/F" },
+          { id: "ntuple/random", label: "random", detail: "random/F" },
+          { id: "ntuple/i", label: "i", detail: "i/I" },
+        ],
+      },
+    ],
+  },
+};

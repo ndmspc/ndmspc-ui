@@ -16,7 +16,7 @@
  * A caller can direct objects itself — build a layout — or let `NdmspcPadSource` build one from what
  * the server sends.
  */
-import { Columns3, LayoutGrid, Minus, Plus, Rows3, Trash2 } from "lucide-react";
+import { Columns3, Minus, Plus, Rows3, Trash2 } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { cn } from "../../utils";
@@ -50,6 +50,8 @@ export interface NdmspcViewportProps {
   onAction?: NdmspcActionReporter;
   /** Called when a pad's shown tab changes. */
   onActiveTabChange?: (padId: string, tabId: string) => void;
+  /** Remove one tab from a pad. Without it the pads offer no close button. */
+  onCloseTab?: (padId: string, tabId: string) => void;
   /** Report a grid change from the toolbar; the caller merges it into its layout. */
   onLayoutChange?: (patch: NdmspcPadLayoutPatch) => void;
   /** Empty one pad. Without it the pads offer no Clear button. */
@@ -67,6 +69,7 @@ export default function NdmspcViewport({
   layout,
   onAction,
   onActiveTabChange,
+  onCloseTab,
   onLayoutChange,
   onClear,
   onClearAll,
@@ -123,6 +126,9 @@ export default function NdmspcViewport({
                 pad={pad}
                 onAction={onAction}
                 onActiveTabChange={onActiveTabChange}
+                onCloseTab={
+                  onCloseTab === undefined ? undefined : (tabId) => onCloseTab(pad.id, tabId)
+                }
                 onClear={onClear === undefined ? undefined : () => onClear(pad.id)}
               />
             );
@@ -197,23 +203,24 @@ function GridControls({
         onChange={(columns) => onChange({ columns })}
       />
       {/* Growing is a choice: off, the grid is exactly what the steppers and presets set, and the pads
-          that do not fit go on a later page, which the pager reaches. */}
-      <Button
-        type="button"
-        variant="outline"
-        size="sm"
-        className="h-6 gap-1 px-2 text-[11px]"
-        onClick={() => onChange({ auto: !auto })}
-        aria-pressed={auto}
+          that do not fit go on a later page, which the pager reaches. A checkbox, not a toggle button —
+          it is a plain on/off, and its title says what each state means. */}
+      <label
+        className="flex items-center gap-1.5 text-[10px] tracking-wide text-muted-foreground uppercase"
         title={
           auto
             ? "Grows as pads fill, and only grows"
             : "Stays exactly as set; pads past it go on the next page"
         }
       >
-        <LayoutGrid className="h-3.5 w-3.5" />
+        <input
+          type="checkbox"
+          className="h-3.5 w-3.5 accent-primary"
+          checked={auto}
+          onChange={(event) => onChange({ auto: event.target.checked })}
+        />
         Auto
-      </Button>
+      </label>
 
       <div className="flex items-center gap-1">
         <span className="text-[10px] tracking-wide text-muted-foreground uppercase">Grid:</span>
@@ -229,8 +236,13 @@ function GridControls({
             if (value === null) return;
             const [rows, columns] = value.split("x").map(Number);
             // A ready-made shape rather than four clicks on the steppers. `maxPads` is left alone:
-            // the pads that already exist stay visible either way.
-            onChange({ rows, columns });
+            // the pads that already exist stay visible either way. In rotate mode the new grid takes
+            // all of its pads by default, so the rotation covers the shape just picked.
+            onChange(
+              mode === "rotate"
+                ? { rows, columns, rotatePads: padNames(rows * columns) }
+                : { rows, columns },
+            );
           }}
         >
           <SelectTrigger

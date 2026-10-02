@@ -37,7 +37,15 @@ import LogRenderer from "./LogRenderer";
 import MarkdownRenderer from "./MarkdownRenderer";
 import MermaidRenderer from "./MermaidRenderer";
 import RenderersRenderer from "./RenderersRenderer";
-import { JSON_SAMPLE, JSROOT_SAMPLE, LOG_SAMPLE, MARKDOWN_SAMPLE, MERMAID_SAMPLE } from "./samples";
+import TreeRenderer from "./TreeRenderer";
+import {
+  JSON_SAMPLE,
+  JSROOT_SAMPLE,
+  LOG_SAMPLE,
+  MARKDOWN_SAMPLE,
+  MERMAID_SAMPLE,
+  TREE_SAMPLE,
+} from "./samples";
 
 /** What every renderer component is handed. */
 export interface NdmspcRendererProps {
@@ -117,4 +125,5 @@ registerRenderer({
   Component: MermaidRenderer,
   sample: MERMAID_SAMPLE,
 });
+registerRenderer({ id: "tree", label: "Tree", Component: TreeRenderer, sample: TREE_SAMPLE });
 registerRenderer({ id: "renderers", label: "Renderers", Component: RenderersRenderer });

@@ -222,6 +222,14 @@ export type {
   UseNdmspcViewportOptions,
 } from "./viewport";
 
+// A generic tree element: a nested structure a tool builds, drawn either in a pad (the `tree`
+// renderer, `kind: "tree"`) or as a form field (the Inspector's `format: "tree"`). The model and the
+// component are shared; only what a click means differs.
+export { default as NdmspcTree } from "./components/NdmspcTree/NdmspcTree";
+export type { NdmspcTreeProps } from "./components/NdmspcTree/NdmspcTree";
+export { defaultOpenIds, isExpandable, nodesOf, readTree, visibleRows } from "./tree/model";
+export type { NdmspcTree as NdmspcTreeModel, NdmspcTreeNode, TreeRow } from "./tree/model";
+
 // Boot splash: an app-wide startup overlay driven by a small store, so any boot
 // work — the auth redirect round-trip among others — can cover the viewport.
 export { NdmspcBootSplash } from "./components/NdmspcBootSplash";

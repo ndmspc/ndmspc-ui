@@ -25,7 +25,7 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 
-import { createdPathOf, failureOf, toolNameOf } from "../../explorer/actions";
+import { createdPathOf, dispatchFieldAction, failureOf, toolNameOf } from "../../explorer/actions";
 import SchemaFields from "../../explorer/schemaFields";
 import type { StackElement } from "../../explorer/stack";
 import { stackOf } from "../../explorer/stack";
@@ -134,11 +134,11 @@ export default function NdmspcCombinationEditor({
       <div className="flex items-center gap-1.5 border-b border-border px-3 py-2 text-[11px] tracking-wide text-muted-foreground uppercase">
         <SlidersHorizontal className="h-3.5 w-3.5" />
         {title}
-        {/* The pane's own controls, together at the right: pick another combination from the tree, and —
-            when there is more than one step — Auto (only the step being worked on stays open) and the
-            one button that collapses or opens the lot, which takes Auto off since that is the same
-            decision made by hand. */}
-        {elements.length > 1 || roots.length > 1 ? (
+        {/* The pane's own controls, together at the right: pick another combination from the tree, and
+            Auto (only the step being worked on stays open) beside the one button that collapses or opens
+            the lot, which takes Auto off since that is the same decision made by hand. Shown for a single
+            step too, so the header does not come and go as steps are added. */}
+        {elements.length > 0 ? (
           <span className="ml-auto flex items-center gap-1.5">
             {/* With one combination there is nothing to choose: the stack already walks it. */}
             {roots.length > 1 ? (
@@ -153,7 +153,7 @@ export default function NdmspcCombinationEditor({
                 <ListTree className="h-3.5 w-3.5" />
               </Button>
             ) : null}
-            {elements.length > 1 ? (
+            {elements.length > 0 ? (
               <>
                 <label
                   className="flex items-center gap-1.5 text-[10px] tracking-wide text-muted-foreground uppercase"
@@ -443,6 +443,7 @@ function NdmspcElement({
               values={values}
               onChange={setValues}
               disabled={busy}
+              onAction={(action) => dispatchFieldAction(session, action, parentPath)}
             />
           )}
 

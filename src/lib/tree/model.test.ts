@@ -1,0 +1,109 @@
+/**
+ * The generic tree model: reading a tool's tree value, and flattening it for drawing.
+ */
+import { describe, expect, it } from "vitest";
+
+import { defaultOpenIds, isExpandable, nodesOf, readTree, visibleRows } from "./model";
+
+/** A small tree: a root folder holding a leaf and a folder with one leaf. */
+const TREE = {
+  root: "hsimple.root",
+  nodes: [
+    {
+      id: "hpx",
+      label: "hpx;1",
+      detail: "TH1F",
+      action: { type: "http", method: "POST", path: "browser/draw", payload: { path: "hpx" } },
+    },
+    {
+      id: "ntuple",
+      label: "ntuple;1",
+      detail: "TNtuple",
+      expandable: true,
+      loaded: true,
+      action: { type: "http", method: "POST", path: "browser/ls" },
+      children: [{ id: "ntuple/px", label: "px", detail: "px/F" }],
+    },
+  ],
+};
+
+describe("readTree", () => {
+  it("reads the { root, nodes } wrapper", () => {
+    const tree = readTree(TREE);
+    expect(tree?.root).toBe("hsimple.root");
+    expect(tree?.nodes).toHaveLength(2);
+    expect(tree?.nodes[0]?.id).toBe("hpx");
+    expect(tree?.nodes[0]?.action?.path).toBe("browser/draw");
+    expect(tree?.nodes[1]?.children?.[0]?.label).toBe("px");
+  });
+
+  it("reads a bare node array (a field's `nodes`)", () => {
+    expect(readTree(TREE.nodes)?.nodes).toHaveLength(2);
+  });
+
+  it("rejects anything that is not a tree", () => {
+    expect(readTree(undefined)).toBeUndefined();
+    expect(readTree("nope")).toBeUndefined();
+    expect(readTree({})).toBeUndefined();
+    expect(readTree({ nodes: "not an array" })).toBeUndefined();
+  });
+
+  it("drops nodes without an id, and keeps the rest", () => {
+    const tree = readTree({
+      nodes: [{ nope: 1 }, TREE.nodes[0], { id: "hprof", label: "hprof;1" }],
+    });
+    expect(tree?.nodes.map((node) => node.id)).toEqual(["hpx", "hprof"]);
+  });
+
+  it("falls back to the id when a node has no label", () => {
+    expect(readTree({ nodes: [{ id: "hprof" }] })?.nodes[0]?.label).toBe("hprof");
+  });
+
+  it("ignores an action that is not the http shape the viewport carries out", () => {
+    const tree = readTree({ nodes: [{ id: "x", label: "x", action: { path: "browser/draw" } }] });
+    expect(tree?.nodes[0]?.action).toBeUndefined();
+  });
+});
+
+describe("nodesOf", () => {
+  it("prefers the property's own `nodes`", () => {
+    expect(nodesOf({ nodes: TREE.nodes }).map((node) => node.id)).toEqual(["hpx", "ntuple"]);
+  });
+
+  it("falls back to a bare `items` array", () => {
+    expect(nodesOf({ items: [{ id: "a", label: "a" }] }).map((node) => node.id)).toEqual(["a"]);
+  });
+
+  it("returns nothing when there is no tree", () => {
+    expect(nodesOf({ type: "string", format: "tree" })).toEqual([]);
+  });
+});
+
+describe("visibleRows", () => {
+  it("shows the top level and hides a closed node's children", () => {
+    const tree = readTree(TREE)!;
+    expect(visibleRows(tree, new Set()).map((row) => row.node.id)).toEqual(["hpx", "ntuple"]);
+  });
+
+  it("shows an open node's children, indented", () => {
+    const tree = readTree(TREE)!;
+    const rows = visibleRows(tree, new Set(["ntuple"]));
+    expect(rows.map((row) => row.node.id)).toEqual(["hpx", "ntuple", "ntuple/px"]);
+    expect(rows.find((row) => row.node.id === "ntuple/px")?.depth).toBe(1);
+  });
+});
+
+describe("defaultOpenIds", () => {
+  it("opens every node that already has children", () => {
+    expect([...defaultOpenIds(readTree(TREE)!)]).toEqual(["ntuple"]);
+  });
+});
+
+describe("isExpandable", () => {
+  it("is true when a node says so, or already has children", () => {
+    const tree = readTree(TREE)!;
+    expect(isExpandable(tree.nodes[0]!)).toBe(false);
+    expect(isExpandable(tree.nodes[1]!)).toBe(true);
+    expect(isExpandable({ id: "d", label: "d", expandable: true })).toBe(true);
+  });
+});
