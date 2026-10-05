@@ -58,6 +58,13 @@ export interface NdmspcRoomApi extends NdmspcRoomSnapshot {
   invoke: (name: string, args?: Record<string, unknown>) => Promise<unknown>;
   /** Sends a raw websocket frame (for advanced use). */
   send: (frame: Record<string, unknown>) => boolean;
+  /** Uploads a file into the room (ephemeral); resolves with the name, path and size it stored. */
+  upload: (
+    file: File,
+    options?: { name?: string; force?: boolean; onProgress?: (fraction: number) => void },
+  ) => Promise<{ name: string; path: string; bytes: number }>;
+  /** Lists the files in the room's working directory (ephemeral). */
+  files: () => Promise<Array<{ name: string; path: string; size: number; modified: number }>>;
 }
 
 /** Subscribes React to one NDMSPC room connection. */
@@ -108,5 +115,7 @@ export function useNdmspcRoom(options: UseNdmspcRoomOptions): NdmspcRoomApi {
     refreshTools: session.refreshTools,
     invoke: session.invoke,
     send: session.send,
+    upload: session.upload,
+    files: session.files,
   };
 }

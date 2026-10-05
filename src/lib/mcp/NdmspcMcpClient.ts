@@ -8,6 +8,7 @@
  *
  * JSON-RPC 2.0, the same envelope `NdmspcRoomClient` speaks to the router.
  */
+import { beginActivity } from "../activity";
 import { roomMcpUrl } from "../room/url";
 import type { NdmspcMcpClientOptions, NdmspcMcpTool, NdmspcMcpToolResult } from "./types";
 
@@ -62,10 +63,22 @@ export class NdmspcMcpClient {
 
   /** Lists the room's tools (`tools/list`). */
   async tools(): Promise<NdmspcMcpTool[]> {
-    const result = await this.call("tools/list", {});
-    return asArray(result["tools"])
-      .map(toTool)
-      .filter((tool) => tool.name !== "");
+    // Every tools list — the room session's and the HTTP store's — goes through here, so this one
+    // registration is what the app-wide overlay shows while a list is in flight (a room scaled to
+    // zero can take a while to answer). The `initialize` handshake is covered too, since `call()`
+    // performs it first.
+    const activity = beginActivity({
+      label: "Loading tools",
+      describe: "Please wait — loading the tools for this room.",
+    });
+    try {
+      const result = await this.call("tools/list", {});
+      return asArray(result["tools"])
+        .map(toTool)
+        .filter((tool) => tool.name !== "");
+    } finally {
+      activity.end();
+    }
   }
 
   /** Calls one tool (`tools/call`); throws when the handler reports a failure. */

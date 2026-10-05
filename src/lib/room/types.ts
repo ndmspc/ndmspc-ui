@@ -232,6 +232,12 @@ export interface NdmspcWsRequestOptions {
   headers?: Record<string, string>;
   /** Reply timeout in milliseconds. */
   timeoutMs?: number;
+  /**
+   * Called with the id the request was sent under, before its reply. It is what lets a caller stop
+   * waiting on it — see `NdmspcWsClient.cancel` — and, once the server supports it, ask the server to
+   * stop the action too.
+   */
+  onRequestId?: (requestId: string) => void;
 }
 
 /** What a message handler may do with the client while handling a frame. */

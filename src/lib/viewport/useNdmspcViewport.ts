@@ -78,6 +78,13 @@ export function useNdmspcViewport(
     [session, layout, dispatch, defaultPad, defaultTab],
   );
 
+  // The browser group draws one object at a time (a click means "show me this"), so a new pad there
+  // replaces the previous tab by default; every other group keeps a tab per drawing. Pads already
+  // created keep their own setting — this is only what a **new** pad starts from.
+  useEffect(() => {
+    source.setDefaultAddTabs(group !== "browser");
+  }, [source, group]);
+
   // Each session's pads, as the server keeps them: a draw replaces the entry of the same (pad, label)
   // rather than stacking, so a session's list is what it is showing. A session that is not on screen
   // has its draws remembered here, ready for when it is shown again. A request that named no session

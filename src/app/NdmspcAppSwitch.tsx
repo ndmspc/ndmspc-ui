@@ -1,7 +1,12 @@
 import { useEffect, useState } from "react";
 
 import { cn } from "@/lib/utils";
-import { NdmspcBootSplash, NdmspcRoomLink } from "@/lib";
+import {
+  NdmspcActivityOverlay,
+  NdmspcBootSplash,
+  NdmspcNotifications,
+  NdmspcRoomLink,
+} from "@/lib";
 import { env } from "@/lib/utils/runtimeEnv";
 import NdmspcNgntAppOld from "@/app_old/components/pages/NdmspcNgntAppOld";
 import { BrowserView, PadView, RoomView, RoomsView, SchemaView, ToolsView } from "./ServiceViews";
@@ -51,6 +56,15 @@ const ROOM_TOOLS_VIEW = toolsViewFromEnv(env("VITE_NDMSPC_ROOM_TOOLS_VIEW"));
 
 /** The router base a room link resolves against; empty = the UI's own origin. */
 const ROOM_BASE_URL = env("VITE_NDMSPC_ROOM_URL");
+
+/**
+ * How long a room action may run before the blocking overlay appears, in ms. Set from
+ * `VITE_NDMSPC_ACTIVITY_DELAY_MS`; a quick action that answers within the window never flashes it.
+ */
+const ACTIVITY_DELAY_MS = (() => {
+  const value = Number(env("VITE_NDMSPC_ACTIVITY_DELAY_MS"));
+  return Number.isFinite(value) && value > 0 ? value : 300;
+})();
 
 export default function NdmspcAppSwitch() {
   const [variant, setVariant] = useState(readStoredVariant);
@@ -135,6 +149,12 @@ export default function NdmspcAppSwitch() {
           showBootSplash/hideBootSplash (the auth service does, around the
           sign-in and sign-out redirects). */}
       <NdmspcBootSplash />
+
+      {/* App-wide websocket wait and outcome toasts, both driven by the room session: the overlay
+          locks the app while the room answers, the toaster reports how it went. Mounted once here
+          (not per view), since each backs a module-level store. */}
+      <NdmspcActivityOverlay delayMs={ACTIVITY_DELAY_MS} />
+      <NdmspcNotifications />
     </>
   );
 }

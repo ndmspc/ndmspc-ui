@@ -240,3 +240,19 @@ export {
   subscribeBootSplash,
 } from "./boot/bootSplash";
 export type { NdmspcBootSplashOptions, NdmspcBootSplashState } from "./boot/bootSplash";
+
+// Activity + notifications: the app-wide wait recorded for every websocket call the room session
+// makes, and the toaster it reports a run's outcome to. Both are module-level stores — mount
+// `NdmspcActivityOverlay` and `NdmspcNotifications` once, near the app root, beside the boot splash.
+export { NdmspcActivityOverlay } from "./components/NdmspcActivityOverlay";
+export type { NdmspcActivityOverlayProps } from "./components/NdmspcActivityOverlay";
+export { NdmspcNotifications } from "./components/NdmspcNotifications";
+export { beginActivity, getActivityState, subscribeActivity } from "./activity";
+export type {
+  NdmspcActivity,
+  NdmspcActivityHandle,
+  NdmspcActivityOptions,
+  NdmspcActivityState,
+} from "./activity";
+export { ndmspcToasts, notify } from "./notifications";
+export type { NdmspcNotice, NdmspcNoticeLevel } from "./notifications";

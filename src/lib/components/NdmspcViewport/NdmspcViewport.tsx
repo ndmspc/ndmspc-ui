@@ -65,6 +65,8 @@ export interface NdmspcViewportProps {
   onLayoutChange?: (patch: NdmspcPadLayoutPatch) => void;
   /** Empty one pad. Without it the pads offer no Clear button. */
   onClear?: (padId: string) => void;
+  /** Set whether a pad adds a tab per drawing or replaces the previous one. Without it, no toggle. */
+  onToggleAddTabs?: (padId: string, addTabs: boolean) => void;
   /** Empty every pad; asked for once, behind a confirmation (the legacy viewport's too). */
   onClearAll?: () => void;
   /** Extra controls for the toolbar — a caller's own buttons, beside Clear all and the pager. */
@@ -81,6 +83,7 @@ export default function NdmspcViewport({
   onCloseTab,
   onLayoutChange,
   onClear,
+  onToggleAddTabs,
   onClearAll,
   actions,
   empty,
@@ -149,6 +152,7 @@ export default function NdmspcViewport({
                   onCloseTab === undefined ? undefined : (tabId) => onCloseTab(pad.id, tabId)
                 }
                 onClear={onClear === undefined ? undefined : () => onClear(pad.id)}
+                onToggleAddTabs={onToggleAddTabs}
               />
             );
           }

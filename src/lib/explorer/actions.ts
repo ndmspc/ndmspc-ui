@@ -62,22 +62,11 @@ export function childTools(tools: NdmspcMcpTool[], action: string): NdmspcMcpToo
 /**
  * The reason a handler refused an action, or "" when it did not.
  *
- * A websocket call resolves with the handler's own envelope whatever the outcome, so a refusal
- * arrives as a value rather than a rejection: `{"result":"failure","code":…,"error":…}` (a node
- * action refused for its `path` or a missing prerequisite) or a bare `{"error":…}`. Reading it is
- * what keeps a refused action from looking like one that simply did nothing.
+ * Defined in `room/reply.ts` — the room layer reads a refusal too (to report a run's outcome) and must
+ * not import the explorer, which imports the room. Re-exported here so callers keep finding it beside
+ * the other action helpers.
  */
-export function failureOf(payload: unknown): string {
-  if (typeof payload !== "object" || payload === null || Array.isArray(payload)) return "";
-  const record = payload as Record<string, unknown>;
-  const error = record["error"];
-  if (typeof error === "string" && error !== "") return error;
-  if (record["result"] === "failure") {
-    const code = record["code"];
-    return typeof code === "string" && code !== "" ? code : "The room refused the request";
-  }
-  return "";
-}
+export { failureOf } from "../room/reply";
 
 /**
  * The path a create resolved to, or undefined when the answer does not name one.
