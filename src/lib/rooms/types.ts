@@ -19,7 +19,14 @@ export type NdmspcRoomState = "preparing" | "pending" | "ready" | "not ready" | 
 export type NdmspcRoomPhase = "service" | "ready" | "route" | "restore" | "pending" | "failed";
 
 /** Machine-readable code the router reports beside an error message. */
-export type NdmspcRoomCode = "no_capacity" | "name_conflict";
+export type NdmspcRoomCode =
+  | "no_capacity"
+  | "name_conflict"
+  | "not_owner"
+  | "unknown_profile"
+  | "unknown_image"
+  | "container_error"
+  | "in_use";
 
 /**
  * The tokens that open a room, as reported by the router.
@@ -250,6 +257,36 @@ export interface NdmspcRoomList {
    * The router is the one that decides; a view says so rather than keeping a second copy of the list.
    */
   admin?: boolean;
+  /**
+   * The image tags a room may be rolled onto (`room_upgrade`, the room view's Update dialog), as the
+   * deployment offers them. The deployment's own current tag is always among them; older tags are the
+   * revert targets. Absent when the deployment offers none.
+   */
+  imageTags?: string[];
+  /** The deployment's current tag (the skeleton image's own). Rooms on another tag are due an update. */
+  currentTag?: string;
+}
+
+/**
+ * One image a room has actually run: a Knative Revision of its Service.
+ *
+ * A room's Service keeps a Revision per roll, and each carries the image it ran, so this is the room's
+ * own version history - what `room_status` reports as `versions` (newest first) and what the update
+ * dialog offers to roll back to. Revisions age out under Knative's garbage collector.
+ */
+export interface NdmspcRoomVersion {
+  /** The Knative Revision name, e.g. `ndmspc-room-test-00002`. */
+  revision: string;
+  /** The image that revision ran (absent when the Revision did not report one). */
+  image?: string;
+  /** That image's tag on its own. */
+  imageTag?: string;
+  /** Epoch seconds the revision was created (0 when unknown). */
+  created?: number;
+  /** Whether the revision is active (its pods may still serve). */
+  active?: boolean;
+  /** Whether this is the revision the room serves now. */
+  current?: boolean;
 }
 
 /** Payload of `room_status`. Unknown keys are kept for advanced display. */
@@ -287,6 +324,11 @@ export interface NdmspcRoomStatus {
   imageTag?: string;
   /** Why its container last died (see {@link NdmspcRoomLastError}). */
   lastError?: NdmspcRoomLastError;
+  /**
+   * The images this room has actually run (its Knative revisions), newest first - the rollback list
+   * (see {@link NdmspcRoomVersion}). Absent for a room the router could not read revisions for.
+   */
+  versions?: NdmspcRoomVersion[];
   /** Who the room belongs to, when the router knows (see {@link NdmspcRoomInfo.owner}). */
   owner?: string;
   [key: string]: unknown;
@@ -330,6 +372,32 @@ export interface NdmspcRoomOpen {
 export interface NdmspcRoomClose {
   room: string;
   name: string;
+}
+
+/**
+ * Payload of `room_upgrade`.
+ *
+ * The same shape as `room_open`, because an upgrade goes through the same ensure path: it rolls the
+ * room onto the chosen tag in the background (`state: "preparing"`), or answers the ready room.
+ */
+export interface NdmspcRoomUpgrade {
+  room: string;
+  name: string;
+  revision?: string;
+  param?: string;
+  url?: string;
+  ttl?: number;
+  state?: NdmspcRoomState | "";
+  phase?: NdmspcRoomPhase | "";
+  startedAt?: number;
+  /** The image the room is being rolled onto (tag included), and its tag on its own. */
+  image?: string;
+  imageTag?: string;
+  error?: string;
+  code?: string;
+  access?: NdmspcRoomAccess;
+  owner?: string;
+  [key: string]: unknown;
 }
 
 /** One room entry in a `room_backup` document. */
@@ -451,6 +519,10 @@ export interface NdmspcRoomStateSnapshot {
   profiles?: Record<string, NdmspcRoomProfile>;
   /** The profile a room gets when none is chosen. */
   defaultProfile?: string;
+  /** The image tags a room may be rolled onto (see {@link NdmspcRoomList.imageTags}). */
+  imageTags?: string[];
+  /** The deployment's current image tag (see {@link NdmspcRoomList.currentTag}). */
+  currentTag?: string;
   /**
    * The session a room would be restored from - what a backup stores for it - once one has been read.
    * `null` means the room has stored none, `undefined` that none has been read yet.

@@ -15,6 +15,7 @@ import type {
   NdmspcRoomRestoreResult,
   NdmspcRoomServiceOptions,
   NdmspcRoomStateSnapshot,
+  NdmspcRoomVersion,
 } from "../rooms/types";
 
 /** Room state plus the actions exposed to components. */
@@ -35,6 +36,22 @@ export interface NdmspcRoomsApi extends NdmspcRoomStateSnapshot {
    * what a view selects the row by once the list holds it.
    */
   open: (room: string, profile?: string) => Promise<string>;
+  /**
+   * Rolls a room onto a chosen image tag (`target.tag`) or a full image reference it has run before
+   * (`target.image`, one of {@link versions}; wins over the tag), and answers whether it was accepted -
+   * a room somebody is in is refused with `code: "in_use"` unless `force` is set, which is what a
+   * view's confirm-then-force flow reads.
+   */
+  upgrade: (
+    room: string,
+    target?: { tag?: string; image?: string },
+    options?: { force?: boolean },
+  ) => Promise<{ ok: boolean; code: string; error: string }>;
+  /**
+   * The images a room has actually run (its Knative revisions), newest first - the rollback list. Read
+   * on demand (a `room_status` call), so it costs nothing until the update dialog is opened.
+   */
+  versions: (room: string) => Promise<NdmspcRoomVersion[]>;
   /** Reads the cluster's capacity (what the rooms cost, and what is left) into the snapshot. */
   refreshCapacity: () => Promise<void>;
   /** Reads one room's session - what a backup would store for it - into the snapshot. */
@@ -89,6 +106,8 @@ export function useNdmspcRooms(options: NdmspcRoomServiceOptions): NdmspcRoomsAp
     refresh: service.refresh,
     markUsed: service.markUsed,
     open: service.open,
+    upgrade: service.upgrade,
+    versions: service.versions,
     refreshCapacity: service.refreshCapacity,
     readSession: service.readSession,
     status: service.status,

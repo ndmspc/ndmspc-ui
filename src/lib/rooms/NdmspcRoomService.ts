@@ -15,6 +15,7 @@ import type {
   NdmspcRoomRestoreResult,
   NdmspcRoomServiceOptions,
   NdmspcRoomStateSnapshot,
+  NdmspcRoomVersion,
   NdmspcRoomViewer,
 } from "./types";
 
@@ -256,6 +257,54 @@ export class NdmspcRoomService {
     return id;
   };
 
+  /**
+   * Rolls a room onto a chosen image tag or a full image reference: a newer one to upgrade, an older
+   * one to revert.
+   *
+   * `target.tag` is one the deployment offers (the snapshot's `imageTags`); `target.image` is a full
+   * reference the room has run before (an entry of {@link versions}) and wins over the tag. Without
+   * either the router rolls onto the deployment's current tag. The router refuses a room somebody is in
+   * with `code: "in_use"` unless `force` is set - rolling replaces the room's revision under whoever is
+   * in it, so a view asks for confirmation and calls again with `force`. The result carries that code so
+   * the view can tell a refusal it may override from a failure it cannot.
+   */
+  upgrade = async (
+    room: string,
+    target: { tag?: string; image?: string } = {},
+    options: { force?: boolean } = {},
+  ): Promise<{ ok: boolean; code: string; error: string }> => {
+    if (this.refuseWhileBusy()) return { ok: false, code: "", error: this.snapshot.message };
+    const wanted = target.image ?? target.tag ?? "";
+    const failure = await this.run(`updating ${room}`, async () => {
+      const result = await this.client.upgrade(room, {
+        tag: target.tag,
+        image: target.image,
+        force: options.force,
+      });
+      const state = result.state ?? "";
+      this.setState({
+        error: "",
+        message:
+          state === "preparing"
+            ? `updating ${room}${wanted !== "" ? ` to ${result.imageTag ?? wanted}` : ""}`
+            : `${room} is on ${result.imageTag ?? (wanted !== "" ? wanted : "the current image")}`,
+      });
+    });
+    if (failure instanceof NdmspcRoomError) {
+      return { ok: false, code: failure.code, error: failure.message };
+    }
+    return { ok: true, code: "", error: "" };
+  };
+
+  /**
+   * The images a room has actually run (its Knative revisions), newest first - the rollback list the
+   * update dialog offers. Read on demand, so a view that never opens the dialog costs nothing.
+   */
+  versions = async (room: string): Promise<NdmspcRoomVersion[]> => {
+    const detail = await this.client.status(room);
+    return detail.versions ?? [];
+  };
+
   /** Reads one room's status into the detail pane. */
   status = async (room: string): Promise<void> => {
     if (this.refuseWhileBusy()) return;
@@ -353,18 +402,21 @@ export class NdmspcRoomService {
     return true;
   }
 
-  private async run(label: string, action: () => Promise<void>): Promise<void> {
+  private async run(label: string, action: () => Promise<void>): Promise<unknown> {
     this.busy = true;
     this.setState({ busy: true, busyLabel: label });
+    let failure: unknown = null;
     try {
       await action();
     } catch (error) {
+      failure = error;
       this.handleError(error);
     } finally {
       this.busy = false;
       this.setState({ busy: false });
       await this.loadList();
     }
+    return failure;
   }
 
   private async loadList(): Promise<void> {
@@ -386,6 +438,10 @@ export class NdmspcRoomService {
         // when the deployment defines no profiles.
         profiles: list.profiles,
         defaultProfile: list.defaultProfile,
+        // The tags a room may be rolled onto, and the deployment's current one: what the update dialog
+        // offers, and what a view compares each room's own tag against.
+        imageTags: list.imageTags,
+        currentTag: list.currentTag,
         connected: true,
         error: "",
         message,
@@ -509,6 +565,8 @@ export class NdmspcRoomService {
       admin: typeof list.admin === "boolean" ? list.admin : this.snapshot.admin,
       profiles: list.profiles ?? this.snapshot.profiles,
       defaultProfile: list.defaultProfile ?? this.snapshot.defaultProfile,
+      imageTags: list.imageTags ?? this.snapshot.imageTags,
+      currentTag: list.currentTag ?? this.snapshot.currentTag,
       connected: true,
       error: "",
       message: this.announceFailures(rooms),

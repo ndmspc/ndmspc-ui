@@ -7,7 +7,7 @@
  * `AlertDialog` so an outside press does not dismiss it.
  */
 import { Loader2 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import {
   AlertDialog,
@@ -30,12 +30,22 @@ import {
 } from "../ui/dialog";
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select";
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectGroupLabel,
+  SelectItem,
+  SelectSeparator,
+  SelectTrigger,
+  SelectValue,
+} from "../ui/select";
 import type {
   NdmspcRoomBackup,
   NdmspcRoomProfile,
   NdmspcRoomRestoreEntry,
   NdmspcRoomRestoreResult,
+  NdmspcRoomVersion,
 } from "../../rooms/types";
 import { formatAge, formatClock, profileResources, profilesBySize } from "./format";
 
@@ -411,6 +421,234 @@ export function RestoreRoomsDialog({
             <Button onClick={() => onRestore(replace)} disabled={busy || count === 0}>
               {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
               Restore {count} room(s)
+            </Button>
+          )}
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+export interface UpdateRoomDialogProps {
+  /** The room being updated, by id. */
+  room: string;
+  /** The tag the room is on now ("" when the router has not reported one). */
+  currentTag?: string;
+  /** The image the room is on now ("" when the router has not reported one). */
+  currentImage?: string;
+  /** The tags the deployment offers (see {@link NdmspcRoomList.imageTags}); empty when it offers none. */
+  tags: string[];
+  /** The deployment's current tag: the upgrade target preselected when there is one. */
+  currentDeploymentTag?: string;
+  /** Whether an action is in flight in the view - the same flag the toolbar is disabled by. */
+  busy: boolean;
+  /** What the in-flight action is doing, for the wait to say. */
+  busyLabel: string;
+  /**
+   * The images this room has actually run (its Knative revisions), newest first - the rollback list.
+   * Read when the dialog opens; a failure leaves it empty and the tags are still offered.
+   */
+  getVersions: () => Promise<NdmspcRoomVersion[]>;
+  /**
+   * Rolls the room onto the chosen target (`tag` or `image`); `force` overrides the router's in-use
+   * refusal. The result's `code` is how the dialog knows a refusal it may override (`in_use`) from a
+   * failure it cannot.
+   */
+  onUpgrade: (
+    target: { tag?: string; image?: string },
+    force: boolean,
+  ) => Promise<{ ok: boolean; code: string; error: string }>;
+  onClose: () => void;
+}
+
+/**
+ * Picks the version a room is rolled onto: a tag the deployment offers (a newer one upgrades it, an
+ * older one reverts it) or an image it has actually run (its revision history) - which is the rollback
+ * list, and the only way back to a version whose tag the deployment no longer lists.
+ *
+ * Only this room moves - a room keeps the image it was created on until it is updated here (or another
+ * deployment sets `ndmspc_room_auto_update`). A room somebody is in is refused by the router, and the
+ * refusal is where the consequence is spelled out and asking again with `force` is offered.
+ */
+export function UpdateRoomDialog({
+  room,
+  currentTag,
+  currentImage,
+  tags,
+  currentDeploymentTag,
+  busy,
+  busyLabel,
+  getVersions,
+  onUpgrade,
+  onClose,
+}: UpdateRoomDialogProps) {
+  const [versions, setVersions] = useState<NdmspcRoomVersion[] | null>(null);
+  // One reading of the clock for the whole dialog: the ages are relative to when it opened, and would
+  // otherwise change under the user as the component re-rendered.
+  const [now] = useState(() => Date.now());
+
+  useEffect(() => {
+    let live = true;
+    void getVersions()
+      .then((list) => {
+        if (live) setVersions(list);
+      })
+      .catch(() => {
+        // A history that cannot be read leaves the tags: the dialog still works.
+        if (live) setVersions([]);
+      });
+    return () => {
+      live = false;
+    };
+  }, [getVersions]);
+
+  // The versions worth offering: ones the room actually ran, other than the one it is on now. The tag
+  // the room already holds is likewise not a target (rolling onto it would change nothing).
+  const history = (versions ?? []).filter(
+    (version) =>
+      version.image !== undefined && version.image !== "" && version.image !== currentImage,
+  );
+  const tagTargets = tags.filter((tag) => tag !== currentTag);
+  // The tag the deployment wants a room on is the natural default; the first tag otherwise.
+  const defaultTag =
+    currentDeploymentTag !== undefined && currentDeploymentTag !== ""
+      ? currentDeploymentTag
+      : (tags[0] ?? "");
+
+  const [chosen, setChosen] = useState(() =>
+    defaultTag !== "" ? `tag:${defaultTag}` : history.length > 0 ? `image:${history[0].image}` : "",
+  );
+  const [outcome, setOutcome] = useState<{ ok: boolean; code: string; error: string } | null>(null);
+
+  const canSubmit = chosen !== "" && !busy;
+  const refusedInUse = outcome !== null && !outcome.ok && outcome.code === "in_use";
+  const nothingToOffer = tagTargets.length === 0 && history.length === 0;
+
+  const submit = (force: boolean) => {
+    const target = chosen.startsWith("image:")
+      ? { image: chosen.slice("image:".length) }
+      : { tag: chosen.slice("tag:".length) };
+    void onUpgrade(target, force).then((result) => {
+      // An accepted roll is the dialog's job done: the room reads as preparing in the list, which is
+      // where its progress belongs. A refusal stays here, where acting on it is.
+      if (result.ok) onClose();
+      else setOutcome(result);
+    });
+  };
+
+  return (
+    <Dialog
+      open
+      onOpenChange={(next) => {
+        if (!next) onClose();
+      }}
+    >
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Update room {room}</DialogTitle>
+          <DialogDescription>
+            Roll this room onto another image: a newer tag upgrades it, an older tag - or one of the
+            versions it has already run - reverts it. Only this room moves; the others are left
+            alone.
+          </DialogDescription>
+        </DialogHeader>
+
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor="ndmspc-room-version">Image</Label>
+          {nothingToOffer ? (
+            <p className="text-xs text-muted-foreground">
+              This deployment offers no other tag, and the room has no earlier version to roll back
+              to.
+            </p>
+          ) : (
+            <Select
+              value={chosen}
+              onValueChange={(next) => {
+                if (next === null) return;
+                setChosen(next);
+                setOutcome(null);
+              }}
+            >
+              <SelectTrigger id="ndmspc-room-version" aria-label="Image">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {tagTargets.length > 0 ? (
+                  <SelectGroup>
+                    <SelectGroupLabel>deployment tags</SelectGroupLabel>
+                    {tagTargets.map((tag) => (
+                      <SelectItem key={tag} value={`tag:${tag}`} label={tag}>
+                        {tag}
+                        {tag === currentDeploymentTag ? (
+                          <span className="ml-2 text-muted-foreground">current</span>
+                        ) : null}
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
+                ) : null}
+                {tagTargets.length > 0 && history.length > 0 ? <SelectSeparator /> : null}
+                {history.length > 0 ? (
+                  <SelectGroup>
+                    <SelectGroupLabel>roll back to a version this room ran</SelectGroupLabel>
+                    {history.map((version) => (
+                      <SelectItem
+                        key={version.revision}
+                        value={`image:${version.image}`}
+                        label={version.imageTag ?? version.image ?? version.revision}
+                      >
+                        {version.imageTag ?? version.image ?? version.revision}
+                        {version.created !== undefined && version.created > 0 ? (
+                          <span className="ml-2 text-muted-foreground">
+                            {formatAge(version.created, now)}
+                          </span>
+                        ) : null}
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
+                ) : null}
+              </SelectContent>
+            </Select>
+          )}
+          {versions === null && !nothingToOffer ? (
+            <p className="text-[11px] text-muted-foreground">loading versions…</p>
+          ) : null}
+          <p className="text-[11px] text-muted-foreground">
+            This room is on{" "}
+            {currentTag !== undefined && currentTag !== "" ? currentTag : "an unknown image"}.
+          </p>
+        </div>
+
+        {refusedInUse ? (
+          <p className="rounded border border-amber-500/40 bg-amber-500/5 px-2 py-1.5 text-xs text-amber-700">
+            Somebody is in this room. Rolling it replaces its revision under them, so an open
+            websocket is dropped. Replace its revision anyway?
+          </p>
+        ) : outcome !== null && !outcome.ok ? (
+          <p className="rounded border border-destructive/40 bg-destructive/5 px-2 py-1.5 text-xs text-destructive">
+            {outcome.error !== "" ? outcome.error : "The router refused the update."}
+            {outcome.code !== "" ? ` (${outcome.code})` : ""}
+          </p>
+        ) : null}
+
+        {busy ? (
+          <p className="flex items-center gap-2 text-xs text-amber-600">
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            {busyLabel === "" ? "updating" : busyLabel}
+          </p>
+        ) : null}
+
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose}>
+            Cancel
+          </Button>
+          {refusedInUse ? (
+            <Button variant="destructive" disabled={busy} onClick={() => submit(true)}>
+              Replace anyway
+            </Button>
+          ) : (
+            <Button disabled={!canSubmit} onClick={() => submit(false)}>
+              {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+              Update
             </Button>
           )}
         </DialogFooter>

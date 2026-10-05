@@ -28,6 +28,11 @@ export interface RoomTableProps {
   justUsedRoom?: string;
   /** The router's idle TTL in seconds (`0` = rooms are kept indefinitely), for the expiry tooltip. */
   ttl?: number;
+  /**
+   * The deployment's current image tag: a room on another one is due an update, and the table says so
+   * where its tag is shown (the Update action in the detail pane is what acts on it).
+   */
+  currentTag?: string;
 }
 
 export default function RoomTable({
@@ -38,6 +43,7 @@ export default function RoomTable({
   showOwner = false,
   justUsedRoom = "",
   ttl = 0,
+  currentTag = "",
 }: RoomTableProps) {
   const columns = columnTemplate(showOwner);
   return (
@@ -78,6 +84,7 @@ export default function RoomTable({
                   room={room}
                   now={now}
                   ttl={ttl}
+                  currentTag={currentTag}
                   selected={index === selected}
                   showOwner={showOwner}
                   justUsed={room.room !== "" && room.room === justUsedRoom}
@@ -115,6 +122,7 @@ function RoomRow({
   room,
   now,
   ttl,
+  currentTag,
   selected,
   showOwner,
   justUsed = false,
@@ -123,6 +131,7 @@ function RoomRow({
   room: NdmspcRoomInfo;
   now: number;
   ttl: number;
+  currentTag: string;
   selected: boolean;
   showOwner: boolean;
   justUsed?: boolean;
@@ -130,6 +139,9 @@ function RoomRow({
 }) {
   // For a room still being created, "seen" is how long its creation has run.
   const seenAt = room.preparing && room.startedAt > 0 ? room.startedAt : room.lastSeen;
+  // A room off the deployment's current tag: the Update action can bring it up to date.
+  const imageTag = room.imageTag ?? "";
+  const dueUpdate = imageTag !== "" && currentTag !== "" && imageTag !== currentTag;
 
   return (
     <button
@@ -169,12 +181,22 @@ function RoomRow({
         {room.profile !== undefined && room.profile !== "" ? room.profile : "–"}
       </span>
       {/* The tag the room runs. The router reports the image and its tag on its own, so this
-          column shows the tag and the detail pane shows the whole reference. */}
+          column shows the tag and the detail pane shows the whole reference. A room off the
+          deployment's current tag is marked here, where its tag is, as the one worth updating. */}
       <span
-        className="truncate text-muted-foreground"
-        title={room.image !== undefined && room.image !== "" ? room.image : ""}
+        className={cn(
+          "truncate",
+          dueUpdate ? "font-medium text-amber-600" : "text-muted-foreground",
+        )}
+        title={
+          dueUpdate
+            ? `${room.image ?? imageTag} — the deployment is on ${currentTag}: Update rolls this room onto it`
+            : room.image !== undefined && room.image !== ""
+              ? room.image
+              : ""
+        }
       >
-        {room.imageTag !== undefined && room.imageTag !== "" ? room.imageTag : "–"}
+        {imageTag !== "" ? imageTag : "–"}
       </span>
       {/* What the room may use, from its Service: known while it is scaled to
           zero too, which is when the number matters most. */}

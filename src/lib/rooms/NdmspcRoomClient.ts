@@ -29,6 +29,7 @@ import type {
   NdmspcRoomRestoreResult,
   NdmspcRoomState,
   NdmspcRoomStatus,
+  NdmspcRoomUpgrade,
 } from "./types";
 import { roomMcpEndpoint } from "./url";
 
@@ -124,6 +125,10 @@ export class NdmspcRoomClient {
       // The sizes this deployment offers, when it offers any: what the create dialog lists.
       profiles: toRoomProfiles(payload["profiles"]),
       defaultProfile: asString(payload["defaultProfile"]) || undefined,
+      // The tags a room may be rolled onto (`room_upgrade`), and the deployment's current one: what the
+      // update dialog offers, and what a view compares a room's own tag against.
+      imageTags: asStringArray(payload["imageTags"]),
+      currentTag: asString(payload["currentTag"]) || undefined,
     };
   }
 
@@ -149,6 +154,36 @@ export class NdmspcRoomClient {
         : { profile: options.profile }),
     });
     return toRoomOpen(payload, room);
+  }
+
+  /**
+   * Rolls a room onto a chosen image tag or a full image reference: a newer one to upgrade, an older
+   * one to revert.
+   *
+   * `tag` is one the deployment offers (see {@link NdmspcRoomList.imageTags}); without it the room is
+   * rolled onto the deployment's current tag. `image` is a full reference the room has run before (one
+   * of the images {@link NdmspcRoomStatus.versions} reports) and takes precedence over `tag` - the way
+   * to roll back to a version the tag list does not reach. The router refuses a room somebody is in with
+   * `code: "in_use"` unless `force` is set — rolling replaces the room's revision. Like {@link open},
+   * it defaults to `wait: false`: the roll runs in the background and the room reports `preparing`.
+   */
+  async upgrade(
+    room: string,
+    options: { tag?: string; image?: string; force?: boolean; wait?: boolean } = {},
+  ): Promise<NdmspcRoomUpgrade> {
+    const payload = await this.callTool("room_upgrade", {
+      method: "POST",
+      room,
+      // A full image names the version exactly; send it instead of the tag when given.
+      ...(options.image === undefined || options.image === ""
+        ? options.tag === undefined || options.tag === ""
+          ? {}
+          : { tag: options.tag }
+        : { image: options.image }),
+      ...(options.force === true ? { force: true } : {}),
+      wait: options.wait ?? false,
+    });
+    return toRoomUpgrade(payload, room);
   }
 
   /**
@@ -568,6 +603,16 @@ function toRoomOpen(value: Record<string, unknown>, room: string): NdmspcRoomOpe
   } as NdmspcRoomOpen;
 }
 
+function toRoomUpgrade(value: Record<string, unknown>, room: string): NdmspcRoomUpgrade {
+  return {
+    ...value,
+    room: asString(value["room"]) || room,
+    name: asString(value["name"]),
+    access: toRoomAccess(value["access"]),
+    owner: asString(value["owner"]),
+  } as NdmspcRoomUpgrade;
+}
+
 function toBackup(value: Record<string, unknown>): NdmspcRoomBackup {
   const router = asRecord(value["router"]);
   return {
@@ -622,6 +667,17 @@ function asRecord(value: unknown): Record<string, unknown> {
 
 function asArray(value: unknown): unknown[] {
   return Array.isArray(value) ? value : [];
+}
+
+/**
+ * A value read as a list of strings, or `undefined` when it is not an array.
+ *
+ * `undefined` is kept apart from `[]` on purpose: the router leaves `imageTags` out entirely when the
+ * deployment offers none, and a view has to be able to tell "not offered" from "offered, none".
+ */
+function asStringArray(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  return value.filter((entry): entry is string => typeof entry === "string");
 }
 
 function asString(value: unknown): string {
