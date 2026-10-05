@@ -76,6 +76,12 @@ export interface NdmspcPad {
   title?: string;
   tabs: NdmspcPadTab[];
   activeTabId?: string;
+  /**
+   * Whether new drawings add a tab (`true`, or undefined) or replace the previous one (`false`), so
+   * the pad shows one drawing at a time. Set per pad (the header's toggle); a new pad starts from the
+   * source's default.
+   */
+  addTabs?: boolean;
 }
 
 /** The pad a payload that names none goes to. */

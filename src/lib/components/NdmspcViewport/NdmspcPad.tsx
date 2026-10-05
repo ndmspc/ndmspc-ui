@@ -19,7 +19,16 @@
  * The shown tab is the pad's own state unless the layout pins `activeTabId` (a server that decides
  * what is on screen sets it; the user's own choice otherwise).
  */
-import { ChevronLeft, ChevronRight, Maximize2, Minimize2, Trash2, X } from "lucide-react";
+import {
+  ChevronLeft,
+  ChevronRight,
+  Layers,
+  Maximize2,
+  Minimize2,
+  Square,
+  Trash2,
+  X,
+} from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import { cn } from "../../utils";
@@ -53,6 +62,11 @@ export interface NdmspcPadProps {
    * content elsewhere is the only one that can empty it.
    */
   onClear?: () => void;
+  /**
+   * Set whether new drawings add a tab (`true`) or replace the previous one (`false`). Without it the
+   * pad offers no toggle, so a caller that decides this elsewhere is the only one that can.
+   */
+  onToggleAddTabs?: (padId: string, addTabs: boolean) => void;
   className?: string;
 }
 
@@ -62,6 +76,7 @@ export default function NdmspcPad({
   onActiveTabChange,
   onCloseTab,
   onClear,
+  onToggleAddTabs,
   className,
 }: NdmspcPadProps) {
   const [chosen, setChosen] = useState("");
@@ -241,6 +256,31 @@ export default function NdmspcPad({
               <ChevronRight />
             </Button>
           ) : null}
+
+          {/* Whether a new drawing gets its own tab, or replaces the one in front of you. Sits with the
+              pad's other view controls, left of Fullscreen. */}
+          {onToggleAddTabs === undefined ? null : (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-xs"
+              className="shrink-0"
+              title={
+                pad.addTabs === false
+                  ? "New drawings replace the current tab"
+                  : "New drawings open in a new tab"
+              }
+              aria-label={
+                pad.addTabs === false
+                  ? "New drawings replace the current tab"
+                  : "New drawings open in a new tab"
+              }
+              aria-pressed={pad.addTabs === false}
+              onClick={() => onToggleAddTabs(pad.id, pad.addTabs === false)}
+            >
+              {pad.addTabs === false ? <Square /> : <Layers />}
+            </Button>
+          )}
 
           <Button
             type="button"

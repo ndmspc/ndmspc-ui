@@ -58,6 +58,9 @@ export class NdmspcWsRequestError extends Error {
   }
 }
 
+/** The code a locally cancelled request is rejected with (see {@link NdmspcWsClient.cancel}). */
+export const CANCELLED_REQUEST_CODE = "cancelled";
+
 interface PendingRequest {
   resolve: (reply: NdmspcWsReply) => void;
   reject: (error: Error) => void;
@@ -268,6 +271,15 @@ export class NdmspcWsClient {
         timer,
       });
 
+      // Hand the id out before sending, so a caller can cancel what it is about to wait on.
+      if (options.onRequestId !== undefined) {
+        try {
+          options.onRequestId(requestId);
+        } catch {
+          // A caller's bookkeeping must not break the request it is watching.
+        }
+      }
+
       const frame: Record<string, unknown> = { requestId, method, path };
       if (query !== undefined) frame["query"] = query;
       if (payload !== undefined) frame["payload"] = payload;
@@ -281,6 +293,23 @@ export class NdmspcWsClient {
       }
       this.logEntry("out", "request", `${method} ${path}`);
     });
+  };
+
+  /**
+   * Stops waiting on an in-flight request: drops its pending entry and rejects it with a
+   * {@link CANCELLED_REQUEST_CODE} error. Nothing is sent to the server — the action may still be
+   * running there (see the cancellation proposal); this only releases the caller.
+   *
+   * @returns Whether a request with that id was still in flight.
+   */
+  cancel = (requestId: string): boolean => {
+    const entry = this.pending.get(requestId);
+    if (entry === undefined) return false;
+    clearTimeout(entry.timer);
+    this.pending.delete(requestId);
+    this.logEntry("info", "cancel", `request ${requestId} cancelled`);
+    entry.reject(new NdmspcWsRequestError("Cancelled", CANCELLED_REQUEST_CODE));
+    return true;
   };
 
   // -------------------------------------------------------------------------

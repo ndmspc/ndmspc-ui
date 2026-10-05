@@ -31,10 +31,14 @@ import {
   ScrollText,
   Server,
   Unplug,
+  Copy,
+  Database,
+  Upload,
 } from "lucide-react";
 import { useMemo, useState } from "react";
 
 import { toolNameOf } from "../../explorer/actions";
+import { messageOf } from "../../tools";
 import { useNdmspcRoom } from "../../react/useNdmspcRoom";
 import { useOptionalNdmspcAuth } from "../../react/useOptionalNdmspcAuth";
 import { roomIdOf, roomRouterBaseOf } from "../../room";
@@ -46,6 +50,14 @@ import { cn } from "../../utils";
 import NdmspcRoomPane from "../NdmspcTools/NdmspcRoomPane";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "../ui/dialog";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
 import RoomInfoPanel from "./RoomInfoPanel";
 import RoomMessageLog from "./RoomMessageLog";
@@ -140,6 +152,35 @@ function writeStored(key: string, value: string): void {
     window.localStorage.setItem(key, value);
   } catch {
     // Storage unavailable (a private window): the choice simply is not remembered.
+  }
+}
+
+/** A name to suggest when the room already holds the file: `a.root` -> `a-1.root`. */
+function suggestUploadName(raw: string): string {
+  const base = raw.replace(/.*[\\/]/, "");
+  const dot = base.lastIndexOf(".");
+  return dot <= 0 ? `${base}-1` : `${base.slice(0, dot)}-1${base.slice(dot)}`;
+}
+
+/** A compact byte size for the upload confirmation. */
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  const units = ["KiB", "MiB", "GiB", "TiB"];
+  let value = bytes / 1024;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit += 1;
+  }
+  return `${value.toFixed(1)} ${units[unit]}`;
+}
+
+/** Copies text to the clipboard, ignoring a refused one (an insecure context, or the user). */
+async function copyText(text: string): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    // Nothing else to do: the clipboard is unavailable.
   }
 }
 
@@ -289,6 +330,67 @@ export default function NdmspcRoom({
     setActiveUrl(nextUrl);
   };
 
+  /** Bringing a file into the room: the name in flight, its progress, the result, and any error. */
+  const [uploading, setUploading] = useState(false);
+  const [uploadName, setUploadName] = useState("");
+  const [progress, setProgress] = useState(0);
+  const [uploadResult, setUploadResult] = useState<{
+    name: string;
+    path: string;
+    bytes: number;
+  } | null>(null);
+  const [uploadError, setUploadError] = useState("");
+  /** The file whose name the room already holds, awaiting an overwrite-or-rename choice. */
+  const [pendingUpload, setPendingUpload] = useState<File | null>(null);
+  const [renameTo, setRenameTo] = useState("");
+  /** Whether the collision dialog is set to replace the existing file rather than rename. */
+  const [overwriteExisting, setOverwriteExisting] = useState(false);
+  const uploadFile = (file: File, options?: { name?: string; force?: boolean }) => {
+    setUploading(true);
+    setUploadName((options?.name ?? file.name).replace(/.*[\\/]/, ""));
+    setProgress(0);
+    setUploadResult(null);
+    setUploadError("");
+    void room$
+      .upload(file, { ...options, onProgress: setProgress })
+      .then((result) => {
+        setUploadResult(result);
+        // Show it in the Storage list straight away.
+        loadFiles();
+      })
+      .catch((error: unknown) => {
+        if ((error as Error).name === "UploadNameExistsError") {
+          setPendingUpload(file);
+          setRenameTo(suggestUploadName(file.name));
+          setOverwriteExisting(false);
+        } else {
+          setUploadError(messageOf(error));
+        }
+      })
+      .finally(() => setUploading(false));
+  };
+
+  /** The room's files, for the Files dialog: list them, copy a path to pass to a tool. */
+  const [filesOpen, setFilesOpen] = useState(false);
+  const [files, setFiles] = useState<
+    Array<{ name: string; path: string; size: number; modified: number }>
+  >([]);
+  const [filesLoading, setFilesLoading] = useState(false);
+  const [filesError, setFilesError] = useState("");
+  const loadFiles = () => {
+    setFilesLoading(true);
+    setFilesError("");
+    void room$
+      .files()
+      .then((list) => setFiles(list))
+      .catch((error: unknown) => setFilesError(messageOf(error)))
+      .finally(() => setFilesLoading(false));
+  };
+  const openFiles = () => {
+    setFilesOpen(true);
+    loadFiles();
+  };
+
   return (
     <TooltipProvider delay={300}>
       <div
@@ -401,6 +503,18 @@ export default function NdmspcRoom({
               Connect
             </Button>
           )}
+          {/* What the room holds: a table of files to copy a path from, and to upload into. */}
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={!connected}
+            onClick={openFiles}
+            title="Storage (until the room scales to zero)"
+          >
+            <Database className="h-3.5 w-3.5" />
+            Storage
+          </Button>
           <Button
             type="button"
             variant="outline"
@@ -430,6 +544,11 @@ export default function NdmspcRoom({
               Tools
             </Button>
           )}
+          {uploadError !== "" ? (
+            <span className="truncate text-[11px] text-destructive" title={uploadError}>
+              {uploadError}
+            </span>
+          ) : null}
           {/* The bodies share one toolbar and one surface: a toggle swaps what fills it, so the
               analysis gets the space the tools would have used. */}
           {room$.error !== null ? (
@@ -439,6 +558,249 @@ export default function NdmspcRoom({
             </span>
           ) : null}
         </div>
+
+        {/* The upload in flight: a progress dialog, so a large file is visibly moving. */}
+        {uploading ? (
+          <Dialog open>
+            <DialogContent>
+              <DialogHeader>
+                <DialogTitle>Uploading {uploadName}…</DialogTitle>
+                <DialogDescription>
+                  Writing the file into the room. It is kept only until the room goes idle.
+                </DialogDescription>
+              </DialogHeader>
+              <div className="h-2 w-full overflow-hidden rounded bg-muted">
+                <div
+                  className="h-full bg-primary transition-all"
+                  style={{ width: `${Math.round(progress * 100)}%` }}
+                />
+              </div>
+              <p className="text-right text-[11px] text-muted-foreground tabular-nums">
+                {Math.round(progress * 100)}%
+              </p>
+            </DialogContent>
+          </Dialog>
+        ) : null}
+
+        {/* Stored correctly: where it landed, and that it does not outlive the pod. */}
+        {uploadResult !== null ? (
+          <Dialog
+            open
+            onOpenChange={(next) => {
+              if (!next) setUploadResult(null);
+            }}
+          >
+            <DialogContent>
+              <DialogHeader>
+                <DialogTitle>File uploaded</DialogTitle>
+                <DialogDescription>
+                  Stored in the room at{" "}
+                  <span className="font-mono text-foreground">{uploadResult.path}</span>
+                  {uploadResult.bytes > 0 ? ` (${formatBytes(uploadResult.bytes)})` : ""}.
+                </DialogDescription>
+              </DialogHeader>
+              <p className="text-[11px] text-muted-foreground">
+                It lives only until this room goes idle (scales to zero) — upload it again, or open
+                it by URL, when it must last longer.
+              </p>
+              <DialogFooter>
+                <Button
+                  variant="outline"
+                  onClick={() => void copyText(uploadResult.path)}
+                  title="Copy the full path"
+                >
+                  <Copy className="h-3.5 w-3.5" />
+                  Copy path
+                </Button>
+                <Button onClick={() => setUploadResult(null)}>Close</Button>
+              </DialogFooter>
+            </DialogContent>
+          </Dialog>
+        ) : null}
+
+        {/* What the room holds: each file with its size and a copyable path. */}
+        {filesOpen ? (
+          <Dialog
+            open
+            onOpenChange={(next) => {
+              if (!next) setFilesOpen(false);
+            }}
+          >
+            <DialogContent className="sm:max-w-lg">
+              <DialogHeader>
+                <DialogTitle>Storage</DialogTitle>
+                <DialogDescription>
+                  Files in the room. They live only until the room goes idle (scales to zero) — copy
+                  a path to pass it to a tool, or add a file to bring one in.
+                </DialogDescription>
+              </DialogHeader>
+
+              {/* Bring a file in: the toolbar's Upload, moved into the dialog. */}
+              <div className="flex items-center gap-2">
+                {readOnly ? null : (
+                  <label
+                    className={cn(
+                      "inline-flex h-8 cursor-pointer items-center gap-1 rounded-md border border-input bg-background px-2 text-xs font-medium transition-colors hover:bg-accent",
+                      (uploading || !connected) && "pointer-events-none opacity-50",
+                    )}
+                    title="Add a file to the room (until it scales to zero)"
+                  >
+                    {uploading ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Upload className="h-3.5 w-3.5" />
+                    )}
+                    Add file
+                    <input
+                      type="file"
+                      className="hidden"
+                      disabled={uploading || !connected}
+                      onChange={(event) => {
+                        const file = event.target.files?.[0];
+                        event.target.value = "";
+                        if (file !== undefined) uploadFile(file);
+                      }}
+                    />
+                  </label>
+                )}
+                {uploading ? (
+                  <div className="flex min-w-0 flex-1 items-center gap-2">
+                    <div className="h-2 min-w-0 flex-1 overflow-hidden rounded bg-muted">
+                      <div
+                        className="h-full bg-primary transition-all"
+                        style={{ width: `${Math.round(progress * 100)}%` }}
+                      />
+                    </div>
+                    <span className="shrink-0 text-[11px] text-muted-foreground tabular-nums">
+                      {Math.round(progress * 100)}%
+                    </span>
+                  </div>
+                ) : null}
+              </div>
+              {filesError !== "" ? (
+                <p className="text-[11px] text-destructive">{filesError}</p>
+              ) : null}
+              <div className="max-h-72 overflow-auto rounded border border-border/40 bg-muted/20 p-2">
+                <table className="w-full border-collapse">
+                  <thead>
+                    <tr className="text-[10px] tracking-wide text-muted-foreground uppercase">
+                      <th className="px-2 py-1 text-left font-medium">Name</th>
+                      <th className="px-2 py-1 text-right font-medium">Size</th>
+                      <th className="w-8 px-2 py-1" />
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {files.map((entry) => (
+                      <tr key={entry.path} className="border-t border-border/30">
+                        <td
+                          className="max-w-0 truncate px-2 py-1 text-[12px] text-foreground"
+                          title={entry.name}
+                        >
+                          {entry.name}
+                        </td>
+                        <td className="px-2 py-1 text-right text-[11px] whitespace-nowrap text-muted-foreground tabular-nums">
+                          {formatBytes(entry.size)}
+                        </td>
+                        <td className="px-2 py-1 text-right">
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon-sm"
+                            onClick={() => void copyText(entry.path)}
+                            title={`Copy ${entry.path}`}
+                            aria-label={`Copy the path of ${entry.name}`}
+                          >
+                            <Copy className="h-3.5 w-3.5" />
+                          </Button>
+                        </td>
+                      </tr>
+                    ))}
+                    {files.length === 0 && !filesLoading ? (
+                      <tr>
+                        <td className="px-2 py-2 text-[11px] text-muted-foreground" colSpan={3}>
+                          No files.
+                        </td>
+                      </tr>
+                    ) : null}
+                  </tbody>
+                </table>
+              </div>
+              <DialogFooter>
+                <Button variant="outline" onClick={loadFiles} disabled={filesLoading}>
+                  {filesLoading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+                  Refresh
+                </Button>
+                <Button onClick={() => setFilesOpen(false)}>Close</Button>
+              </DialogFooter>
+            </DialogContent>
+          </Dialog>
+        ) : null}
+
+        {/* A name the room already holds: keep the name and replace the file, or upload under another. */}
+        {pendingUpload !== null ? (
+          <Dialog
+            open
+            onOpenChange={(next) => {
+              if (!next) setPendingUpload(null);
+            }}
+          >
+            <DialogContent>
+              <DialogHeader>
+                <DialogTitle>File already exists</DialogTitle>
+                <DialogDescription>
+                  The room already holds a file named{" "}
+                  <span className="font-medium text-foreground">
+                    {pendingUpload.name.replace(/.*[\\/]/, "")}
+                  </span>
+                  .
+                </DialogDescription>
+              </DialogHeader>
+
+              <label className="flex items-center gap-1.5 text-xs">
+                <input
+                  type="checkbox"
+                  className="h-3.5 w-3.5 accent-primary"
+                  checked={overwriteExisting}
+                  onChange={(event) => setOverwriteExisting(event.target.checked)}
+                />
+                Overwrite the existing file
+              </label>
+
+              {overwriteExisting ? (
+                <p className="text-[11px] text-muted-foreground">
+                  The file in the room is replaced.
+                </p>
+              ) : (
+                <div className="flex flex-col gap-1.5">
+                  <span className="text-[11px] text-muted-foreground">Upload as</span>
+                  <Input
+                    value={renameTo}
+                    onChange={(event) => setRenameTo(event.target.value)}
+                    aria-label="New file name"
+                    placeholder="new-name.root"
+                  />
+                </div>
+              )}
+
+              <DialogFooter>
+                <Button
+                  disabled={!overwriteExisting && renameTo.trim() === ""}
+                  onClick={() => {
+                    const file = pendingUpload;
+                    setPendingUpload(null);
+                    if (overwriteExisting) uploadFile(file, { force: true });
+                    else uploadFile(file, { name: renameTo.trim() });
+                  }}
+                >
+                  Upload
+                </Button>
+                <Button variant="outline" onClick={() => setPendingUpload(null)}>
+                  Cancel
+                </Button>
+              </DialogFooter>
+            </DialogContent>
+          </Dialog>
+        ) : null}
 
         {/* The analysis view or the tool panel; handing the tool panel this room's session keeps both
             the panel and the toolbar's refresh on one connection, so the panel shows no refresh

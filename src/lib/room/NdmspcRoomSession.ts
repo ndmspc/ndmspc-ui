@@ -6,9 +6,19 @@
  * ready, lists the room's MCP tools. Framework-agnostic: `getState()` /
  * `subscribe()` for React (via `useNdmspcRoom`) or any other consumer.
  */
+import { beginActivity } from "../activity";
+import type { NdmspcActivityHandle } from "../activity";
 import { NdmspcMcpClient } from "../mcp";
 import type { NdmspcMcpTool } from "../mcp";
-import { DEFAULT_REQUEST_TIMEOUT_MS, NdmspcWsClient } from "./NdmspcWsClient";
+import { notify } from "../notifications";
+import { splitToolName } from "../tools";
+import {
+  CANCELLED_REQUEST_CODE,
+  DEFAULT_REQUEST_TIMEOUT_MS,
+  NdmspcWsClient,
+  NdmspcWsRequestError,
+} from "./NdmspcWsClient";
+import { failureOf } from "./reply";
 import type { NdmspcMessageHandler, NdmspcServerStats, NdmspcWsState } from "./types";
 import { roomWsUrl } from "./url";
 
@@ -31,6 +41,13 @@ export interface NdmspcRoomSnapshot extends NdmspcWsState {
 
 /** What a read-only session says where a tool list would be. */
 const READ_ONLY_HINT = "Read-only session: this link cannot list the room's tools.";
+
+/**
+ * A success notice is only shown when the call actually waited this long. Every websocket call blocks
+ * the app (see `activity/`), but a group/session switch or a folder expand answers at once — toasting
+ * each of those would be noise. A real run is well past this. Failures always notify.
+ */
+const NOTIFY_SUCCESS_MIN_MS = 800;
 
 /** Options for {@link NdmspcRoomSession}. */
 export interface NdmspcRoomSessionOptions {
@@ -92,11 +109,19 @@ export class NdmspcRoomSession {
   /** How long an action's reply is waited for; see {@link NdmspcRoomSessionOptions.timeoutMs}. */
   private readonly timeoutMs: number;
   private readonly listeners = new Set<() => void>();
+  /** The wait recorded while the connection is being established (see `syncConnectionActivity`). */
+  private connectionActivity: NdmspcActivityHandle | null = null;
+  /** The room's `/api` base, for the out-of-band cancel request. */
+  private readonly apiUrl: string;
+  /** Supplies the `Authorization` header for the cancel request. */
+  private readonly getAuthHeaders: () => Record<string, string>;
 
   constructor(options: NdmspcRoomSessionOptions) {
     this.autoConnect = options.autoConnect ?? true;
     this.readOnly = options.readOnly ?? false;
     this.timeoutMs = options.timeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
+    this.apiUrl = options.apiUrl;
+    this.getAuthHeaders = options.getAuthHeaders ?? (() => ({}));
     this.ws = new NdmspcWsClient({
       wsUrl:
         options.wsUrl || roomWsUrl(options.apiUrl, { room: options.room, token: options.token }),
@@ -105,7 +130,7 @@ export class NdmspcRoomSession {
     });
     this.mcp = new NdmspcMcpClient({
       baseUrl: options.apiUrl,
-      getAuthHeaders: options.getAuthHeaders,
+      getAuthHeaders: this.getAuthHeaders,
       fetchImpl: options.fetchImpl,
       // The same limit as the websocket path, so a slow action behaves the same whichever way it is run.
       ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
@@ -176,9 +201,11 @@ export class NdmspcRoomSession {
     // websocket change implied.
     this.unsubscribe = this.ws.subscribe(() => {
       this.sampleStats();
+      this.syncConnectionActivity();
       this.syncTools();
       this.rebuild();
     });
+    this.syncConnectionActivity();
     if (this.autoConnect) this.ws.connect();
   };
 
@@ -190,6 +217,8 @@ export class NdmspcRoomSession {
     this.started = false;
     this.unsubscribe?.();
     this.unsubscribe = null;
+    this.connectionActivity?.end();
+    this.connectionActivity = null;
     this.ws.dispose();
     this.listed = false;
     this.tools = [];
@@ -228,20 +257,206 @@ export class NdmspcRoomSession {
    *
    * A tool name is a handler key with `/` written as `_`; the `method` the MCP
    * schema adds is the frame's transport verb, not part of the payload.
+   *
+   * This is the one place every websocket action passes through, so it is where the app-wide wait is
+   * recorded: the call registers an {@link beginActivity} (which the overlay renders) and reports the
+   * outcome through {@link notify} — the reason a run needs no per-view wiring.
    */
   invoke = async (name: string, args: Record<string, unknown> = {}): Promise<unknown> => {
     const { method, ...payload } = args;
-    const reply = await this.ws.request({
-      method: typeof method === "string" ? method : "POST",
-      path: name.replace(/_/g, "/"),
-      payload,
-      timeoutMs: this.timeoutMs,
+    const transport = typeof method === "string" ? method : "POST";
+    const verb =
+      transport === "DELETE" ? "Deleting" : transport === "PATCH" ? "Updating" : "Running";
+    const { action } = splitToolName(name);
+    // The id the request goes out under, so the overlay's Cancel can stop waiting on it.
+    let requestId = "";
+    const activity = beginActivity({
+      label: `${verb} ${action}`,
+      detail: detailOf(payload),
+      describe: "Please wait — this may take a while.",
+      cancel: () => {
+        if (requestId === "") return;
+        this.ws.cancel(requestId); // stop waiting at once
+        this.cancelRequest(requestId); // and ask the server to stop the action
+      },
     });
-    return reply.payload;
+    const startedAt = Date.now();
+    try {
+      const reply = await this.ws.request({
+        method: transport,
+        path: name.replace(/_/g, "/"),
+        payload,
+        timeoutMs: this.timeoutMs,
+        onRequestId: (id) => {
+          requestId = id;
+        },
+      });
+      // The server reporting that it stopped the action is a cancel, not a failure: raise it as the
+      // same `cancelled` error a local cancel uses, so the catch below stays quiet about it.
+      if (isCancelledReply(reply.payload)) {
+        throw new NdmspcWsRequestError("Cancelled", CANCELLED_REQUEST_CODE);
+      }
+      // A refusal resolves with the handler's own envelope, so it has to be read to be reported.
+      const refusal = failureOf(reply.payload);
+      if (refusal !== "") {
+        notify({ level: "error", title: `${action} failed`, description: refusal });
+      } else if (transport === "POST" && Date.now() - startedAt >= NOTIFY_SUCCESS_MIN_MS) {
+        notify({ level: "success", title: `${action} finished` });
+      }
+      return reply.payload;
+    } catch (error) {
+      // A cancel is the user's own doing, not a failure: the view that started the run shows it as
+      // cancelled and clears its busy state, so no failure notice is raised for it.
+      const cancelled =
+        error instanceof NdmspcWsRequestError && error.code === CANCELLED_REQUEST_CODE;
+      if (!cancelled) {
+        notify({ level: "error", title: `${action} failed`, description: messageOf(error) });
+      }
+      throw error;
+    } finally {
+      activity.end();
+    }
   };
 
   /** Sends a raw websocket frame (for advanced use). */
   send = (frame: Record<string, unknown>): boolean => this.ws.send(frame);
+
+  /**
+   * Lists the files in the room's working directory — what a browser brought in, and what the room
+   * made. Ephemeral, like the uploads.
+   */
+  files = async (): Promise<
+    Array<{ name: string; path: string; size: number; modified: number }>
+  > => {
+    const response = await fetch(apiEndpoint(this.apiUrl, "/files"), {
+      headers: this.getAuthHeaders(),
+    });
+    if (!response.ok) throw new Error(`listing failed (${response.status})`);
+    const body = (await response.json()) as { files?: Array<Record<string, unknown>> };
+    const out: Array<{ name: string; path: string; size: number; modified: number }> = [];
+    for (const entry of body.files ?? []) {
+      out.push({
+        name: typeof entry["name"] === "string" ? entry["name"] : "",
+        path: typeof entry["path"] === "string" ? entry["path"] : "",
+        size: typeof entry["size"] === "number" ? entry["size"] : 0,
+        modified: typeof entry["modified"] === "number" ? entry["modified"] : 0,
+      });
+    }
+    return out;
+  };
+
+  /**
+   * Asks the server to stop the action registered under a request id.
+   *
+   * Out of band, over HTTP. The action runs on the server's worker, but ROOT delivers a websocket
+   * connection's next frame only after the previous request has been answered — so a cancel on the
+   * socket arrives too late. `POST {api}/cancel` is handled inline on the server's request thread,
+   * which is free while the action runs, so it reaches the action mid-run. Best effort: the caller's
+   * wait is already released by {@link NdmspcWsClient.cancel}.
+   */
+  cancelRequest = (requestId: string): void => {
+    if (requestId === "") return;
+    void fetch(cancelUrl(this.apiUrl), {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...this.getAuthHeaders() },
+      body: JSON.stringify({ requestId }),
+    }).catch(() => {
+      // Best effort: the caller has already stopped waiting.
+    });
+  };
+
+  /**
+   * Uploads a file into the room, chunk by chunk, and resolves with the name it is stored under.
+   *
+   * The file lands in the room's working directory. It is **ephemeral**: the room scales to zero and
+   * the file is gone — a file that must last is opened by URL instead. Chunked because ROOT does not
+   * expose its request-size limit; `XMLHttpRequest` is used because `fetch` cannot report progress.
+   *
+   * A name the room already holds is refused (`force` re-uploads over it); the rejection carries
+   * `name === "UploadNameExistsError"` so a caller can offer to overwrite or rename. `options.name`
+   * uploads under another name.
+   */
+  upload = (
+    file: File,
+    options?: {
+      name?: string;
+      force?: boolean;
+      /** Called with the fraction (0..1) uploaded so far. */
+      onProgress?: (fraction: number) => void;
+    },
+  ): Promise<{ name: string; path: string; bytes: number }> =>
+    new Promise((resolve, reject) => {
+      const chunkSize = 8 * 1024 * 1024;
+      const name = safeUploadName(options?.name ?? file.name);
+      const post = (offset: number): void => {
+        const last = offset + chunkSize >= file.size;
+        const xhr = new XMLHttpRequest();
+        xhr.open(
+          "POST",
+          apiEndpoint(this.apiUrl, "/upload", {
+            name,
+            offset: String(offset),
+            last: last ? "1" : "0",
+            ...(options?.force === true ? { force: "1" } : {}),
+          }),
+        );
+        for (const [header, value] of Object.entries(this.getAuthHeaders())) {
+          xhr.setRequestHeader(header, value);
+        }
+        if (options?.onProgress !== undefined && file.size > 0) {
+          xhr.upload.onprogress = (event) => {
+            options.onProgress?.((offset + event.loaded) / file.size);
+          };
+        }
+        xhr.onload = () => {
+          if (xhr.status < 200 || xhr.status >= 300) {
+            reject(new Error(`upload failed (${xhr.status})`));
+            return;
+          }
+          if (isUploadExists(xhr.responseText)) {
+            const error = new Error(`the room already has a file named ${name}`);
+            error.name = "UploadNameExistsError";
+            reject(error);
+            return;
+          }
+          if (last) {
+            options?.onProgress?.(1);
+            resolve(uploadResult(xhr.responseText, name));
+          } else {
+            post(offset + chunkSize);
+          }
+        };
+        xhr.onerror = () => reject(new Error("upload failed"));
+        xhr.send(file.slice(offset, offset + chunkSize));
+      };
+      post(0);
+    });
+
+  /**
+   * Records the connection itself as a wait while the socket is opening or authenticating, so the
+   * app-wide overlay covers loading a room the same way it covers a run. It ends the moment the
+   * connection is ready (or fails); a reconnect starts a fresh one, and the overlay's own short
+   * delay keeps a brief blip from flashing.
+   */
+  private syncConnectionActivity(): void {
+    const phase = this.ws.getState().phase;
+    const busy = phase === "connecting" || phase === "authenticating";
+    if (!busy) {
+      this.connectionActivity?.end();
+      this.connectionActivity = null;
+      return;
+    }
+    // The socket is opened before the token is asked for, so the label moves from loading to signing
+    // in while it is the same wait on screen.
+    const signingIn = phase === "authenticating";
+    const label = signingIn ? "Signing in" : "Loading room";
+    const describe = signingIn ? "Please wait — signing in." : "Please wait — opening the room.";
+    if (this.connectionActivity === null) {
+      this.connectionActivity = beginActivity({ label, describe });
+    } else {
+      this.connectionActivity.update({ label, describe });
+    }
+  }
 
   /**
    * Lists the tools while the connection is up, and drops them when it is not.
@@ -311,6 +526,72 @@ export class NdmspcRoomSession {
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : "Unknown error";
+}
+
+/** A short one-line context for the wait overlay: the combination it acts on; "" when there is none. */
+function detailOf(payload: Record<string, unknown>): string {
+  const path = Array.isArray(payload["path"])
+    ? (payload["path"] as unknown[]).filter((id): id is string => typeof id === "string")
+    : [];
+  return path.join(" / ");
+}
+
+/** Whether a resolved reply is the server saying the action was cancelled. */
+function isCancelledReply(payload: unknown): boolean {
+  return (
+    typeof payload === "object" &&
+    payload !== null &&
+    !Array.isArray(payload) &&
+    (payload as Record<string, unknown>)["code"] === "cancelled"
+  );
+}
+
+/** `{api base}/cancel`, keeping any query the base carries (the room id and the token). */
+function cancelUrl(apiUrl: string): string {
+  return apiEndpoint(apiUrl, "/cancel");
+}
+
+/** `{api base}<suffix>`, keeping the base's own query and adding any extra parameters. */
+function apiEndpoint(apiUrl: string, suffix: string, extra?: Record<string, string>): string {
+  const [base, query] = apiUrl.split("?", 2);
+  const params = new URLSearchParams(query ?? "");
+  for (const [key, value] of Object.entries(extra ?? {})) params.set(key, value);
+  const search = params.toString();
+  return `${(base ?? apiUrl).replace(/\/$/, "")}${suffix}${search === "" ? "" : `?${search}`}`;
+}
+
+/** A safe upload name: directories stripped, only conservative characters kept. */
+function safeUploadName(raw: string): string {
+  const base = raw.replace(/.*[\\/]/, "");
+  const clean = base.replace(/[^A-Za-z0-9._-]/g, "_");
+  return clean === "" || clean === "." || clean === ".." ? "upload.root" : clean;
+}
+
+/** Whether an upload reply is the room refusing a name it already holds. */
+function isUploadExists(responseText: string): boolean {
+  try {
+    const parsed = JSON.parse(responseText) as Record<string, unknown>;
+    return parsed["code"] === "exists";
+  } catch {
+    return false;
+  }
+}
+
+/** The stored file's details from an upload reply (falls back to the name when the body is odd). */
+function uploadResult(
+  responseText: string,
+  name: string,
+): { name: string; path: string; bytes: number } {
+  try {
+    const parsed = JSON.parse(responseText) as Record<string, unknown>;
+    return {
+      name: typeof parsed["file"] === "string" ? parsed["file"] : name,
+      path: typeof parsed["path"] === "string" ? parsed["path"] : name,
+      bytes: typeof parsed["bytes"] === "number" ? parsed["bytes"] : 0,
+    };
+  } catch {
+    return { name, path: name, bytes: 0 };
+  }
 }
 
 function objectOf(value: unknown): Record<string, unknown> {

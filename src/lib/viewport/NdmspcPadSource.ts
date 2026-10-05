@@ -37,6 +37,11 @@ export interface NdmspcPadSourceOptions {
   defaultPad?: string;
   /** The tab an object with no target goes to. Defaults to `main`. */
   defaultTab?: string;
+  /**
+   * Whether a new pad keeps a tab per drawing (`true`, the default) or replaces the previous tab
+   * (`false`) — one drawing at a time. A pad's own `addTabs` overrides it once the user has toggled it.
+   */
+  defaultAddTabs?: boolean;
 }
 
 /** What a viewport draws, plus where the last object arrived and the last complaint. */
@@ -65,6 +70,8 @@ export class NdmspcPadSource {
   private readonly dispatchFn: NdmspcActionReporter | undefined;
   private readonly defaultPad: string;
   private readonly defaultTab: string;
+  /** Whether a freshly created pad keeps a tab per drawing (see {@link NdmspcPadSourceOptions}). */
+  private defaultAddTabs: boolean;
   private snapshot: NdmspcPadSnapshot;
   private readonly listeners = new Set<() => void>();
 
@@ -73,6 +80,7 @@ export class NdmspcPadSource {
     this.dispatchFn = options.dispatch;
     this.defaultPad = options.defaultPad ?? NDMSPC_DEFAULT_PAD;
     this.defaultTab = options.defaultTab ?? "main";
+    this.defaultAddTabs = options.defaultAddTabs ?? true;
     this.snapshot = this.rebuild();
   }
 
@@ -97,6 +105,18 @@ export class NdmspcPadSource {
     const pad = this.padInHand();
     const placements = placementsOf(payload, pad, this.defaultTab);
     if (placements.length === 0) return;
+
+    // A pad that does not keep tabs starts each drawing from nothing: its previous tabs are dropped
+    // once, before this payload's placements go in, so it ends up holding only what the drawing asked
+    // for (normally one tab) instead of accumulating a tab per drawing.
+    for (const padId of new Set(placements.map((placement) => placement.padId))) {
+      const target = this.layout.pads.find((one) => one.id === padId);
+      if (target === undefined || target.addTabs !== false || target.tabs.length === 0) continue;
+      this.layout = {
+        ...this.layout,
+        pads: this.layout.pads.map((one) => (one.id === padId ? { ...one, tabs: [] } : one)),
+      };
+    }
 
     // One object in a pad is "show me this": a browser click draws a single object, and the pad has to
     // switch to it — even when its tab is one that is already there, so clicking an object again brings
@@ -163,6 +183,20 @@ export class NdmspcPadSource {
     this.layout = { ...this.layout, pads };
     this.active = { padId, tabId };
     this.publish();
+  }
+
+  /** Whether a pad keeps a tab per drawing (`true`) or replaces the previous one (`false`). */
+  setPadAddTabs(padId: string, addTabs: boolean): void {
+    this.layout = {
+      ...this.layout,
+      pads: this.layout.pads.map((pad) => (pad.id === padId ? { ...pad, addTabs } : pad)),
+    };
+    this.publish();
+  }
+
+  /** The default a **new** pad starts from (a group's rule); pads already created are left alone. */
+  setDefaultAddTabs(addTabs: boolean): void {
+    this.defaultAddTabs = addTabs;
   }
 
   /**
@@ -272,6 +306,8 @@ export class NdmspcPadSource {
         id: padId,
         title: padId,
         tabs: [{ id: tabId, label: tabLabel, objects: [object] }],
+        // Only when it differs from the default: `undefined` already reads as "adds tabs".
+        ...(this.defaultAddTabs ? {} : { addTabs: false }),
         ...(reveal ? { activeTabId: tabId } : {}),
       });
     } else {

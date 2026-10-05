@@ -253,6 +253,7 @@ export default function NdmspcPadView({
         onActiveTabChange={(padId, tabId) => viewport.source.setActiveTab(padId, tabId)}
         onCloseTab={(padId, tabId) => viewport.source.closeTab(padId, tabId)}
         onClear={(padId) => viewport.source.clear(padId)}
+        onToggleAddTabs={(padId, addTabs) => viewport.source.setPadAddTabs(padId, addTabs)}
         onClearAll={() => viewport.source.clear()}
         actions={hasDefaults ? defaults : undefined}
         // With every pad gone there is no toolbar to hold the button, so the empty state carries it.
