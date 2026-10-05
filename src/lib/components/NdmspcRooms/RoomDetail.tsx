@@ -5,6 +5,7 @@
  * cached `room_status` payload — the same information `ndmspc-room-tui` shows.
  */
 import {
+  ArrowUpCircle,
   ArrowUpRight,
   ChevronDown,
   ChevronRight,
@@ -39,6 +40,11 @@ export interface RoomDetailProps {
   onStatus: () => void;
   onDelete: () => void;
   /**
+   * Opens the update dialog for this room: rolling it onto a chosen image tag (a newer one to upgrade,
+   * an older one to revert). When omitted, the detail pane offers no update action.
+   */
+  onUpdate?: () => void;
+  /**
    * Enters the room: called with the room's `/api` URL (carrying `?room=<id>`
    * and, for a room that enforces access, the token of the selected level) and
    * the room it is for. When omitted, the detail pane offers no enter action.
@@ -62,6 +68,7 @@ export default function RoomDetail({
   busy,
   onStatus,
   onDelete,
+  onUpdate,
   onEnter,
   showOwner = false,
   ttl = 0,
@@ -145,6 +152,16 @@ export default function RoomDetail({
             onClick={onStatus}
             icon={<RefreshCw className="h-3.5 w-3.5" />}
           />
+          {/* Upgrade or revert: opens the tag picker. A room still being created or waiting for a pod
+              has nothing to roll yet, so the button waits with it. */}
+          {onUpdate ? (
+            <DetailAction
+              label="Update image"
+              disabled={busy || noPods}
+              onClick={onUpdate}
+              icon={<ArrowUpCircle className="h-3.5 w-3.5" />}
+            />
+          ) : null}
           <DetailAction
             label="Delete room"
             disabled={busy}

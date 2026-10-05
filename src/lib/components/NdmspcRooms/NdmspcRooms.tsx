@@ -11,7 +11,7 @@
  * or standalone against an anonymous router.
  */
 import { Download, Loader2, Plus, Server, ShieldCheck, Upload } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useDefaultLayout } from "react-resizable-panels";
 import type { LayoutStorage } from "react-resizable-panels";
 
@@ -28,7 +28,12 @@ import { cn } from "../../utils";
 import { Button } from "../ui/button";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "../ui/resizable";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
-import { ConfirmCloseDialog, CreateRoomDialog, RestoreRoomsDialog } from "./dialogs";
+import {
+  ConfirmCloseDialog,
+  CreateRoomDialog,
+  RestoreRoomsDialog,
+  UpdateRoomDialog,
+} from "./dialogs";
 import { downloadJson } from "./format";
 import RoomDetail from "./RoomDetail";
 import RoomRouterPanel from "./RoomRouterPanel";
@@ -77,7 +82,7 @@ export interface NdmspcRoomsProps {
   className?: string;
 }
 
-type DialogKind = "none" | "create" | "delete" | "restore";
+type DialogKind = "none" | "create" | "delete" | "restore" | "update";
 
 export default function NdmspcRooms({
   baseUrl = "",
@@ -240,6 +245,26 @@ export default function NdmspcRooms({
     void rooms.status(current.room);
   };
 
+  /**
+   * Rolls the selected room onto a tag or a full image it has run. The dialog owns the version choice
+   * and the in-use confirm-and-force; this only hands its outcome back.
+   */
+  const updateImage = (target: { tag?: string; image?: string }, force: boolean) => {
+    if (current === null)
+      return Promise.resolve({ ok: false, code: "", error: "No room selected." });
+    setNotice("");
+    return rooms.upgrade(current.room, target, { force });
+  };
+
+  // The selected room's version history, loaded when the update dialog opens. Stabilised by room id (and
+  // the service's stable `versions`) so the dialog's effect does not refetch on every parent render.
+  const selectedRoomId = current?.room ?? "";
+  const readVersions = rooms.versions;
+  const getVersions = useCallback(
+    () => (selectedRoomId === "" ? Promise.resolve([]) : readVersions(selectedRoomId)),
+    [selectedRoomId, readVersions],
+  );
+
   const backup = () => {
     setNotice("");
     void rooms.backup().then((document) => {
@@ -297,6 +322,7 @@ export default function NdmspcRooms({
       selected={index}
       now={now}
       ttl={rooms.ttl}
+      currentTag={rooms.currentTag ?? ""}
       showOwner={showOwner}
       onSelect={(next) => {
         setNotice("");
@@ -316,6 +342,10 @@ export default function NdmspcRooms({
       showOwner={showOwner}
       onStatus={showStatus}
       onDelete={() => setDialog("delete")}
+      onUpdate={() => {
+        setNotice("");
+        setDialog("update");
+      }}
       onEnter={(apiUrl, entry) => {
         // Entering opens the room, so it is in use from here on: which room it was is
         // remembered on the service, so the row it came from reads as active while the
@@ -508,6 +538,20 @@ export default function NdmspcRooms({
             result={restoreResult}
             error={restoreStarted && restoreResult === null ? rooms.error : ""}
             onRestore={confirmRestore}
+            onClose={() => setDialog("none")}
+          />
+        ) : null}
+        {dialog === "update" && current !== null ? (
+          <UpdateRoomDialog
+            room={current.room}
+            currentTag={current.imageTag}
+            currentImage={current.image}
+            tags={rooms.imageTags ?? []}
+            currentDeploymentTag={rooms.currentTag}
+            busy={rooms.busy}
+            busyLabel={rooms.busyLabel}
+            getVersions={getVersions}
+            onUpgrade={updateImage}
             onClose={() => setDialog("none")}
           />
         ) : null}
