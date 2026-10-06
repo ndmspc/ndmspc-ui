@@ -107,6 +107,11 @@ export default function JsrootRenderer({ object, onAction }: NdmspcRendererProps
           started = true;
           lastSize = size;
 
+          // Draw into a fresh container. A pad re-draws the same element when its object changes (a
+          // projection over the previous one, say), and a leftover drawing would otherwise stay beneath
+          // the new one — jsroot appends where the element already holds a canvas.
+          element.replaceChildren();
+
           // The handlers are configured on the painter the draw resolves to, not on the promise.
           void jsroot
             .draw(element, root, drawOpts)
@@ -131,6 +136,8 @@ export default function JsrootRenderer({ object, onAction }: NdmspcRendererProps
         teardown = () => {
           observer.disconnect();
           jsroot.cleanup(element);
+          // Leave nothing behind: the next draw (of a new object in this pad) starts from an empty box.
+          element.replaceChildren();
         };
       })
       .catch((reason: unknown) => {

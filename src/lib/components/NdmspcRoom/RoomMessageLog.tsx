@@ -92,7 +92,7 @@ export default function RoomMessageLog({ messages, onClose }: RoomMessageLogProp
             ) : (
               <div className="font-mono text-[11px]">
                 <p className="mb-2 font-sans text-xs text-destructive">
-                  Not valid JSON — showing the message as text (it may have been truncated).
+                  Not valid JSON — showing the message as text.
                 </p>
                 <pre className="break-all whitespace-pre-wrap text-foreground">{selected.text}</pre>
               </div>

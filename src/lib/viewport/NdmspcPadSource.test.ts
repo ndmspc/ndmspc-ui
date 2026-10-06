@@ -264,6 +264,30 @@ describe("the shown tab", () => {
     expect(source.getState().layout.pads[0]?.activeTabId).toBe("second");
   });
 
+  it("drops the previous drawing when an envelope says replace", () => {
+    // A server that composes the whole picture itself (the browser's overlay canvas, which already
+    // holds every curve) marks the envelope `replace`, so the pad ends up with just that drawing rather
+    // than accumulating one tab per projection.
+    const source = new NdmspcPadSource();
+    source.handle({ pad: { pad: "pad1", tab: "First", kind: "log", value: ["a"] } });
+    source.handle({ pad: { pad: "pad1", tab: "Second", kind: "log", value: ["b"] } });
+    expect(source.getState().layout.pads[0]?.tabs.map((tab) => tab.id)).toEqual([
+      "first",
+      "second",
+    ]);
+
+    source.handle({
+      pad: { pad: "pad1", tab: "Projection", kind: "jsroot", value: {}, replace: true },
+    });
+    expect(source.getState().layout.pads[0]?.tabs.map((tab) => tab.id)).toEqual(["projection"]);
+
+    // And again: it replaces rather than accumulating.
+    source.handle({
+      pad: { pad: "pad1", tab: "Projection", kind: "jsroot", value: {}, replace: true },
+    });
+    expect(source.getState().layout.pads[0]?.tabs.map((tab) => tab.id)).toEqual(["projection"]);
+  });
+
   it("lets a caller pin the tab a user picked", () => {
     const source = new NdmspcPadSource();
     source.handle({ pad: { pad: "pad1", tab: "First", kind: "log", value: ["a"] } });

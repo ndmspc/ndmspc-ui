@@ -11,6 +11,7 @@
  * | shape | widget |
  * | --- | --- |
  * | `format:"tree"` | a tree picker over the property's `nodes` (`../components/NdmspcTree`) |
+ * | `format:"table"` | a table: each `column` titles a cell, and the value is a list of row objects (`./table`) |
  * | `array` of `array` | the levels editor (`./levels`) |
  * | `format:"multiselect"`, or an `array` with options (own `enum`, or `items.enum`) | multi-select |
  * | `format:"select"`, or options on anything else | single select |
@@ -54,6 +55,10 @@ import {
   setItem as setListItem,
   toList,
 } from "./lists";
+import { rootLatex } from "../text/rootLatex";
+import { stepForValue } from "./stepper";
+import { cellType, columnsOf, isTable, setCell, toRows } from "./table";
+import type { NdmspcTableColumn } from "./table";
 
 /** One property of a tool's input schema. */
 type Property = Record<string, unknown>;
@@ -111,6 +116,13 @@ export default function SchemaFields({
 }: SchemaFieldsProps) {
   const properties = propertiesOf(schema);
   const names = Object.keys(properties).filter((name) => !isHidden(name, properties[name]));
+  // A schema may say the order its fields read in (`order: [...]`): a JSON object's keys come sorted,
+  // which is not what a form wants (the Name above the axes it projects). A field the order does not
+  // name keeps its place after the ones it does.
+  const order = Array.isArray(schema?.["order"])
+    ? (schema["order"] as unknown[]).filter((entry): entry is string => typeof entry === "string")
+    : [];
+  if (order.length > 0) names.sort((left, right) => rank(left, order) - rank(right, order));
   // A tool may say something about the whole form (the reshape hint lists the axes and their bins).
   const hint = typeof schema?.["hint"] === "string" ? (schema["hint"] as string) : "";
 
@@ -168,6 +180,7 @@ function SchemaField({
     format === "multiselect" || (format !== "select" && type === "array" && options.length > 0);
   const single = format === "select" || (format === "" && type !== "array" && options.length > 0);
   const isTree = format === "tree";
+  const table = isTable(property);
 
   return (
     <div className="mb-2 space-y-1">
@@ -183,6 +196,8 @@ function SchemaField({
           onChange={onChange}
           onAction={onAction}
         />
+      ) : table ? (
+        <TableField property={property} value={value} disabled={disabled} onChange={onChange} />
       ) : isLevels(property) ? (
         <LevelsField property={property} value={value} disabled={disabled} onChange={onChange} />
       ) : multi ? (
@@ -390,6 +405,138 @@ function TreeField({
 }
 
 /**
+ * A `format:"table"` field: a header of column titles and one line per entry, each column the widget its
+ * type names. The value is the list of row objects. A read-only column is the line's label (it takes the
+ * free space, so the options sit to its right), a boolean column is a checkbox, and a number or string is
+ * an inline control. The header sizes each cell like the line's own, so the columns line up.
+ */
+function TableField({
+  property,
+  value,
+  disabled,
+  onChange,
+}: {
+  property: Property;
+  value: unknown;
+  disabled: boolean;
+  onChange: (value: unknown) => void;
+}) {
+  const columns = columnsOf(property);
+  const rows = toRows(property, value);
+  if (rows.length === 0) {
+    return <p className="text-[10px] text-muted-foreground">No rows.</p>;
+  }
+  return (
+    <div className="overflow-hidden rounded-sm border border-border/20 bg-muted/10">
+      <div className="flex items-center gap-x-3 border-b border-border/20 px-2 py-1">
+        {columns.map((column) => (
+          <TableHeader key={column.key} column={column} />
+        ))}
+      </div>
+      <div className="divide-y divide-border/10">
+        {rows.map((row, index) => (
+          <div key={index} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-2 py-1">
+            {columns.map((column) => (
+              <TableCell
+                key={column.key}
+                column={column}
+                value={row[column.key]}
+                disabled={disabled}
+                onChange={(next) => onChange(setCell(rows, index, column.key, next))}
+              />
+            ))}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * A table's header cell: the column's title, sized like the body cell beneath it so the columns line up.
+ * A boolean column's header is blank — the checkbox carries its own title, and a word over a box that
+ * small would not line up with it.
+ */
+function TableHeader({ column }: { column: NdmspcTableColumn }) {
+  const type = cellType(column);
+  const label = "text-[10px] font-medium text-muted-foreground";
+
+  if (column.readOnly === true) {
+    return <span className={`min-w-0 flex-1 truncate ${label}`}>{column.title ?? column.key}</span>;
+  }
+  if (type === "boolean") {
+    return <span className="size-3.5 shrink-0" aria-hidden="true" />;
+  }
+  if (type === "number" || type === "integer") {
+    return (
+      <span className={`w-16 shrink-0 text-center ${label}`}>{column.title ?? column.key}</span>
+    );
+  }
+  return <span className={`min-w-24 shrink-0 ${label}`}>{column.title ?? column.key}</span>;
+}
+
+/** One cell of a table line: the widget its column's type names; a read-only column is the label. */
+function TableCell({
+  column,
+  value,
+  disabled,
+  onChange,
+}: {
+  column: NdmspcTableColumn;
+  value: unknown;
+  disabled: boolean;
+  onChange: (value: unknown) => void;
+}) {
+  const type = cellType(column);
+  const text = value === undefined || value === null ? "" : String(value);
+  const title = column.title ?? column.key;
+
+  if (column.readOnly === true) {
+    return (
+      <span className="min-w-0 flex-1 break-words text-foreground/90" title={text}>
+        {column.format === "rootlatex" ? rootLatex(text) : text}
+      </span>
+    );
+  }
+  if (type === "boolean") {
+    return (
+      <input
+        type="checkbox"
+        aria-label={title}
+        title={title}
+        className="size-3.5 shrink-0 accent-primary"
+        checked={value === true}
+        disabled={disabled}
+        onChange={(event) => onChange(event.target.checked)}
+      />
+    );
+  }
+  if (type === "number" || type === "integer") {
+    return (
+      <Input
+        type="number"
+        value={text}
+        step={stepForValue(value)}
+        disabled={disabled}
+        aria-label={title}
+        className="h-6 w-16 shrink-0 rounded-sm border-none bg-muted/40 px-1.5 text-[10px] outline-none focus-visible:ring-1 focus-visible:ring-ring/50 disabled:opacity-50"
+        onChange={(event) => onChange(numberOrZero(event.target.value))}
+      />
+    );
+  }
+  return (
+    <Input
+      type="text"
+      value={text}
+      disabled={disabled}
+      aria-label={title}
+      className="h-6 min-w-24 shrink-0 rounded-sm border-none bg-muted/40 px-1.5 text-[10px] outline-none focus-visible:ring-1 focus-visible:ring-ring/50 disabled:opacity-50"
+      onChange={(event) => onChange(event.target.value)}
+    />
+  );
+}
+
+/**
  * The levels editor: one row per navigator level, its bins as small inputs. The shape is the legacy
  * `ArrayOfArraysField` — a row per level, a bin removable while the level holds more than one, a `+`
  * to add one up to the level's bound, a `+` in the header for another level.
@@ -587,6 +734,12 @@ function JsonField({
       {error !== "" ? <p className="text-[10px] text-destructive">{error}</p> : null}
     </>
   );
+}
+
+/** Where a field sits in a schema's `order`: listed ones by their place, the rest after them. */
+function rank(name: string, order: string[]): number {
+  const index = order.indexOf(name);
+  return index === -1 ? order.length : index;
 }
 
 /** A schema's properties, read defensively (an absent or malformed schema yields none). */

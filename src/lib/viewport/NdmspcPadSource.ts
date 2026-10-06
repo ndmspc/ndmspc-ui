@@ -61,6 +61,8 @@ interface Placement {
   object: NdmspcRenderable;
   /** `replace` overwrites the tab; `append` adds one (a drill-down that keeps what came before). */
   mode: "replace" | "append";
+  /** Whether the pad should drop what it was showing first (the object replaces the pad's own). */
+  replace: boolean;
 }
 
 export class NdmspcPadSource {
@@ -106,12 +108,16 @@ export class NdmspcPadSource {
     const placements = placementsOf(payload, pad, this.defaultTab);
     if (placements.length === 0) return;
 
-    // A pad that does not keep tabs starts each drawing from nothing: its previous tabs are dropped
-    // once, before this payload's placements go in, so it ends up holding only what the drawing asked
-    // for (normally one tab) instead of accumulating a tab per drawing.
+    // A pad that does not keep tabs — or a drawing that says `replace` — starts from nothing: its
+    // previous tabs are dropped once, before this payload's placements go in, so it holds only what the
+    // drawing asked for instead of accumulating a tab per drawing.
+    const replacePads = new Set(
+      placements.filter((placement) => placement.replace).map((placement) => placement.padId),
+    );
     for (const padId of new Set(placements.map((placement) => placement.padId))) {
       const target = this.layout.pads.find((one) => one.id === padId);
-      if (target === undefined || target.addTabs !== false || target.tabs.length === 0) continue;
+      if (target === undefined || target.tabs.length === 0) continue;
+      if (target.addTabs !== false && !replacePads.has(padId)) continue;
       this.layout = {
         ...this.layout,
         pads: this.layout.pads.map((one) => (one.id === padId ? { ...one, tabs: [] } : one)),
@@ -147,13 +153,14 @@ export class NdmspcPadSource {
    * Show an object in a pad.
    * @param padId The pad to show it in.
    * @param object The object to draw.
-   * @param options The tab to use (`tabId`), what to call it (`label`), and whether to add a tab
-   *        (`append`) rather than replace the one with that id.
+   * @param options The tab to use (`tabId`), what to call it (`label`), whether to add a tab
+   *        (`append`) rather than replace the one with that id, and whether the pad should drop what it
+   *        was showing first (`replace`).
    */
   show(
     padId: string,
     object: NdmspcRenderable,
-    options: { tabId?: string; label?: string; append?: boolean } = {},
+    options: { tabId?: string; label?: string; append?: boolean; replace?: boolean } = {},
   ): void {
     const label = options.label ?? object.label ?? object.kind;
     this.place({
@@ -162,6 +169,7 @@ export class NdmspcPadSource {
       tabLabel: label,
       object,
       mode: options.append === true ? "append" : "replace",
+      replace: options.replace === true,
     });
   }
 
@@ -422,6 +430,7 @@ function envelopePlacement(
     tabId: slug(label),
     tabLabel: label,
     mode: envelope["append"] === true ? "append" : "replace",
+    replace: envelope["replace"] === true,
     object: {
       kind: stringOf(envelope["kind"]) || "json",
       value: envelope["value"],

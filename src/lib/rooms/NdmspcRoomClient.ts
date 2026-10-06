@@ -549,6 +549,7 @@ function toRoomInfo(value: unknown): NdmspcRoomInfo {
     ready: object["ready"] === true,
     replicas,
     active: object["active"] === undefined ? replicas > 0 : object["active"] === true,
+    activeSince: asNumber(object["activeSince"]),
     state: asString(object["state"]) as NdmspcRoomState | "",
     preparing: object["preparing"] === true,
     phase: asString(object["phase"]) as NdmspcRoomPhase | "",

@@ -8,7 +8,14 @@ import { AlertTriangle, Loader2 } from "lucide-react";
 
 import type { NdmspcRoomInfo } from "../../rooms/types";
 import { cn } from "../../utils";
-import { formatAge, resourcesLabel, resourcesTitle, roomExpiry, roomState } from "./format";
+import {
+  formatAge,
+  resourcesLabel,
+  resourcesTitle,
+  roomExpiry,
+  roomExpiryTitle,
+  roomState,
+} from "./format";
 import type { RoomStateTone } from "./format";
 
 export interface RoomTableProps {
@@ -205,17 +212,11 @@ function RoomRow({
       </span>
       {/* When the router sweeps it, unless it is asked about again or it is in use. A room being
           created is never swept, so that cell keeps saying how long its creation has been running;
-          one that is running says it is in use rather than counting down to a deadline it does not
-          have. */}
+          one that is running says how long it has been in use - and since when - rather than counting
+          down to a deadline it does not have. The tooltip carries the full reading. */}
       <span
         className={cn("truncate", room.preparing ? "text-muted-foreground" : "text-foreground")}
-        title={
-          room.preparing
-            ? "creating"
-            : room.active
-              ? "in use — the router never sweeps a room with a running pod"
-              : `last seen ${formatAge(room.lastSeen, now)}`
-        }
+        title={roomExpiryTitle(room, now)}
       >
         {room.preparing ? formatAge(seenAt, now) : roomExpiry(room, ttl, now)}
       </span>

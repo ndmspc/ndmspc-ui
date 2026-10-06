@@ -157,7 +157,8 @@ export function CreateRoomDialog({
 
         {busy ? (
           <p className="text-xs text-amber-600">
-            Still running: {busyLabel}. Wait until it finishes.
+            {/* The label already says what is running, so this adds only what to do about it. */}
+            {busyLabel} — wait for it to finish.
           </p>
         ) : null}
 
@@ -216,7 +217,9 @@ export function ConfirmCloseDialog({
             Its creation is still running and will be cancelled.
           </p>
         ) : null}
-        {busy ? <p className="text-xs text-amber-600">Still running: {busyLabel}.</p> : null}
+        {busy ? (
+          <p className="text-xs text-amber-600">{busyLabel} — wait for it to finish.</p>
+        ) : null}
 
         <AlertDialogFooter>
           <AlertDialogCancel>Cancel</AlertDialogCancel>

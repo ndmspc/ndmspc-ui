@@ -10,6 +10,7 @@ function makeState(): NdmspcWsState {
     authEnabled: null,
     username: "",
     connected: true,
+    reconnecting: false,
     endpoint: "",
     lastHeartbeat: null,
     heartbeat: null,
@@ -17,6 +18,7 @@ function makeState(): NdmspcWsState {
     clientList: [],
     clientHistory: [],
     combinations: null,
+    dialog: null,
     workspaces: {},
     group: "",
     activeSession: "",
@@ -258,5 +260,63 @@ describe("the live workspace per session", () => {
     expect(state().sessions.map((one) => one.id)).toEqual(["i1", "i2"]);
     expect(state().workspaces["i1"]?.properties["open"]).toEqual(openSchema("first.root"));
     expect(state().workspaces["i2"]?.properties["open"]).toEqual(openSchema("second.root"));
+  });
+});
+
+describe("the dialog a tool opens", () => {
+  /** A `message` frame carrying the dialog a tool asked the UI to open. */
+  function dialogFrame(): NdmspcWsFrame {
+    return {
+      event: "message",
+      requestId: null,
+      contentType: "",
+      raw: {},
+      payload: {
+        dialog: {
+          title: "Project hns",
+          schema: { type: "object", properties: { use0: { type: "boolean", default: true } } },
+          action: {
+            type: "http",
+            method: "POST",
+            path: "rbrowser/project",
+            payload: { key: "hns" },
+          },
+          options: { submit: "Project" },
+        },
+      },
+    };
+  }
+
+  it("opens on a frame that carries only the dialog", () => {
+    const { ctx, state } = harness();
+    // A frame with neither a tree nor a workspace used to be dropped; a dialog-only frame must not be.
+    handler.handle(dialogFrame(), ctx);
+    expect(state().dialog?.title).toBe("Project hns");
+    expect(state().dialog?.action.path).toBe("rbrowser/project");
+    expect(state().dialog?.action.payload).toEqual({ key: "hns" });
+    expect(state().dialog?.options).toEqual({ submit: "Project" });
+  });
+
+  it("is left alone by a later frame that carries none", () => {
+    const { ctx, state } = harness();
+    handler.handle(dialogFrame(), ctx);
+    handler.handle(frame("browser", { open: openSchema("browser.root") }), ctx);
+    // The dialog is closed by its submit or cancel, not by whatever frame happens to arrive next.
+    expect(state().dialog).not.toBeNull();
+  });
+
+  it("is ignored when the frame's dialog is malformed", () => {
+    const { ctx, state } = harness();
+    handler.handle(
+      {
+        event: "message",
+        requestId: null,
+        contentType: "",
+        raw: {},
+        payload: { dialog: { schema: { type: "object" } } },
+      },
+      ctx,
+    );
+    expect(state().dialog).toBeNull();
   });
 });

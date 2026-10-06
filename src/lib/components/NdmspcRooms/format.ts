@@ -220,15 +220,36 @@ export function formatExpiry(lastSeen: number, ttlSeconds: number, nowMs: number
 }
 
 /**
- * What to show for a room's idle TTL: `in use` while its pod is running, otherwise the countdown to
- * when the sweep takes it.
+ * What to show for a room's idle TTL: `in use 12m (20:31:12)` while its pod is running, otherwise the
+ * countdown to when the sweep takes it.
  *
  * The router never sweeps a room somebody is in, and a running pod is how it knows that - so a room
- * with one has no expiry to count down to, and saying so is more use than a number that keeps being
- * pushed forward. Once the pod has gone the countdown is real.
+ * with one has no expiry to count down to, and how long it has been in use (with the clock it started)
+ * is more use than a number that keeps being pushed forward. Once the pod has gone the countdown is
+ * real. A room in use whose pod start the router could not read still reads `in use`: the fact is what
+ * matters, and the times are what a view adds when it has them.
  */
 export function roomExpiry(room: NdmspcRoomInfo, ttlSeconds: number, nowMs: number): string {
-  return room.active ? "in use" : formatExpiry(room.lastSeen, ttlSeconds, nowMs);
+  if (!room.active) return formatExpiry(room.lastSeen, ttlSeconds, nowMs);
+  if (room.activeSince <= 0) return "in use";
+  return `in use ${formatSeconds(elapsedSeconds(room.activeSince, nowMs))} (${formatClock(room.activeSince)})`;
+}
+
+/**
+ * The full reading behind an expiry cell, for its tooltip — so the cell stays terse while the reason
+ * and the exact times stay one hover away. Wording lives here, with the cell's, so the table, the
+ * detail pane and the TUI cannot drift apart.
+ */
+export function roomExpiryTitle(room: NdmspcRoomInfo, nowMs: number): string {
+  if (room.preparing) return "creating";
+  if (!room.active) return `last seen ${formatAge(room.lastSeen, nowMs)}`;
+  if (room.activeSince <= 0) return "in use — the router never sweeps a room with a running pod";
+  return `in use since ${formatClock(room.activeSince)} · ${formatSeconds(elapsedSeconds(room.activeSince, nowMs))} so far · never swept`;
+}
+
+/** Whole seconds since an instant, never negative (a cluster clock may be ahead of the browser's). */
+function elapsedSeconds(sinceSeconds: number, nowMs: number): number {
+  return Math.max(0, Math.floor(nowMs / 1000) - sinceSeconds);
 }
 
 /**

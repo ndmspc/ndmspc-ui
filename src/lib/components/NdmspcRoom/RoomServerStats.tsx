@@ -19,6 +19,7 @@ import {
 import { useState, type ReactNode } from "react";
 
 import type { NdmspcServerStats } from "../../room";
+import { memoryReading, memoryThresholdPercents } from "../../room/memory";
 import { formatBytes, formatKb, formatSpeed, shortenPath } from "./format";
 
 export interface RoomServerStatsProps {
@@ -42,6 +43,12 @@ export default function RoomServerStats({ heartbeat, stats }: RoomServerStatsPro
   const reported = numberOr(sys["cpu_count"], 0);
   const browser = globalThis.navigator?.hardwareConcurrency;
   const numCpus = reported > 0 ? reported : (browser ?? 1);
+
+  // What the room is using of what it was given: warning and critical at the deployment's thresholds
+  // (`VITE_NDMSPC_MEMORY_WARNING` / `_CRITICAL`, else 75% and 90%); nothing to compare against — a
+  // server outside a container — stays `ok`. The same reading the room's warning chip shows.
+  const { level: memLevel, percent: memPct, rssKb, maxKb } = memoryReading(heartbeat);
+  const memCuts = memoryThresholdPercents();
 
   const fileCounters = objectOf(file["counters"]);
   const fileSpeed = objectOf(file["speed"]);
@@ -93,10 +100,36 @@ export default function RoomServerStats({ heartbeat, stats }: RoomServerStatsPro
             {/* The pod's ceiling beside what it is using, the way the CPU line does: the cgroup's
                 limit, which is what the room was given - not the node's memory. */}
             <Stat label="RSS">
-              {formatKb(numberOrNull(sys["mem_rss_kb"]))}
-              {memoryMaxKb(sys) > 0 ? (
+              <span
+                className={
+                  memLevel === "critical"
+                    ? "text-destructive"
+                    : memLevel === "warning"
+                      ? "text-amber-500"
+                      : undefined
+                }
+              >
+                {formatKb(rssKb)}
+              </span>
+              {maxKb !== null ? (
                 <span className="ml-2 text-[10px] text-muted-foreground/80">
-                  (max {formatKb(memoryMaxKb(sys))})
+                  (max {formatKb(maxKb)})
+                </span>
+              ) : null}
+              {memLevel !== "ok" && memPct !== null ? (
+                <span
+                  className={
+                    "ml-2 inline-flex items-center gap-1 text-[10px] " +
+                    (memLevel === "critical" ? "text-destructive" : "text-amber-500")
+                  }
+                  title={
+                    memLevel === "critical"
+                      ? `Memory critical — ${memCuts.critical}% or more of the pod's limit`
+                      : `Memory high — ${memCuts.warning}% or more of the pod's limit`
+                  }
+                >
+                  <AlertTriangle className="h-3 w-3" />
+                  {memPct}% of max
                 </span>
               ) : null}
             </Stat>
@@ -324,12 +357,6 @@ export default function RoomServerStats({ heartbeat, stats }: RoomServerStatsPro
       ) : null}
     </div>
   );
-}
-
-/** The memory ceiling a heartbeat reports (its pod's limit), or 0 when it has none to report. */
-function memoryMaxKb(system: Record<string, unknown>): number {
-  const max = numberOrNull(system["mem_max_kb"]);
-  return max === null || max <= 0 ? 0 : max;
 }
 
 function Stat({ label, children }: { label: string; children: ReactNode }) {

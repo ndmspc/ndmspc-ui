@@ -36,12 +36,11 @@ const DEFAULT_AUTH_TIMEOUT_MS = 10_000;
  * {@link NdmspcRoomSessionOptions.timeoutMs}.
  */
 export const DEFAULT_REQUEST_TIMEOUT_MS = 300_000;
-const DEFAULT_MAX_LOG_ENTRIES = 200;
+/** How many frames the message log keeps; older ones fall off the front. */
+const DEFAULT_MAX_LOG_ENTRIES = 100;
 // How long the server may be silent before the connection is taken for lost. It sends a heartbeat
 // every few seconds, so this is several missed ones - long enough not to fire on a slow moment.
 const LIVENESS_MS = 30_000;
-/** Cap on one logged frame's text, so a big payload cannot flood the log. */
-const MAX_LOG_TEXT = 20_000;
 
 /** Events an anonymous server sends right after the socket opens. */
 const ANONYMOUS_EVENTS = new Set(["welcome", "heartbeat", "clients"]);
@@ -140,6 +139,11 @@ export class NdmspcWsClient {
     this.rebuildHandlers();
   };
 
+  /** Close the dialog a tool opened (its submit and its cancel both do). */
+  clearDialog = (): void => {
+    if (this.snapshot.dialog !== null) this.setState({ dialog: null });
+  };
+
   /**
    * Add a handler ahead of the session's own, and keep it across {@link setHandlers} calls.
    * @returns A call that removes it again.
@@ -205,7 +209,13 @@ export class NdmspcWsClient {
     }
     this.rejectPending("Disconnected");
     this.logEntry("info", "disconnect", "disconnected");
-    this.setPhase("idle", { authEnabled: this.snapshot.authEnabled, username: "", error: null });
+    // A disconnect is the user's own doing: nothing is coming back, so this is a real drop.
+    this.setPhase("idle", {
+      authEnabled: this.snapshot.authEnabled,
+      username: "",
+      error: null,
+      reconnecting: false,
+    });
   };
 
   /** Closes the socket and drops all listeners (a later `connect()` still works). */
@@ -467,6 +477,9 @@ export class NdmspcWsClient {
   private scheduleReconnect(): void {
     const delay = Math.min(30000, 1000 * 2 ** this.reconnectAttempts);
     this.reconnectAttempts += 1;
+    // A socket that is coming back is not a drop: a view keeps what the connection had rather than
+    // blinking to its empty state, and the data is replaced in place once the connection is up again.
+    this.setState({ reconnecting: true });
     this.logEntry("info", "retry", `reconnecting in ${delay} ms`);
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null;
@@ -611,7 +624,13 @@ export class NdmspcWsClient {
 
   private setState(patch: Partial<NdmspcWsState>): void {
     const next = { ...this.snapshot, ...patch };
-    if (patch.phase !== undefined) next.connected = patch.phase === "ready";
+    if (patch.phase !== undefined) {
+      next.connected = patch.phase === "ready";
+      // Reaching `ready` means the connection is back, so whatever reconnect was pending is done.
+      // (It stays set while the socket is connecting/authenticating, so a view does not blink between
+      // the close and the handshake that follows it.)
+      if (patch.phase === "ready") next.reconnecting = false;
+    }
     this.snapshot = Object.freeze(next);
     for (const listener of this.listeners) listener();
   }
@@ -622,6 +641,7 @@ const INITIAL_STATE: NdmspcWsState = {
   authEnabled: null,
   username: "",
   connected: false,
+  reconnecting: false,
   endpoint: "",
   lastHeartbeat: null,
   heartbeat: null,
@@ -629,6 +649,7 @@ const INITIAL_STATE: NdmspcWsState = {
   clientList: [],
   clientHistory: [],
   combinations: null,
+  dialog: null,
   workspaces: {},
   group: "",
   activeSession: "",
@@ -659,13 +680,12 @@ function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : "Unknown error";
 }
 
-/** Compact JSON for the message log, truncated so one big frame cannot flood it. */
+/** Compact JSON for the message log. Kept whole — the log is capped by how many frames it holds, not
+ *  by how big one of them is. */
 function summarize(value: unknown): string {
-  let text: string;
   try {
-    text = JSON.stringify(value) ?? String(value);
+    return JSON.stringify(value) ?? String(value);
   } catch {
-    text = String(value);
+    return String(value);
   }
-  return text.length > MAX_LOG_TEXT ? `${text.slice(0, MAX_LOG_TEXT)}…` : text;
 }
