@@ -153,8 +153,12 @@ export type {
 
 // Explorer: the combination tree beside the Inspector for the selected path — the manager for
 // one or many combinations, and the form that creates the next step under a node.
-export { NdmspcExplorer, NdmspcInspector } from "./components/NdmspcExplorer";
-export type { NdmspcExplorerProps, NdmspcInspectorProps } from "./components/NdmspcExplorer";
+export { NdmspcExplorer, NdmspcInspector, NdmspcRunDialog } from "./components/NdmspcExplorer";
+export type {
+  NdmspcExplorerProps,
+  NdmspcInspectorProps,
+  NdmspcRunDialogProps,
+} from "./components/NdmspcExplorer";
 export {
   childTools,
   explorerTools,

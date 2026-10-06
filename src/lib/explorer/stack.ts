@@ -9,10 +9,13 @@
  * The rules are the point of the thing, so they live in one pure module rather than inside a component:
  *
  * - A level's options are the children of the node picked above it (the room's roots, at the first).
- * - With nothing picked at a level, its fields come from the action the tools allow next — the first
- *   one — filled with the server's live defaults, exactly as a form is opened today.
  * - With something picked, its fields are that node's own arguments: the element describes a step that
  *   exists rather than one about to be created.
+ * - A level that does not exist yet is only shown when it is the branch's first (how a combination
+ *   starts) or when `showNext` is set — the pane reveals it from the last step's **+** rather than
+ *   appending it on its own, so a re-made branch does not show the step its predecessor had.
+ * - With nothing picked at a shown level, its fields come from the action the tools allow next — the
+ *   first one — filled with the server's live defaults, exactly as a form is opened today.
  * - A level with neither a pick nor an allowed action ends the stack: nothing exists there, and nothing
  *   may be added.
  *
@@ -60,6 +63,24 @@ export interface StackElement {
   options: StackOption[];
   /** The picked option's id, or "" when this level describes a step not created yet. */
   nodeId: string;
+  /**
+   * Whether this level is a step the user **saved** in the pane but the room does not have yet: it
+   * describes a step about to be created (its saved values), rather than one that exists or a fresh,
+   * still-empty form.
+   */
+  draft?: boolean;
+}
+
+/**
+ * A step the user saved in the pane but the room does not have yet — its action and the arguments it was
+ * saved with. Saving holds the configuration on the client (a save does not run the step); the run dialog
+ * then creates and runs the whole configured chain.
+ */
+export interface StackDraft {
+  /** The action the saved step is about, as a handler key (`ngnt/reshape`). */
+  action: string;
+  /** The arguments the step was saved with. */
+  values: Record<string, unknown>;
 }
 
 /** What a stack is describing: the room's tree, the branch picked in it, and what the tools allow. */
@@ -74,6 +95,23 @@ export interface StackInput {
   workspace: NdmspcWorkspace | null;
   /** Whether this link may only read: it can add nothing, so an element only describes what exists. */
   readOnly: boolean;
+  /**
+   * Whether to append the next action's form below the deepest step that exists.
+   *
+   * Off by default: the pane shows the steps that exist on the branch and stops at the last one, and the
+   * next step's form appears only when the user asks for it (the step's **+**). Otherwise a branch that
+   * was just re-made would still show the step its predecessor had, as if it belonged to the new one.
+   * The first level is always offered, since with nothing picked it is how a combination starts at all.
+   */
+  showNext?: boolean;
+  /**
+   * Steps the user saved in the pane, by level, that the room does not have yet.
+   *
+   * A save holds a step's configuration on the client rather than running it, so the pane has to show the
+   * levels the user has saved past the last node that exists. They are rendered as drafts (marked), and a
+   * level below the deepest one is a fresh form again.
+   */
+  saved?: Record<number, StackDraft>;
 }
 
 /**
@@ -82,47 +120,120 @@ export interface StackInput {
  * @return One element per level, shallowest first. Empty when the room holds no combination and nothing
  *         may be started — a read-only link, or a group that is not a combination at all.
  */
-export function stackOf({ roots, path, tools, workspace, readOnly }: StackInput): StackElement[] {
+export function stackOf({
+  roots,
+  path,
+  tools,
+  workspace,
+  readOnly,
+  showNext = false,
+  saved = {},
+}: StackInput): StackElement[] {
   const elements: StackElement[] = [];
   let parent: NdmspcCombinationNode | undefined;
+  // The action of the level above, so a level below a saved draft (which has no node) still knows what
+  // may follow it.
+  let parentAction: string | undefined;
 
   for (let depth = 0; depth < MAX_DEPTH; depth++) {
     // What exists at this level: the room's combinations, or whatever hangs below the pick above.
     const siblings = depth === 0 ? roots : (parent?.children ?? []);
     const picked = depth < path.length ? siblings.find((one) => one.id === path[depth]) : undefined;
+    // A saved step for this level, when nothing exists there: the configuration the user is building up.
+    const draft = picked === undefined ? saved[depth] : undefined;
+    // Nothing exists here and nothing was saved here: only a fresh form the user asked for keeps going.
+    if (picked === undefined && draft === undefined && depth > 0 && !showNext) break;
 
     // What may be added here: the first action the tools allow, unless this link may only read.
     let allowed: NdmspcMcpTool | undefined;
     if (!readOnly) {
       if (depth === 0) allowed = rootTools(tools)[0];
-      else if (parent !== undefined) allowed = childTools(tools, parent.action)[0];
+      else if (parentAction !== undefined) allowed = childTools(tools, parentAction)[0];
     }
 
-    const action = picked?.action ?? (allowed === undefined ? undefined : actionOf(allowed));
+    const action =
+      picked?.action ?? draft?.action ?? (allowed === undefined ? undefined : actionOf(allowed));
     if (action === undefined) break; // nothing exists here, and nothing may be added
 
     const tool = tools.find((candidate) => candidate.name === toolNameOf(action));
     const schema =
       tool === undefined ? undefined : withLiveDefaults(tool.inputSchema, liveOf(tool, workspace));
 
+    let values: Record<string, unknown>;
+    if (picked !== undefined) values = paramsOf(picked);
+    else if (draft !== undefined) values = { ...draft.values };
+    else values = defaultArguments(schema);
+
     elements.push({
       depth,
       action,
       ...(tool === undefined ? {} : { tool }),
       ...(schema === undefined ? {} : { schema }),
-      values: picked === undefined ? defaultArguments(schema) : paramsOf(picked),
+      values,
       ...(picked?.state === undefined ? {} : { state: picked.state }),
       options: siblings.map(optionOf),
       nodeId: picked?.id ?? "",
+      ...(draft === undefined ? {} : { draft: true }),
     });
 
-    // Only a pick has anything below it: an element describing a step that does not exist yet cannot
-    // offer a level under itself.
-    if (picked === undefined) break;
+    parentAction = action;
     parent = picked;
+    // Only a pick has a level below it: a saved step or a fresh form is the branch's *next* step, and the
+    // pane stops there — one stage at a time. Whatever is saved below it stays saved (and appears once
+    // this step has run) so the branch is not walked all at once.
+    if (picked === undefined) break;
   }
 
   return elements;
+}
+
+/** The node a branch reaches at `depth`, or undefined when the branch does not go that far. */
+function nodeAt(
+  roots: NdmspcCombinationNode[],
+  path: string[],
+  depth: number,
+): NdmspcCombinationNode | undefined {
+  let siblings = roots;
+  let found: NdmspcCombinationNode | undefined;
+  for (let level = 0; level <= depth; level++) {
+    found = siblings.find((one) => one.id === path[level]);
+    if (found === undefined) return undefined;
+    siblings = found.children;
+  }
+  return found;
+}
+
+/**
+ * The chain below a branch point, carried into the branch that replaced it.
+ *
+ * A run that lands on a new node — changed arguments make a sibling — leaves the new node with an empty
+ * subtree, and the branch the user had below the old node would be lost. Its chain is carried over as
+ * saved steps instead, so a step like `map` reappears under the new `reshape` with the arguments it had,
+ * ready to run again rather than to be re-entered. The chain follows the old branch's own picks, or the
+ * first child where the old branch did not go that far.
+ *
+ * @return The carried steps, keyed by level. Empty when the run only extended the branch (nothing was
+ *         replaced) or the branch point resolves to no node.
+ */
+export function carriedDrafts(
+  roots: NdmspcCombinationNode[],
+  prev: string[],
+  next: string[],
+): Record<number, StackDraft> {
+  const carried: Record<number, StackDraft> = {};
+  let diverge = 0;
+  while (diverge < next.length && diverge < prev.length && next[diverge] === prev[diverge])
+    diverge++;
+  if (diverge >= prev.length) return carried; // the run extended the branch; nothing was replaced
+  let parent = nodeAt(roots, prev, diverge);
+  for (let depth = diverge + 1; parent !== undefined; depth++) {
+    const wanted = prev[depth];
+    const child = parent.children.find((one) => one.id === wanted) ?? parent.children[0];
+    if (child === undefined) break;
+    carried[depth] = { action: child.action, values: { ...(child.params ?? {}) } };
+    parent = child;
+  }
+  return carried;
 }
 
 /** A tool name's handler key (`ngnt_reshape` → `ngnt/reshape`) — what a node stores as its action. */

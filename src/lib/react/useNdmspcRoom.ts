@@ -53,6 +53,11 @@ export interface NdmspcRoomApi extends NdmspcRoomSnapshot {
   connect: () => void;
   disconnect: () => void;
   reauthenticate: (token?: string) => void;
+  /**
+   * Follow the room's live updates (the Sync checkbox), on by default. Off freezes this client's views at
+   * the state they are showing and blocks its actions; on re-syncs to the room's latest in one step.
+   */
+  setSync: (on: boolean) => void;
   refreshTools: () => Promise<void>;
   /** Invokes a tool over the websocket; resolves with the reply payload. */
   invoke: (name: string, args?: Record<string, unknown>) => Promise<unknown>;
@@ -112,6 +117,7 @@ export function useNdmspcRoom(options: UseNdmspcRoomOptions): NdmspcRoomApi {
     connect: session.connect,
     disconnect: session.disconnect,
     reauthenticate: session.reauthenticate,
+    setSync: session.setSync,
     refreshTools: session.refreshTools,
     invoke: session.invoke,
     send: session.send,

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { NdmspcMcpTool } from "../mcp";
 import type { NdmspcCombinationNode } from "../room/types";
-import { stackOf } from "./stack";
+import { carriedDrafts, stackOf } from "./stack";
 
 /** The `ngnt` pipeline as a room declares it: open → reshape → map. */
 const TOOLS: NdmspcMcpTool[] = [
@@ -79,6 +79,8 @@ describe("stackOf", () => {
       tools: TOOLS,
       workspace: null,
       readOnly: false,
+      // The level below has configurations, so the caller (the step's **+**) asks for it.
+      showNext: true,
     });
 
     expect(stack).toHaveLength(2);
@@ -97,12 +99,65 @@ describe("stackOf", () => {
       tools: TOOLS,
       workspace: null,
       readOnly: false,
+      showNext: true,
     });
 
     expect(stack).toHaveLength(2);
     expect(stack[1].action).toBe("ngnt/reshape");
     expect(stack[1].options).toEqual([]);
     expect(stack[1].values).toEqual({ binningName: "pt" });
+  });
+
+  it("shows only the next step of a saved chain, one stage at a time", () => {
+    // The room has the open; the reshape and map were saved in the pane (not created yet).
+    const saved = {
+      1: { action: "ngnt/reshape", values: { binningName: "x" } },
+      2: { action: "ngnt/map", values: { mappingPad: "pad2" } },
+    };
+
+    const stack = stackOf({
+      roots: [fileA],
+      path: ["i1"],
+      tools: TOOLS,
+      workspace: null,
+      readOnly: false,
+      saved,
+    });
+
+    // Only the next step that does not exist is shown — the map saved below the reshape waits until the
+    // reshape has run, so the pane is a step-by-step runner rather than walking the whole saved chain.
+    expect(stack.map((one) => one.action)).toEqual(["ngnt/open", "ngnt/reshape"]);
+    expect(stack[0].nodeId).toBe("i1");
+    expect(stack[1].nodeId).toBe("");
+    expect(stack[1].draft).toBe(true);
+    expect(stack[1].values).toEqual({ binningName: "x" });
+  });
+
+  it("stops at the last step that exists unless the next level is asked for", () => {
+    // No `showNext`: the pane shows only the steps on the branch — a re-made step must not drag the
+    // step its predecessor had back into view.
+    const stopped = stackOf({
+      roots: [fileA],
+      path: ["i1"],
+      tools: TOOLS,
+      workspace: null,
+      readOnly: false,
+    });
+
+    expect(stopped.map((one) => one.action)).toEqual(["ngnt/open"]);
+
+    // `showNext` is the step's **+**: the next action's form appears, still unpicked.
+    const asked = stackOf({
+      roots: [fileA],
+      path: ["i1"],
+      tools: TOOLS,
+      workspace: null,
+      readOnly: false,
+      showNext: true,
+    });
+
+    expect(asked.map((one) => one.action)).toEqual(["ngnt/open", "ngnt/reshape"]);
+    expect(asked[1].nodeId).toBe("");
   });
 
   it("walks on while a pick is there, and stops where nothing may follow", () => {
@@ -150,5 +205,55 @@ describe("stackOf", () => {
     expect(stackOf({ roots: [], path: [], tools: [], workspace: null, readOnly: false })).toEqual(
       [],
     );
+  });
+});
+
+/** A whole open → reshape → map → spectra branch, the shape a room holds once it has been built. */
+const full = node("i1", "ngnt/open", "a.root", { file: "a.root" }, [
+  node("i3", "ngnt/reshape", "x", { binningName: "x" }, [
+    node("i5", "ngnt/map", "pad1", { mappingPad: "pad1" }, [
+      node("i7", "ngnt/spectra", "pt", { parameters: ["pt"] }),
+    ]),
+  ]),
+]);
+
+describe("carriedDrafts", () => {
+  it("carries the chain below a replaced node into the branch that replaced it", () => {
+    // reshape (i3) was re-run with new arguments, landing on a sibling (i9): the map and spectra that
+    // hung below it follow, with the arguments they had.
+    const carried = carriedDrafts([full], ["i1", "i3"], ["i1", "i9"]);
+
+    expect(carried).toEqual({
+      2: { action: "ngnt/map", values: { mappingPad: "pad1" } },
+      3: { action: "ngnt/spectra", values: { parameters: ["pt"] } },
+    });
+  });
+
+  it("follows the old branch's own picks below the branch point", () => {
+    const twoMaps = node("i1", "ngnt/open", "a.root", { file: "a.root" }, [
+      node("i3", "ngnt/reshape", "x", { binningName: "x" }, [
+        node("i5", "ngnt/map", "pad1", { mappingPad: "pad1" }),
+        node("i6", "ngnt/map", "pad2", { mappingPad: "pad2" }),
+      ]),
+    ]);
+
+    // The user had picked the second map; reconfiguring the reshape carries that one, not the first.
+    expect(carriedDrafts([twoMaps], ["i1", "i3", "i6"], ["i1", "i9"])).toEqual({
+      2: { action: "ngnt/map", values: { mappingPad: "pad2" } },
+    });
+  });
+
+  it("carries only what is below the reconfigured step", () => {
+    // Reconfiguring the map (i5 → sibling) carries its spectra, not the map itself.
+    expect(carriedDrafts([full], ["i1", "i3", "i5"], ["i1", "i3", "i9"])).toEqual({
+      3: { action: "ngnt/spectra", values: { parameters: ["pt"] } },
+    });
+  });
+
+  it("carries nothing when the run only extended the branch, or replaced a leaf", () => {
+    // Extended: map was created under the reshape; nothing was replaced.
+    expect(carriedDrafts([full], ["i1", "i3"], ["i1", "i3", "i5"])).toEqual({});
+    // Replaced a leaf: the spectra had nothing below it.
+    expect(carriedDrafts([full], ["i1", "i3", "i5", "i7"], ["i1", "i3", "i5", "i9"])).toEqual({});
   });
 });

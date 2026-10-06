@@ -52,6 +52,13 @@ export interface NdmspcExplorerProps {
   group?: string;
   /** What the pads pane says when it has nothing to show. */
   padsEmpty?: ReactNode;
+  /**
+   * Whether the run dialog is open, when the caller (the room bar) owns that. Without one the pane keeps
+   * its own — the dialog is the same either way; this is only who holds the open state.
+   */
+  runOpen?: boolean;
+  /** Called when the run dialog asks to close. */
+  onRunClose?: () => void;
   className?: string;
 }
 
@@ -62,6 +69,8 @@ export default function NdmspcExplorer({
   group,
   storageKey,
   padsEmpty,
+  runOpen,
+  onRunClose,
   className,
 }: NdmspcExplorerProps) {
   const state = useSyncExternalStore(session.subscribe, session.getState, session.getState);
@@ -98,22 +107,30 @@ export default function NdmspcExplorer({
   const roots = (state.combinations?.roots ?? []).filter(
     (one) => groupOfAction(one.action) === activeGroup,
   );
-  // Until something is picked, the pane describes this group's work: the combination the room has
-  // active, but only while it is this group's — the room's active path is one path, so a group that
-  // did not make it starts on its own first combination. Connecting to a room that already has work in
-  // it then shows that work instead of "not created yet", without handing a group the other's file.
-  const active = state.combinations?.active ?? [];
-  const activeHere = active.length > 0 && roots.some((one) => one.id === active[0]);
-  const seed = activeHere ? active : roots.length > 0 ? [roots[0].id] : [];
   // The session the pane shows: the room's active session while it belongs to this group, else the
   // group's first root. Its defaults are its own - two sessions of one tool publish the same short
   // key (`open`), so reading the group's would open one on the other's file.
+  const active = state.combinations?.active ?? [];
   const shownSession =
     state.sessions.find((one) => one.id === state.activeSession && one.group === activeGroup)?.id ??
     roots[0]?.id ??
     "";
+  // Until something is picked, the pane describes the **shown session's** work: its own live chain when the
+  // room is on it (so a client that joins sees the step it is at), else its root — which is what makes
+  // switching sessions move the pane to that session's file instead of leaving the other one's.
+  const seed =
+    shownSession === ""
+      ? []
+      : active.length > 0 && active[0] === shownSession
+        ? active
+        : [shownSession];
   const picked = pickedBySession[shownSession] ?? null;
   const path = picked ?? seed;
+  // The room's open sessions for this group: every one is live, so the run dialog can read each as
+  // "on server" rather than only the room's one active chain.
+  const liveSessions = state.sessions
+    .filter((one) => one.group === activeGroup)
+    .map((one) => one.id);
   const setPicked = (next: string[]) =>
     setPickedBySession((previous) => ({ ...previous, [shownSession]: next }));
 
@@ -130,6 +147,11 @@ export default function NdmspcExplorer({
       readOnly={readOnly}
       roots={roots}
       path={path}
+      active={active}
+      {...(shownSession === "" ? {} : { sessionId: shownSession })}
+      {...(liveSessions.length === 0 ? {} : { sessionIds: liveSessions })}
+      {...(runOpen === undefined ? {} : { runOpen })}
+      {...(onRunClose === undefined ? {} : { onRunClose })}
       onSelect={setPicked}
     />
   );
