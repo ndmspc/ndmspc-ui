@@ -1,0 +1,154 @@
+/**
+ * A room's socket is closed routinely by the platform that fronts it (Knative bounds the lifetime of
+ * every request, a websocket included), so the client reconnects on its own. These cover that a view
+ * can tell such a socket from one that is genuinely down, which is what keeps the room's tool list
+ * from blinking every few minutes.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { getActivityState } from "../activity";
+import { connectionDropped, NdmspcRoomSession } from "./NdmspcRoomSession";
+import { NdmspcWsClient } from "./NdmspcWsClient";
+
+/** Every socket the client has opened, newest last. */
+let sockets: FakeSocket[] = [];
+
+/** A WebSocket stand-in a test can drive: it accepts, delivers frames, and drops. */
+class FakeSocket {
+  static readonly CONNECTING = 0;
+  static readonly OPEN = 1;
+  static readonly CLOSING = 2;
+  static readonly CLOSED = 3;
+
+  readyState: number = FakeSocket.CONNECTING;
+  onopen: (() => void) | null = null;
+  onmessage: ((event: { data: string }) => void) | null = null;
+  onerror: (() => void) | null = null;
+  onclose: (() => void) | null = null;
+
+  constructor() {
+    sockets.push(this);
+  }
+
+  send(): void {
+    // Nothing to do: these tests do not exercise requests.
+  }
+
+  close(): void {
+    this.readyState = FakeSocket.CLOSED;
+  }
+
+  /** The server took the connection. */
+  accept(): void {
+    this.readyState = FakeSocket.OPEN;
+    this.onopen?.();
+  }
+
+  /** The server sent a frame. */
+  deliver(frame: unknown): void {
+    this.onmessage?.({ data: JSON.stringify(frame) });
+  }
+
+  /** The connection went away (the platform closed it, or the network did). */
+  drop(): void {
+    this.readyState = FakeSocket.CLOSED;
+    this.onclose?.();
+  }
+}
+
+/** The socket the client most recently opened. */
+function latest(): FakeSocket {
+  return sockets[sockets.length - 1] as FakeSocket;
+}
+
+describe("connect, then a socket the platform closes", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    sockets = [];
+    vi.stubGlobal("WebSocket", FakeSocket);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  it("is reconnecting after a loss, and not once it is ready again", () => {
+    const client = new NdmspcWsClient({ wsUrl: "ws://room", getToken: () => "" });
+    client.connect();
+    latest().accept();
+    latest().deliver({ event: "welcome" });
+    expect(client.getState().phase).toBe("ready");
+    expect(client.getState().reconnecting).toBe(false);
+
+    // The platform closes the long-lived connection: wanted, so the client asks for it again.
+    latest().drop();
+    expect(client.getState().phase).toBe("idle");
+    expect(client.getState().reconnecting).toBe(true);
+
+    // Still reconnecting while the new socket is opening - so a view does not blink in between.
+    vi.advanceTimersByTime(1000);
+    expect(sockets).toHaveLength(2);
+    expect(client.getState().phase).toBe("connecting");
+    expect(client.getState().reconnecting).toBe(true);
+
+    latest().accept();
+    latest().deliver({ event: "welcome" });
+    expect(client.getState().phase).toBe("ready");
+    expect(client.getState().reconnecting).toBe(false);
+    client.dispose();
+  });
+
+  it("is not reconnecting after a deliberate disconnect", () => {
+    const client = new NdmspcWsClient({ wsUrl: "ws://room", getToken: () => "" });
+    client.connect();
+    latest().accept();
+    latest().deliver({ event: "welcome" });
+
+    client.disconnect();
+    expect(client.getState().phase).toBe("idle");
+    expect(client.getState().reconnecting).toBe(false);
+    client.dispose();
+  });
+});
+
+describe("waiting for a room that is opening", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    sockets = [];
+    vi.stubGlobal("WebSocket", FakeSocket);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  it("can be cancelled, and cancelling stops the attempt", () => {
+    const before = getActivityState().operations.length;
+    const session = new NdmspcRoomSession({ apiUrl: "http://room/api" });
+    session.start();
+
+    // The room is cold (scaled to zero), so the socket is opening: the wait says so and offers a way out.
+    const wait = getActivityState().active;
+    expect(wait?.label).toBe("Room · opening");
+    expect(wait?.cancel).toBeDefined();
+    expect(getActivityState().operations).toHaveLength(before + 1);
+
+    wait?.cancel?.();
+
+    // The wait is over, and the client stays down: a connection the user called off must not be retried.
+    expect(getActivityState().operations).toHaveLength(before);
+    expect(session.getState().phase).toBe("idle");
+    expect(session.getState().reconnecting).toBe(false);
+    session.dispose();
+  });
+});
+
+describe("whether a connection that is down has dropped the room's data", () => {
+  it("keeps it while the socket is coming back, and drops it when it is gone", () => {
+    expect(connectionDropped({ connected: false, reconnecting: true })).toBe(false);
+    expect(connectionDropped({ connected: false, reconnecting: false })).toBe(true);
+    expect(connectionDropped({ connected: true, reconnecting: false })).toBe(false);
+  });
+});

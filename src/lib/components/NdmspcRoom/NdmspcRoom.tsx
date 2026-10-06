@@ -492,6 +492,7 @@ export default function NdmspcRoom({
             <StatusChip
               phase={room$.phase}
               clients={room$.clients}
+              reconnecting={room$.reconnecting}
               onClick={() => setPanel((open) => (open === "info" ? "none" : "info"))}
             />
           </div>
@@ -847,6 +848,7 @@ export default function NdmspcRoom({
           onSessionRename={renameSession}
           onSessionNew={newSession}
           onSessionDelete={deleteSession}
+          onOpenInfo={() => setPanel("info")}
           storageKey={roomId === "" ? undefined : `ndmspc.pads.${roomId}`}
           padsEmpty={
             <div className="flex flex-col items-center gap-1">
@@ -961,21 +963,30 @@ function LevelControl({
 function StatusChip({
   phase,
   clients,
+  reconnecting,
   onClick,
 }: {
   phase: NdmspcWsPhase;
   clients: number | null;
+  /** Whether a lost connection is being brought back (see `NdmspcWsState.reconnecting`). */
+  reconnecting: boolean;
   onClick: () => void;
 }) {
   const ready = phase === "ready";
   const busy = phase === "connecting" || phase === "authenticating";
-  const label = busy
-    ? phase
-    : ready
-      ? "connected"
-      : phase === "auth_error"
-        ? "sign-in required"
-        : "disconnected";
+  // A socket the client is bringing back is neither ready nor gone. A platform that bounds a
+  // request's lifetime closes long-lived sockets routinely, so saying "reconnecting" keeps a routine
+  // reconnect from reading as the room being down.
+  const returning = reconnecting && !ready && phase !== "auth_error";
+  const label = returning
+    ? "reconnecting"
+    : busy
+      ? phase
+      : ready
+        ? "connected"
+        : phase === "auth_error"
+          ? "sign-in required"
+          : "disconnected";
   return (
     <button
       type="button"
@@ -986,9 +997,11 @@ function StatusChip({
         "inline-flex items-center gap-1 rounded-md border border-border/40 bg-muted/40 px-2 py-0.5 text-[11px] transition-colors hover:bg-muted/60",
         ready
           ? "text-emerald-600"
-          : phase === "auth_error"
-            ? "text-destructive"
-            : "text-muted-foreground",
+          : returning || busy
+            ? "text-amber-600"
+            : phase === "auth_error"
+              ? "text-destructive"
+              : "text-muted-foreground",
       )}
     >
       <span
@@ -996,7 +1009,7 @@ function StatusChip({
           "h-2 w-2 rounded-full",
           ready
             ? "bg-emerald-500"
-            : busy
+            : returning || busy
               ? "bg-amber-500"
               : phase === "auth_error"
                 ? "bg-destructive"

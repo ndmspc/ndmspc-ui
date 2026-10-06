@@ -5,6 +5,7 @@
  * the first-frame `authenticate` handshake, the `welcome`/`heartbeat`/`clients`
  * broadcasts, and the `WS_DATA` request/reply carried as an `ngnt_reply`.
  */
+import type { NdmspcDialog } from "../dialog/types";
 
 /** Lifecycle the websocket client reports. */
 export type NdmspcWsPhase =
@@ -152,6 +153,14 @@ export interface NdmspcWsState {
   username: string;
   /** `phase === "ready"`. */
   connected: boolean;
+  /**
+   * Whether a connection that was asked for is being re-established after it was lost.
+   *
+   * A platform that bounds the lifetime of a request closes long-lived sockets routinely (Knative's
+   * per-revision timeout), so the client reconnects on its own; a view uses this to tell a socket that
+   * is coming back — keep what is on screen — from one that is genuinely down.
+   */
+  reconnecting: boolean;
   /** Host:port the socket is pointed at, for display. */
   endpoint: string;
   /** Epoch-ms of the last heartbeat. */
@@ -166,6 +175,11 @@ export interface NdmspcWsState {
   clientHistory: NdmspcClientSample[];
   /** The session's combination tree, from `ngnt` payloads (null until reported). */
   combinations: NdmspcCombinations | null;
+  /**
+   * A dialog the room asked the UI to open (`payload.dialog`), or null when none is showing. The UI
+   * renders its `schema` as a form and dispatches its `action` on submit; any tool may open one.
+   */
+  dialog: NdmspcDialog | null;
   /**
    * The workspace schema (the live form defaults), from `ngnt` payloads, **per tool group**.
    *
@@ -285,6 +299,6 @@ export interface NdmspcWsClientOptions {
   handlers?: NdmspcMessageHandler[];
   /** How long to wait for the server's authentication ack. Defaults to `10000`. */
   authTimeoutMs?: number;
-  /** Cap on the message log. Defaults to `200`. */
+  /** Cap on the message log. Defaults to `100`. */
   maxLogEntries?: number;
 }

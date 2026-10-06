@@ -13,11 +13,18 @@ import { randomUUID } from "../compatibility/cryptoCompatibility";
 export interface NdmspcActivity {
   /** Stable id, so the caller can end exactly what it began. */
   id: string;
-  /** Short phrase for what is happening, e.g. "Running reshape". */
+  /**
+   * The wait in one title: what it is about, then what is happening to it — `Room · opening`,
+   * `Tool · reshape`. The overlay adds the ellipsis, so this is written without one.
+   */
   label: string;
   /** Optional one-line context (the tool and the path it acts on); "" when there is none. */
   detail: string;
-  /** What the overlay explains under the label; "" for the generic sentence. */
+  /**
+   * One short sentence under the title, saying what is going on. New information rather than a second
+   * telling of the title, and in words a user who knows nothing about the app's insides can read — no
+   * `pod`, `socket`, `token` or `server`. Empty for the generic sentence.
+   */
   describe: string;
   /** When it started (epoch ms), for the elapsed readout. */
   startedAt: number;

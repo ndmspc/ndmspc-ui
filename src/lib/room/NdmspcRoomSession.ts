@@ -203,6 +203,9 @@ export class NdmspcRoomSession {
    */
   addHandler = (handler: NdmspcMessageHandler): (() => void) => this.ws.addHandler(handler);
 
+  /** Close the dialog a tool opened (its submit and its cancel both do). */
+  clearDialog = (): void => this.ws.clearDialog();
+
   /** Connects the websocket (when `autoConnect`) and starts mirroring state. */
   start = (): void => {
     if (this.started) return;
@@ -281,15 +284,24 @@ export class NdmspcRoomSession {
     }
     const { method, ...payload } = args;
     const transport = typeof method === "string" ? method : "POST";
-    const verb =
-      transport === "DELETE" ? "Deleting" : transport === "PATCH" ? "Updating" : "Running";
-    const { action } = splitToolName(name);
+    // The wait reads as what it is about and what is happening to it: a tool's own action under
+    // "Tool", the room's own actions (its session, its group) under "Room". The sentence below is then
+    // the situation rather than a second telling of the same thing, and it is written for somebody who
+    // does not know what the app is doing underneath.
+    const { group, action } = splitToolName(name);
+    const area = group === "" ? "Room" : "Tool";
+    const describe =
+      transport === "DELETE"
+        ? "Removing this from the room — it can take a while."
+        : transport === "PATCH"
+          ? "Saving this in the room — it can take a while."
+          : "The room is working on this — it can take a while.";
     // The id the request goes out under, so the overlay's Cancel can stop waiting on it.
     let requestId = "";
     const activity = beginActivity({
-      label: `${verb} ${action}`,
+      label: `${area} · ${action}`,
       detail: detailOf(payload, this.ws.getState().combinations?.roots ?? []),
-      describe: "Please wait — this may take a while.",
+      describe,
       cancel: () => {
         if (requestId === "") return;
         this.ws.cancel(requestId); // stop waiting at once
@@ -462,16 +474,40 @@ export class NdmspcRoomSession {
       this.connectionActivity = null;
       return;
     }
-    // The socket is opened before the token is asked for, so the label moves from loading to signing
-    // in while it is the same wait on screen.
+    // What it is about, then what is happening: the same shape every other wait uses, and no sentence
+    // that repeats the title. Plain words, too - somebody waiting for a room has no reason to know what
+    // a pod is or why a room that nobody used has to start before it can answer. The socket is opened
+    // before the sign-in is sent, so the same wait moves from opening to signing in rather than
+    // becoming a second one.
     const signingIn = phase === "authenticating";
-    const label = signingIn ? "Signing in" : "Loading room";
-    const describe = signingIn ? "Please wait — signing in." : "Please wait — opening the room.";
+    const label = signingIn ? "Room · signing in" : "Room · opening";
+    const describe = signingIn
+      ? "Checking who you are before the room opens."
+      : "This room is starting — this can take a moment.";
     if (this.connectionActivity === null) {
-      this.connectionActivity = beginActivity({ label, describe });
+      // Cancellable: a room that has scaled to zero takes seconds to answer, and waiting for it is the
+      // user's own doing, so the wait offers a way out (see `cancelConnection`).
+      this.connectionActivity = beginActivity({
+        label,
+        describe,
+        cancel: () => this.cancelConnection(),
+      });
     } else {
       this.connectionActivity.update({ label, describe });
     }
+  }
+
+  /**
+   * Ends the wait for a room that is still opening: the connection is dropped, so the overlay goes and
+   * the room's view is left disconnected — Connect, or Back, is the way on from there.
+   *
+   * Nothing is asked of the server. A room's pod starts because the connection arrived, and there is no
+   * request of ours to withdraw; the router's own creation is a different thing, and closing the room
+   * is what cancels that. A deliberate disconnect is also what keeps the client from reconnecting to
+   * the room it was told to stop waiting for.
+   */
+  private cancelConnection(): void {
+    this.ws.disconnect();
   }
 
   /**
@@ -493,12 +529,17 @@ export class NdmspcRoomSession {
       }
       return;
     }
-    this.listed = false;
-    this.resetTools();
     // The next connection starts a fresh CPU sample (a delta over the outage
     // would be meaningless); the last shown stats stay until then.
     this.sampledHeartbeat = null;
     this.lastSample = null;
+    // A socket that is being brought back is not a drop: a platform that bounds a request's lifetime
+    // closes long-lived sockets routinely and the client reconnects, so the list it had stays on
+    // screen and is replaced in place once the connection is up again. Only a connection genuinely
+    // gone — a deliberate disconnect, an auth failure, or one that never opened — forgets it.
+    if (!connectionDropped(this.ws.getState())) return;
+    this.listed = false;
+    this.resetTools();
   }
 
   /** Forgets the listed tools without publishing; the caller rebuilds. */
@@ -522,7 +563,9 @@ export class NdmspcRoomSession {
 
     const system = objectOf(heartbeat?.["system"]);
     const now = Date.now();
-    const previous = this.lastSample;
+    // A client that has just connected is handed the reading before this one, so the CPU rate — which
+    // only exists between two samples — is on screen at once rather than a whole interval later.
+    const previous = this.lastSample ?? previousSampleOf(heartbeat, now);
     this.lastSample = { at: now, system };
     this.stats = previous === null ? null : computeStats(previous, now, system);
   }
@@ -560,6 +603,40 @@ export class NdmspcRoomSession {
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : "Unknown error";
+}
+
+/**
+ * Whether a connection that is not ready has genuinely dropped what was read over it.
+ *
+ * A socket the client is bringing back ({@link NdmspcWsState.reconnecting}) is not a drop: the platform
+ * closes long-lived sockets and the client reconnects on its own, so the room's data stays on screen
+ * and is replaced in place. A connection that is down with nothing coming back — a deliberate
+ * disconnect, an auth failure, or a session that never connected — is a drop.
+ */
+export function connectionDropped(
+  state: Pick<NdmspcWsState, "connected" | "reconnecting">,
+): boolean {
+  return !state.connected && !state.reconnecting;
+}
+
+/**
+ * The reading a heartbeat carries as the one before it (`payload.previous`), or null.
+ *
+ * A client that has just connected has no sample of its own, and a CPU rate only exists between two:
+ * the server sends its first frame with the last periodic reading attached, so the rate is on screen
+ * from the start rather than one interval later. The gap travels as a duration (`afterMs`) and not as
+ * a timestamp, because the browser's clock is not the cluster's — an absolute one would skew every
+ * rate computed from it — so the instant this returns is the browser's own, moved back by that gap.
+ */
+export function previousSampleOf(
+  heartbeat: Record<string, unknown> | null,
+  nowMs: number,
+): { at: number; system: Record<string, unknown> } | null {
+  const previous = objectOf(heartbeat?.["previous"]);
+  const afterMs = num(previous["afterMs"]);
+  const system = objectOf(previous["system"]);
+  if (afterMs === null || afterMs <= 0 || Object.keys(system).length === 0) return null;
+  return { at: nowMs - afterMs, system };
 }
 
 /** A short one-line context for the wait overlay: the combination it acts on; "" when there is none. */

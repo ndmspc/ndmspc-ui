@@ -6,6 +6,8 @@
  * that needs something extra registers its own {@link NdmspcMessageHandler},
  * which is consulted before the built-ins (see {@link NdmspcWsClientOptions}).
  */
+import type { NdmspcDialog } from "../dialog/types";
+import type { NdmspcRenderAction } from "../viewport/types";
 import type {
   NdmspcClientSample,
   NdmspcCombinations,
@@ -177,6 +179,37 @@ function workspaceOf(payload: Record<string, unknown>): NdmspcWorkspace | null {
 }
 
 /**
+ * Reads `payload.dialog` — a form a tool asked the UI to open — or null when the frame carries none.
+ *
+ * The envelope is `{title, schema, action, options}`: `schema` is rendered as a form and `action`
+ * (the same shape a click carries) is dispatched on submit, with the form's values merged in.
+ */
+function dialogOf(payload: Record<string, unknown>): NdmspcDialog | null {
+  const dialog = payload["dialog"];
+  if (!isRecord(dialog)) return null;
+  const schema = dialog["schema"];
+  if (!isRecord(schema)) return null;
+  const raw = dialog["action"];
+  if (!isRecord(raw) || typeof raw["path"] !== "string") return null;
+
+  const action: NdmspcRenderAction = {
+    type: "http",
+    method: typeof raw["method"] === "string" ? raw["method"] : "POST",
+    path: raw["path"],
+    ...(typeof raw["contentType"] === "string" ? { contentType: raw["contentType"] } : {}),
+    ...(isRecord(raw["payload"]) ? { payload: raw["payload"] } : {}),
+  };
+  const title = typeof dialog["title"] === "string" ? dialog["title"] : undefined;
+  const options = isRecord(dialog["options"]) ? dialog["options"] : undefined;
+  return {
+    ...(title === undefined ? {} : { title }),
+    schema,
+    action,
+    ...(options === undefined ? {} : { options }),
+  };
+}
+
+/**
  * Reads `payload.workspaces` — every group's schemas, kept apart — as the join frame carries it, or
  * null when the frame does not.
  *
@@ -271,6 +304,8 @@ const ngntHandler: NdmspcMessageHandler = {
     const workspace = workspaceOf(payload);
     const perGroup = workspacesOf(payload);
     const perSession = sessionWorkspacesOf(payload);
+    // A form a tool asked the UI to open (the browser's THnSparse projection dialog, say).
+    const dialog = dialogOf(payload);
     // The room's active session and its session list - the `session` action's broadcast carries both.
     const active = sessionsOf(payload);
     // The room's tool group, read before the "nothing to do" test because the `group` action's
@@ -284,6 +319,7 @@ const ngntHandler: NdmspcMessageHandler = {
       workspace === null &&
       perGroup === null &&
       perSession === null &&
+      dialog === null &&
       roomGroup === "" &&
       active.activeSession === undefined &&
       active.sessions === undefined
@@ -330,6 +366,7 @@ const ngntHandler: NdmspcMessageHandler = {
     ctx.patch({
       ...(combinations === null ? {} : { combinations }),
       ...(workspaces === undefined ? {} : { workspaces }),
+      ...(dialog === null ? {} : { dialog }),
       ...(roomGroup === "" ? {} : { group: roomGroup }),
       ...active,
     });

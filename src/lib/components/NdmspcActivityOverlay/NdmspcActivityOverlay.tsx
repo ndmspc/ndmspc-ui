@@ -83,13 +83,15 @@ function BlockingDialog({ activity, count }: { activity: NdmspcActivity; count: 
             {activity.label}…
           </DialogTitle>
           <DialogDescription>
-            {activity.describe !== "" ? activity.describe : "Please wait — this may take a while."}
+            {/* What the caller says it is doing; the generic fallback adds only what is true of every
+                wait, rather than telling the caller's own story a second time. */}
+            {activity.describe !== "" ? activity.describe : "This can take a moment."}
           </DialogDescription>
         </DialogHeader>
 
         <div className="flex items-center justify-between gap-3 text-[11px] text-muted-foreground">
           {activity.detail === "" ? null : (
-            <span className="min-w-0 truncate font-mono" title={activity.detail}>
+            <span className="min-w-0 break-all font-mono" title={activity.detail}>
               {activity.detail}
             </span>
           )}

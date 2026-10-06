@@ -19,6 +19,7 @@ import type { NdmspcToolsView } from "../../tools";
 import { groupTools } from "../../tools";
 import { cn } from "../../utils";
 import NdmspcExplorer from "../NdmspcExplorer";
+import MemoryChip from "../NdmspcRoom/MemoryChip";
 import { Button } from "../ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select";
 import NdmspcSessionDialog from "./NdmspcSessionDialog";
@@ -53,6 +54,8 @@ export interface NdmspcRoomPaneProps {
   toolsLabel?: string;
   /** What the selector calls the analysis view. */
   explorerLabel?: string;
+  /** Opens the room's server info; the memory chip uses it to explain a reading that is not ok. */
+  onOpenInfo?: () => void;
   className?: string;
 }
 
@@ -71,6 +74,7 @@ export default function NdmspcRoomPane({
   padsEmpty,
   toolsLabel = "Tools",
   explorerLabel = "Explorer",
+  onOpenInfo,
   className,
 }: NdmspcRoomPaneProps) {
   const [view, setView] = useState<"tools" | "explorer">("explorer");
@@ -329,22 +333,30 @@ export default function NdmspcRoomPane({
           </Button>
         ) : null}
 
-        {/* This row is the top of the room's work, so it is where the room's work takes the screen. */}
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          onClick={() => setFullscreen((on) => !on)}
-          title={fullscreen ? "Leave full screen (Esc)" : "Full screen"}
-          aria-label={fullscreen ? "Leave full screen" : "Full screen"}
-          className="ml-auto h-7 w-7 rounded-sm"
-        >
-          {fullscreen ? (
-            <Minimize2 className="h-3.5 w-3.5" />
-          ) : (
-            <Maximize2 className="h-3.5 w-3.5" />
-          )}
-        </Button>
+        {/* The row's right end: how full the room is — silent while the reading is comfortable, and the
+            trigger for the panel that explains it — beside the control that gives the work the screen. */}
+        <span className="ml-auto flex items-center gap-1.5">
+          <MemoryChip
+            heartbeat={state.heartbeat}
+            {...(onOpenInfo === undefined ? {} : { onClick: onOpenInfo })}
+          />
+          {/* This row is the top of the room's work, so it is where the room's work takes the screen. */}
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            onClick={() => setFullscreen((on) => !on)}
+            title={fullscreen ? "Leave full screen (Esc)" : "Full screen"}
+            aria-label={fullscreen ? "Leave full screen" : "Full screen"}
+            className="h-7 w-7 rounded-sm"
+          >
+            {fullscreen ? (
+              <Minimize2 className="h-3.5 w-3.5" />
+            ) : (
+              <Maximize2 className="h-3.5 w-3.5" />
+            )}
+          </Button>
+        </span>
       </div>
 
       {naming === "rename" && activeSessionId !== "" && onSessionRename !== undefined ? (

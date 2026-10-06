@@ -201,7 +201,8 @@ export default function RoomStatusPanel({
 }
 
 /** `in 40m (16:40:00)`: the countdown, and the local time it lands on when there is one to name. A
- *  room in use has no such deadline, so it says that instead. */
+ *  room in use has no such deadline, so it says how long it has been in use instead - `in use 12m
+ *  (20:31:12)`, which `roomExpiry` words the same way for the table. */
 function expiryValue(room: NdmspcRoomInfo, ttl: number, now: number): string {
   const phrase = roomExpiry(room, ttl, now);
   const at = room.active ? 0 : expiryTime(room.lastSeen, ttl);

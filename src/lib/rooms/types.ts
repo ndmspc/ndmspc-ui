@@ -137,6 +137,11 @@ export interface NdmspcRoomInfo {
   replicas: number;
   /** `replicas > 0`. */
   active: boolean;
+  /**
+   * Epoch seconds the room's running pod started, i.e. since when it has been in use; `0` when the
+   * room is idle, or when the router could not read it from the pod.
+   */
+  activeSince: number;
   /** `preparing | pending | ready | not ready | failed` (empty when the router omits it). */
   state: NdmspcRoomState | "";
   /** Whether the router is still creating the room. */

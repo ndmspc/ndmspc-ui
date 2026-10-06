@@ -68,8 +68,8 @@ export class NdmspcMcpClient {
     // zero can take a while to answer). The `initialize` handshake is covered too, since `call()`
     // performs it first.
     const activity = beginActivity({
-      label: "Loading tools",
-      describe: "Please wait — loading the tools for this room.",
+      label: "Tool · listing",
+      describe: "Finding out which tools this room offers — it can take a moment.",
     });
     try {
       const result = await this.call("tools/list", {});

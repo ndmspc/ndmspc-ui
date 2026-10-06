@@ -195,10 +195,10 @@ export default function ToolsPane({
                 <>
                   <p className="flex items-center gap-2">
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    Waiting for the room…
+                    Room · opening…
                   </p>
                   <p className="mt-1 text-[10px]">
-                    A room that has scaled to zero takes a moment to come back up.
+                    This room is starting — this can take a moment.
                   </p>
                 </>
               ) : (

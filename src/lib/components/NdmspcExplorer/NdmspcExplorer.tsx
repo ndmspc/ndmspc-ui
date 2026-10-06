@@ -23,6 +23,7 @@ import { groupOfAction, shownGroupOf } from "../../explorer/group";
 import type { NdmspcRoomSession } from "../../room/NdmspcRoomSession";
 import { groupTools } from "../../tools";
 import { cn } from "../../utils";
+import NdmspcActionDialog from "../NdmspcDialog/NdmspcActionDialog";
 import NdmspcPadView from "../NdmspcPadView";
 import { Button } from "../ui/button";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "../ui/resizable";
@@ -201,48 +202,69 @@ export default function NdmspcExplorer({
     </div>
   );
 
+  // A dialog a tool opened (its `payload.dialog`) — the browser's THnSparse projection picker, say. It
+  // is the form a step would show, asked for directly, so it sits over the whole Explorer and its
+  // submit is dispatched on the same session. The key remounts it for a new dialog, so a stale form is
+  // never shown.
+  const dialogPane =
+    state.dialog === null ? null : (
+      <NdmspcActionDialog
+        key={`${state.dialog.action.path}:${state.dialog.title ?? ""}`}
+        dialog={state.dialog}
+        session={session}
+        path={active}
+        onClose={() => session.clearDialog()}
+      />
+    );
+
   // A narrow screen has no room for two panes side by side, so they stack: the combination above, the
   // pads below, each taking half of what there is. Focusing the pads still gives them everything, which
   // is the way to work a drawing on a phone.
   if (narrow) {
     return (
-      <div className={cn("flex min-h-0 flex-1 flex-col", className)}>
-        {focusPads ? null : (
-          <div className="flex min-h-0 flex-1 flex-col overflow-auto border-b border-border">
-            {combinationPane}
-          </div>
-        )}
-        <div className="flex min-h-0 flex-1 flex-col">{padsPane}</div>
-      </div>
+      <>
+        <div className={cn("flex min-h-0 flex-1 flex-col", className)}>
+          {focusPads ? null : (
+            <div className="flex min-h-0 flex-1 flex-col overflow-auto border-b border-border">
+              {combinationPane}
+            </div>
+          )}
+          <div className="flex min-h-0 flex-1 flex-col">{padsPane}</div>
+        </div>
+        {dialogPane}
+      </>
     );
   }
 
   return (
-    <ResizablePanelGroup className={cn("min-h-0 flex-1", className)}>
-      {/* Focusing the pads **hides** the pane beside them rather than shrinking it: a sliver of a
+    <>
+      <ResizablePanelGroup className={cn("min-h-0 flex-1", className)}>
+        {/* Focusing the pads **hides** the pane beside them rather than shrinking it: a sliver of a
           combination is no more use than none, and the drawing is what the view is for while it is being
           looked at. Panels carry explicit ids because the set changes; the pads pane is the one that
           must stay mounted, since it holds what the room has drawn. */}
-      {focusPads ? null : (
-        <>
-          {/* The combination starts at the narrowest it is allowed to be — the pads are what the view is
+        {focusPads ? null : (
+          <>
+            {/* The combination starts at the narrowest it is allowed to be — the pads are what the view is
               usually about — and can be dragged wider when a step needs the room. Sizes here are
               proportions, so the two panes' defaults must add up to 100 for the split to be what it says. */}
-          <ResizablePanel id="combination" defaultSize="25%" minSize="20%" className="min-h-0">
-            {combinationPane}
-          </ResizablePanel>
-          <ResizableHandle withHandle />
-        </>
-      )}
+            <ResizablePanel id="combination" defaultSize="25%" minSize="20%" className="min-h-0">
+              {combinationPane}
+            </ResizablePanel>
+            <ResizableHandle withHandle />
+          </>
+        )}
 
-      <ResizablePanel
-        id="pads"
-        defaultSize={focusPads ? "100%" : "75%"}
-        minSize="25%"
-        className="min-h-0"
-      >
-        {padsPane}
-      </ResizablePanel>
-    </ResizablePanelGroup>
+        <ResizablePanel
+          id="pads"
+          defaultSize={focusPads ? "100%" : "75%"}
+          minSize="25%"
+          className="min-h-0"
+        >
+          {padsPane}
+        </ResizablePanel>
+      </ResizablePanelGroup>
+      {dialogPane}
+    </>
   );
 }

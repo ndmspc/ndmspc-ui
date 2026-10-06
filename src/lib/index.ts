@@ -123,12 +123,36 @@ export type {
   NdmspcWsRequestOptions,
   NdmspcWsState,
 } from "./room";
+// Memory level: a room's RSS against its pod limit — warning at 75%, critical at 90% — the way the
+// info panel colours it. `memoryReading` is that reading taken from a heartbeat payload, for a surface
+// that shows the room's memory on its own (the room bar's warning chip).
+export {
+  DEFAULT_MEMORY_THRESHOLDS,
+  MEMORY_CRITICAL_RATIO,
+  MEMORY_WARNING_RATIO,
+  memoryLevel,
+  memoryPercent,
+  memoryReading,
+  memoryThresholdPercents,
+  memoryThresholdsFromEnv,
+} from "./room/memory";
+export type { NdmspcMemoryLevel, NdmspcMemoryReading, NdmspcMemoryThresholds } from "./room/memory";
+
 export { NdmspcMcpClient, NdmspcMcpError } from "./mcp";
 export type { NdmspcMcpClientOptions, NdmspcMcpTool, NdmspcMcpToolResult } from "./mcp";
 export { useNdmspcRoom } from "./react";
 export type { NdmspcRoomApi, UseNdmspcRoomOptions } from "./react";
-export { NDMSPC_ROOM_DEFAULT_API_URL, NdmspcRoom, RoomMessageLog } from "./components/NdmspcRoom";
-export type { NdmspcRoomProps, RoomMessageLogProps } from "./components/NdmspcRoom";
+export {
+  MemoryChip,
+  NDMSPC_ROOM_DEFAULT_API_URL,
+  NdmspcRoom,
+  RoomMessageLog,
+} from "./components/NdmspcRoom";
+export type {
+  MemoryChipProps,
+  NdmspcRoomProps,
+  RoomMessageLogProps,
+} from "./components/NdmspcRoom";
 
 // Tool panels: the room's MCP tools either as one flat list (`NdmspcMcpTools`)
 // or grouped by name prefix behind a group picker (`NdmspcGroupTools`). Each is
@@ -159,6 +183,13 @@ export type {
   NdmspcInspectorProps,
   NdmspcRunDialogProps,
 } from "./components/NdmspcExplorer";
+
+// Action dialog: the modal form a tool opens through the `payload.dialog` envelope — its `schema` is
+// rendered with the ordinary field vocabulary and its `action` is dispatched on submit. The browser's
+// THnSparse projection picker is one such dialog, but nothing here knows about it.
+export { default as NdmspcActionDialog } from "./components/NdmspcDialog/NdmspcActionDialog";
+export type { NdmspcActionDialogProps } from "./components/NdmspcDialog/NdmspcActionDialog";
+export type { NdmspcDialog } from "./dialog/types";
 export {
   childTools,
   explorerTools,
@@ -233,6 +264,11 @@ export { default as NdmspcTree } from "./components/NdmspcTree/NdmspcTree";
 export type { NdmspcTreeProps } from "./components/NdmspcTree/NdmspcTree";
 export { defaultOpenIds, isExpandable, nodesOf, readTree, visibleRows } from "./tree/model";
 export type { NdmspcTree as NdmspcTreeModel, NdmspcTreeNode, TreeRow } from "./tree/model";
+
+// ROOT TLatex rendered as display text (`#eta` → η, `p_{T}` → p with a subscript) — what a field whose
+// schema names `format:"rootlatex"` uses, e.g. a `format:"table"` label built from an axis title.
+export { rootLatex, rootLatexTokens } from "./text/rootLatex";
+export type { RootLatexToken } from "./text/rootLatex";
 
 // Boot splash: an app-wide startup overlay driven by a small store, so any boot
 // work — the auth redirect round-trip among others — can cover the viewport.
