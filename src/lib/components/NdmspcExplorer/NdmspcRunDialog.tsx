@@ -1,0 +1,542 @@
+/**
+ * NDMSPC UI — `NdmspcRunDialog`.
+ *
+ * Two tabs over the room's combinations: **Combination tree** (the whole forest, for picking a branch)
+ * and **Run combinations** — a compact view of each combination's steps, with a checkbox per step, so a
+ * step, a combination, or several combinations can be brought live. **Execute** runs the checked steps, in
+ * order, combination by combination.
+ *
+ * Opened from the combination pane's own toolbar. It reads the room's execution history on open and again
+ * whenever the live chain moves, so "on server" means the room's now, not when it opened.
+ */
+import { Check, ChevronDown, ChevronRight, Circle, Loader2, Play, X } from "lucide-react";
+import { useEffect, useState } from "react";
+
+import { createdPathOf, failureOf, toolNameOf } from "../../explorer/actions";
+import type { RoomHistory, RerunCombination, RerunStep } from "../../explorer/rerun";
+import { combinationsOf, roomHistoryOf } from "../../explorer/rerun";
+import type { NdmspcRoomSession } from "../../room/NdmspcRoomSession";
+import type { NdmspcCombinationNode } from "../../room/types";
+import { messageOf } from "../../tools";
+import { cn } from "../../utils";
+import NdmspcCombinationTree from "../NdmspcCombinationTree";
+import JsonTree from "../NdmspcRoom/JsonTree";
+import { Button } from "../ui/button";
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "../ui/dialog";
+import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "../ui/resizable";
+
+/** How one combination's execution went, for its header icon. */
+type StepStatus = "pending" | "running" | "success" | "error";
+
+/** A step's identity in the checks: its combination and its level. */
+function stepKey(rootId: string, depth: number): string {
+  return `${rootId}:${depth}`;
+}
+
+export interface NdmspcRunDialogProps {
+  /** The room's session; the read and every run go over its one websocket. */
+  session: NdmspcRoomSession;
+  /** The tree's roots — one combination each. */
+  roots: NdmspcCombinationNode[];
+  /** The room's live chain (`combinations.active`), to tell a live step from a stale one. */
+  active: string[];
+  /** The tool group the tree should show (the one the Explorer is on). */
+  group?: string;
+  /** The session the pane is on: the runner lists only that session's combination. */
+  sessionId?: string;
+  /** The room's live sessions (their root ids), so each open file reads "on server". */
+  sessionIds?: string[];
+  /** The picked node's id, so the tree marks where the stack is. */
+  selectedId?: string;
+  /**
+   * The picked branch (ids, root first). Its combination is listed as that branch — so picking a different
+   * branch shows its own steps and their on-server flags — and it is the one whose steps are checked.
+   */
+  pickedPath?: string[];
+  /** Called with the path a run resolved to (or a node picked in the tree), so the pane lands on it. */
+  onSelect: (path: string[]) => void;
+  /** Called to close the dialog. */
+  onClose: () => void;
+  className?: string;
+}
+
+export default function NdmspcRunDialog({
+  session,
+  roots,
+  active,
+  group,
+  sessionId,
+  sessionIds,
+  selectedId,
+  pickedPath,
+  onSelect,
+  onClose,
+  className,
+}: NdmspcRunDialogProps) {
+  /** The room's history; null while reading, when it reports none, or when the read failed. */
+  const [history, setHistory] = useState<RoomHistory | null>(null);
+  const [reading, setReading] = useState(true);
+  const [readError, setReadError] = useState("");
+
+  // Read the room's execution history. The read is re-done whenever the live chain moves: the dialog stays
+  // open while a run rebuilds steps, and a snapshot taken before it would disagree with `active` and leave
+  // steps looking stale after they had in fact run. The key is the chain's ids, so a re-render does not
+  // re-read.
+  const activeKey = active.join(",");
+  useEffect(() => {
+    let live = true;
+    void (async () => {
+      let reply: unknown;
+      let failure = "";
+      try {
+        reply = await session.invoke("state", { method: "GET" });
+      } catch (reason: unknown) {
+        failure = messageOf(reason);
+      }
+      if (!live) return;
+      if (failure !== "") {
+        setReadError(failure);
+      } else {
+        setReadError("");
+        setHistory(roomHistoryOf(reply));
+      }
+      setReading(false);
+    })();
+    return () => {
+      live = false;
+    };
+  }, [session, activeKey]);
+
+  const all = combinationsOf({
+    roots,
+    active,
+    history,
+    ...(pickedPath === undefined ? {} : { pickedPath }),
+    ...(sessionIds === undefined ? {} : { sessions: sessionIds }),
+  });
+  // The runner is about the session/branch the pane is on: only that combination is listed, not every
+  // session the room holds. It scopes by the picked branch's root (what the inspector is showing) so the
+  // two always agree, falling back to the room's active session when nothing is picked.
+  const picked = pickedPath?.[0] ?? "";
+  const scope = picked !== "" ? picked : (sessionId ?? "");
+  const combos = scope === "" ? all : all.filter((one) => one.rootId === scope);
+  /** The combination the room is on, as the picker shows it. */
+  const currentCombination = scope !== "" ? scope : (sessionId ?? "");
+  /**
+   * Enter a combination: the room switches to its session — its chain becomes the live one and its pads
+   * are re-published, so every websocket client follows — and this dialog closes on it.
+   */
+  const enterCombination = (rootId: string) => {
+    void session.invoke("session", { method: "PATCH", session: rootId }).catch(() => {});
+    onClose();
+  };
+
+  // Which steps are checked. It follows the picked combination: its steps that need running are checked, so
+  // Execute targets what the inspector is on. Once the user changes the checks they hold for that pick;
+  // changing the pick hands the checks back. With nothing picked, every step that needs running is checked.
+  const [chosen, setChosen] = useState<{ root: string; set: Set<string> } | null>(null);
+  const selected =
+    chosen !== null && chosen.root === picked ? chosen.set : defaultChecks(combos, picked);
+
+  const [status, setStatus] = useState<Record<string, StepStatus>>({});
+  const [running, setRunning] = useState<Record<string, number>>({});
+  const [response, setResponse] = useState<Record<string, unknown>>({});
+  const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const [executing, setExecuting] = useState(false);
+
+  const mark = (rootId: string, value: StepStatus) =>
+    setStatus((current) => ({ ...current, [rootId]: value }));
+
+  const commit = (set: Set<string>) => setChosen(() => ({ root: picked, set }));
+
+  /** Check or uncheck a step, and with it everything below it in that combination — the legacy rule. */
+  const toggleStep = (combo: RerunCombination, index: number) => {
+    const count = combo.steps.length;
+    const start = selected.has(stepKey(combo.rootId, index)) ? index + 1 : index;
+    const next = new Set(selected);
+    for (let depth = 0; depth < count; depth++) next.delete(stepKey(combo.rootId, depth));
+    for (let depth = start; depth < count; depth++) next.add(stepKey(combo.rootId, depth));
+    commit(next);
+  };
+
+  /** Check or uncheck a whole combination. */
+  const toggleCombo = (combo: RerunCombination) => {
+    const next = new Set(selected);
+    const all = combo.steps.every((one) => next.has(stepKey(combo.rootId, one.depth)));
+    for (const one of combo.steps) {
+      if (all) next.delete(stepKey(combo.rootId, one.depth));
+      else next.add(stepKey(combo.rootId, one.depth));
+    }
+    commit(next);
+  };
+
+  const toggleExpand = (key: string) =>
+    setExpanded((current) => {
+      const next = new Set(current);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+
+  /**
+   * Run the checked steps in order, combination by combination, stopping at the first refusal or failure.
+   * The parent path is read back from each reply rather than assumed, since a combination's steps are
+   * created by this same run; the steps above the first checked one are seeded from the nodes that exist.
+   */
+  const run = async (): Promise<boolean> => {
+    setExecuting(true);
+    let allOk = true;
+    for (const combo of combos) {
+      const first = combo.steps.findIndex((one) => selected.has(stepKey(combo.rootId, one.depth)));
+      if (first === -1) continue;
+      mark(combo.rootId, "running");
+      const trail: string[] = [];
+      for (let depth = 0; depth < first; depth++) {
+        const nodeId = combo.steps[depth]?.nodeId ?? "";
+        if (nodeId === "") break;
+        trail.push(nodeId);
+      }
+      for (let index = first; index < combo.steps.length; index++) {
+        const step = combo.steps[index];
+        if (step === undefined || !selected.has(stepKey(combo.rootId, step.depth))) continue;
+        setRunning((current) => ({ ...current, [combo.rootId]: step.depth }));
+        const parent = trail.slice(0, step.depth);
+        const args = parent.length === 0 ? { ...step.params } : { ...step.params, path: parent };
+        let reply: unknown;
+        let failureReason = "";
+        try {
+          reply = await session.invoke(toolNameOf(step.action), args);
+        } catch (reason: unknown) {
+          failureReason = messageOf(reason);
+        }
+        const key = stepKey(combo.rootId, step.depth);
+        if (failureReason !== "") {
+          setResponse((current) => ({ ...current, [key]: failureReason }));
+          mark(combo.rootId, "error");
+          allOk = false;
+          break;
+        }
+        setResponse((current) => ({ ...current, [key]: reply }));
+        const failure = failureOf(reply);
+        if (failure !== "") {
+          mark(combo.rootId, "error");
+          allOk = false;
+          break;
+        }
+        const created = createdPathOf(reply);
+        if (created !== undefined) {
+          trail.length = 0;
+          trail.push(...created);
+        }
+      }
+      if (!allOk) break;
+      mark(combo.rootId, "success");
+    }
+    setExecuting(false);
+    return allOk;
+  };
+
+  /**
+   * The dialog's one action: run what needs running, then enter the combination. With nothing checked
+   * there is nothing to run, so it is just the select; a refusal leaves the dialog up with its reason.
+   */
+  const executeAndSelect = async () => {
+    if (selected.size > 0) {
+      const ok = await run();
+      if (!ok) return;
+    }
+    enterCombination(currentCombination);
+  };
+
+  return (
+    <Dialog
+      open
+      onOpenChange={(next) => {
+        if (!next && !executing) onClose();
+      }}
+    >
+      <DialogContent
+        className={cn(
+          "flex h-[80vh] w-[80vw] max-w-[calc(100vw-2rem)] flex-col gap-0 p-0 sm:max-w-none",
+          className,
+        )}
+      >
+        <DialogHeader className="border-b border-border px-4 py-3">
+          <DialogTitle className="text-sm font-bold uppercase">Combinations</DialogTitle>
+          <p className="text-[11px] text-muted-foreground">
+            The room&apos;s combinations and their steps. Steps that are not live are checked;
+            Execute runs the checked ones in order.
+          </p>
+          {reading ? (
+            <p className="text-[11px] text-muted-foreground">Reading the room…</p>
+          ) : readError === "" ? null : (
+            <p className="text-[11px] text-destructive">
+              The room&apos;s state could not be read — the list is based on the live chain only.
+            </p>
+          )}
+        </DialogHeader>
+
+        <ResizablePanelGroup className="min-h-0 flex-1">
+          {/* The whole forest, for seeing and picking a branch: picking one moves the pane behind the
+              dialog, so the stack is on it once the dialog closes. */}
+          <ResizablePanel id="tree" defaultSize="35%" minSize="20%" className="min-h-0">
+            <NdmspcCombinationTree
+              session={session}
+              title="Combinations"
+              {...(group === undefined || group === "" ? {} : { group })}
+              {...(selectedId === undefined || selectedId === "" ? {} : { selectedId })}
+              onSelectPath={onSelect}
+              className="min-h-0 flex-1"
+            />
+          </ResizablePanel>
+          <ResizableHandle withHandle />
+
+          {/* The runner: each combination as a compact stack of its steps, a checkbox per step. */}
+          <ResizablePanel
+            id="run"
+            defaultSize="65%"
+            minSize="30%"
+            className="flex min-h-0 flex-col"
+          >
+            <div className="min-h-0 flex-1 overflow-auto p-3">
+              {combos.length === 0 ? (
+                <p className="text-[11px] text-muted-foreground">No combinations to run.</p>
+              ) : (
+                <div className="space-y-2">
+                  {combos.map((combo) => (
+                    <CombinationBlock
+                      key={combo.rootId}
+                      combo={combo}
+                      selected={selected}
+                      status={status[combo.rootId] ?? "pending"}
+                      running={running[combo.rootId] ?? -1}
+                      response={response}
+                      expanded={expanded}
+                      disabled={executing}
+                      onToggleCombo={() => toggleCombo(combo)}
+                      onToggleStep={(index) => toggleStep(combo, index)}
+                      onToggleExpand={toggleExpand}
+                    />
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <DialogFooter className="mx-0 mb-0 border-t px-4 py-3 sm:flex-row sm:items-center sm:justify-end">
+              {/* One action: run what needs running, then enter the combination. With nothing to run it is
+                  just the select — entering switches the room's session for every client, re-publishes its
+                  pads, and closes this dialog. */}
+              <Button
+                type="button"
+                size="sm"
+                disabled={executing || currentCombination === ""}
+                onClick={() => void executeAndSelect()}
+                title={
+                  selected.size === 0
+                    ? "Enter this combination — every websocket client follows it"
+                    : "Run the checked steps, then enter this combination"
+                }
+              >
+                {executing ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : selected.size === 0 ? (
+                  <Check className="h-3.5 w-3.5" />
+                ) : (
+                  <Play className="h-3.5 w-3.5" />
+                )}
+                {selected.size === 0 ? "Select" : `Execute & Select (${selected.size})`}
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                disabled={executing}
+                onClick={onClose}
+              >
+                Cancel
+              </Button>
+            </DialogFooter>
+          </ResizablePanel>
+        </ResizablePanelGroup>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** The steps of the picked combination that need running — the checks a pick starts from. */
+function defaultChecks(combos: RerunCombination[], picked: string): Set<string> {
+  const set = new Set<string>();
+  for (const combo of combos) {
+    if (picked !== "" && combo.rootId !== picked) continue;
+    for (const step of combo.steps) {
+      if (step.stale) set.add(stepKey(combo.rootId, step.depth));
+    }
+  }
+  return set;
+}
+
+/** One combination: a compact stack of its steps, each with a checkbox, and a header that toggles them. */
+function CombinationBlock({
+  combo,
+  selected,
+  status,
+  running,
+  response,
+  expanded,
+  disabled,
+  onToggleCombo,
+  onToggleStep,
+  onToggleExpand,
+}: {
+  combo: RerunCombination;
+  selected: ReadonlySet<string>;
+  status: StepStatus;
+  /** The level currently running within this combination, or -1. */
+  running: number;
+  response: Record<string, unknown>;
+  expanded: ReadonlySet<string>;
+  disabled: boolean;
+  onToggleCombo: () => void;
+  onToggleStep: (index: number) => void;
+  onToggleExpand: (key: string) => void;
+}) {
+  const all = combo.steps.every((one) => selected.has(stepKey(combo.rootId, one.depth)));
+  return (
+    <div className="rounded-md border border-border/40">
+      <div className="flex items-center gap-2 border-b border-border/40 px-2 py-1.5">
+        <input
+          type="checkbox"
+          className="h-3.5 w-3.5 shrink-0 accent-primary"
+          checked={all}
+          disabled={disabled}
+          onChange={onToggleCombo}
+          aria-label={`Run ${combo.label}`}
+        />
+        <StatusIcon status={status} />
+        <span className="min-w-0 flex-1 truncate text-xs font-medium">{combo.label}</span>
+        <span
+          className={cn(
+            "shrink-0 rounded-full px-1.5 py-0.5 text-[9px] tracking-wide uppercase",
+            combo.stale ? "bg-amber-500/10 text-amber-600" : "bg-emerald-500/10 text-emerald-600",
+          )}
+        >
+          {combo.stale ? "needs run" : "on server"}
+        </span>
+      </div>
+      <div className="py-1">
+        {combo.steps.map((step, index) => (
+          <StepRow
+            key={stepKey(combo.rootId, step.depth)}
+            step={step}
+            index={index}
+            checked={selected.has(stepKey(combo.rootId, step.depth))}
+            running={running === step.depth}
+            response={response[stepKey(combo.rootId, step.depth)]}
+            open={expanded.has(stepKey(combo.rootId, step.depth))}
+            disabled={disabled}
+            onToggle={() => onToggleStep(index)}
+            onToggleExpand={() => onToggleExpand(stepKey(combo.rootId, step.depth))}
+          />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** One step of a combination: whether it runs, how it went, and what it carries. */
+function StepRow({
+  step,
+  index,
+  checked,
+  running,
+  response,
+  open,
+  disabled,
+  onToggle,
+  onToggleExpand,
+}: {
+  step: RerunStep;
+  index: number;
+  checked: boolean;
+  running: boolean;
+  response: unknown;
+  open: boolean;
+  disabled: boolean;
+  onToggle: () => void;
+  onToggleExpand: () => void;
+}) {
+  return (
+    <div className="px-2">
+      <div className="flex items-center gap-2 py-1">
+        <input
+          type="checkbox"
+          className="h-3.5 w-3.5 shrink-0 accent-primary"
+          checked={checked}
+          disabled={disabled}
+          onChange={onToggle}
+          aria-label={`Run ${step.action}`}
+        />
+        {running ? <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-primary" /> : null}
+        <span className="shrink-0 text-[10px] font-bold tracking-tight text-muted-foreground uppercase">
+          {index + 1}
+        </span>
+        <span className="min-w-0 flex-1 truncate text-xs">
+          {step.label === "" ? step.short : step.label}
+        </span>
+        <span
+          className={cn(
+            "shrink-0 rounded-full px-1.5 py-0.5 text-[9px] tracking-wide uppercase",
+            step.onServer ? "bg-emerald-500/10 text-emerald-600" : "bg-muted text-muted-foreground",
+          )}
+          title={step.onServer ? "The room reports this step live" : "Not live on the room"}
+        >
+          {step.onServer ? "on server" : "not on server"}
+        </span>
+        <span className="shrink-0 font-mono text-[10px] text-muted-foreground">{step.action}</span>
+        <button
+          type="button"
+          onClick={onToggleExpand}
+          title={open ? "Collapse" : "Expand"}
+          aria-expanded={open}
+          className="shrink-0 rounded p-0.5 text-muted-foreground transition-colors hover:text-foreground"
+        >
+          {open ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
+        </button>
+      </div>
+      {open ? (
+        <div className="ml-6 space-y-2 border-l border-primary/10 pb-2 pl-3">
+          <div>
+            <p className="text-[10px] tracking-wide text-muted-foreground uppercase">Arguments</p>
+            <JsonTree value={step.params} />
+          </div>
+          {step.serverValues === undefined ? null : (
+            <div>
+              <p className="text-[10px] tracking-wide text-muted-foreground uppercase">On server</p>
+              <JsonTree value={step.serverValues} />
+            </div>
+          )}
+          {response === undefined ? null : (
+            <div>
+              <p className="text-[10px] tracking-wide text-muted-foreground uppercase">Response</p>
+              <JsonTree value={response} />
+            </div>
+          )}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+/** The combination's status icon: pending, running, done, or failed. */
+function StatusIcon({ status }: { status: StepStatus }) {
+  if (status === "running") {
+    return <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-primary" />;
+  }
+  if (status === "success") {
+    return <Check className="h-3.5 w-3.5 shrink-0 text-emerald-500" />;
+  }
+  if (status === "error") {
+    return <X className="h-3.5 w-3.5 shrink-0 text-destructive" />;
+  }
+  return <Circle className="h-3.5 w-3.5 shrink-0 text-muted-foreground/50" />;
+}

@@ -19,7 +19,12 @@ import {
   NdmspcWsRequestError,
 } from "./NdmspcWsClient";
 import { failureOf } from "./reply";
-import type { NdmspcMessageHandler, NdmspcServerStats, NdmspcWsState } from "./types";
+import type {
+  NdmspcCombinationNode,
+  NdmspcMessageHandler,
+  NdmspcServerStats,
+  NdmspcWsState,
+} from "./types";
 import { roomWsUrl } from "./url";
 
 /** The room's websocket state, plus its tool list and server stats. */
@@ -109,6 +114,12 @@ export class NdmspcRoomSession {
   /** How long an action's reply is waited for; see {@link NdmspcRoomSessionOptions.timeoutMs}. */
   private readonly timeoutMs: number;
   private readonly listeners = new Set<() => void>();
+  /**
+   * Whether this client follows the room's live updates. Turning it off freezes the views where they are
+   * (the snapshot is left as it stands, so a re-render cannot catch up behind the user's back); turning it
+   * back on reads the room's current state in one step. Per client, not room-wide.
+   */
+  private sync = true;
   /** The wait recorded while the connection is being established (see `syncConnectionActivity`). */
   private connectionActivity: NdmspcActivityHandle | null = null;
   /** The room's `/api` base, for the out-of-band cancel request. */
@@ -263,6 +274,11 @@ export class NdmspcRoomSession {
    * outcome through {@link notify} — the reason a run needs no per-view wiring.
    */
   invoke = async (name: string, args: Record<string, unknown> = {}): Promise<unknown> => {
+    // A client that paused Sync is not following the room, so it does not act on it either: its view and
+    // the room have been allowed to diverge, and a write from a stale view is exactly what must not happen.
+    if (!this.sync) {
+      throw new Error("This client is not synced with the room — turn Sync on to run actions.");
+    }
     const { method, ...payload } = args;
     const transport = typeof method === "string" ? method : "POST";
     const verb =
@@ -272,7 +288,7 @@ export class NdmspcRoomSession {
     let requestId = "";
     const activity = beginActivity({
       label: `${verb} ${action}`,
-      detail: detailOf(payload),
+      detail: detailOf(payload, this.ws.getState().combinations?.roots ?? []),
       describe: "Please wait — this may take a while.",
       cancel: () => {
         if (requestId === "") return;
@@ -512,6 +528,9 @@ export class NdmspcRoomSession {
   }
 
   private rebuild(): void {
+    // A paused client keeps the snapshot its views are showing — rebuilding it would let a re-render catch
+    // up behind the user's back. Nothing is lost: the room's state is read live when Sync comes back on.
+    if (!this.sync) return;
     this.snapshot = Object.freeze({
       ...this.ws.getState(),
       tools: this.tools,
@@ -522,6 +541,21 @@ export class NdmspcRoomSession {
     });
     for (const listener of this.listeners) listener();
   }
+
+  /**
+   * Follows the room's live updates when on (the default); when off this client freezes at the state it
+   * has and runs nothing (see {@link invoke}) until it is turned back on, which re-syncs in one step.
+   */
+  setSync = (on: boolean): void => {
+    if (on === this.sync) return;
+    this.sync = on;
+    if (on) this.rebuild();
+  };
+
+  /** Whether this client is following the room (the Sync checkbox). */
+  get syncOn(): boolean {
+    return this.sync;
+  }
 }
 
 function messageOf(error: unknown): string {
@@ -529,11 +563,30 @@ function messageOf(error: unknown): string {
 }
 
 /** A short one-line context for the wait overlay: the combination it acts on; "" when there is none. */
-function detailOf(payload: Record<string, unknown>): string {
+function detailOf(payload: Record<string, unknown>, roots: NdmspcCombinationNode[]): string {
   const path = Array.isArray(payload["path"])
     ? (payload["path"] as unknown[]).filter((id): id is string => typeof id === "string")
     : [];
-  return path.join(" / ");
+  // The wait names the combination it acts on by the steps' own names (the tree's labels), not by the
+  // server's node ids: "a.root / x ([[0,1]])" reads where "i1 / i3" does not. An id the tree does not
+  // hold is shown as it is, so nothing is lost.
+  return path.map((id) => labelOfNode(roots, id) ?? id).join(" / ");
+}
+
+/** A node's display name: its own label, or its action's short name. */
+function labelOfNode(nodes: NdmspcCombinationNode[], id: string): string | null {
+  for (const node of nodes) {
+    if (node.id === id) return node.label !== "" ? node.label : shortAction(node.action);
+    const found = labelOfNode(node.children, id);
+    if (found !== null) return found;
+  }
+  return null;
+}
+
+/** An action's short name (`ngnt/reshape` → `reshape`). */
+function shortAction(action: string): string {
+  const at = action.indexOf("/");
+  return at === -1 ? action : action.slice(at + 1);
 }
 
 /** Whether a resolved reply is the server saying the action was cancelled. */

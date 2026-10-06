@@ -10,3 +10,5 @@ export { default as NdmspcExplorer } from "./NdmspcExplorer";
 export type { NdmspcExplorerProps } from "./NdmspcExplorer";
 export { default as NdmspcInspector } from "./NdmspcInspector";
 export type { NdmspcInspectorProps } from "./NdmspcInspector";
+export { default as NdmspcRunDialog } from "./NdmspcRunDialog";
+export type { NdmspcRunDialogProps } from "./NdmspcRunDialog";

@@ -86,6 +86,19 @@ export default function NdmspcCombinationTree({
   const activeId = active.length > 0 ? active[active.length - 1] : "";
   // The room's own action that starts a combination — the only name this panel ever shows.
   const start = startAction;
+  // The room's sessions — one per open file, i.e. one per root — as the room names them. The tree shows
+  // them as its top level, so a combination reads as "session → file → step → …", and picking a session
+  // switches the room to it (the room's session is shared, so every view follows).
+  const sessions =
+    group === undefined || group === ""
+      ? state.sessions
+      : state.sessions.filter((one) => one.group === group);
+  const sessionNameFor = (rootId: string, fallback: string): string =>
+    sessions.find((one) => one.id === rootId)?.label ?? fallback;
+  const switchSession = (id: string) => {
+    if (id === "" || id === state.activeSession) return;
+    void session.invoke("session", { method: "PATCH", session: id }).catch(() => {});
+  };
 
   const toggle = (id: string) => {
     setCollapsed((current) => {
@@ -137,17 +150,24 @@ export default function NdmspcCombinationTree({
         ) : (
           <>
             {roots.map((node) => (
-              <CombinationNode
-                key={node.id}
-                node={node}
-                depth={0}
-                path={[]}
-                selected={selected}
-                activeId={activeId}
-                collapsed={collapsed}
-                onSelect={select}
-                onToggle={toggle}
-              />
+              <div key={node.id}>
+                {/* The session the room made for this combination, one level above its file. */}
+                <SessionRow
+                  name={sessionNameFor(node.id, node.label !== "" ? node.label : node.id)}
+                  active={node.id === state.activeSession}
+                  onSelect={() => switchSession(node.id)}
+                />
+                <CombinationNode
+                  node={node}
+                  depth={1}
+                  path={[]}
+                  selected={selected}
+                  activeId={activeId}
+                  collapsed={collapsed}
+                  onSelect={select}
+                  onToggle={toggle}
+                />
+              </div>
             ))}
             {drafts.map((draft) => (
               <div key={draft.id} className="flex items-start gap-0.5">
@@ -184,6 +204,46 @@ export default function NdmspcCombinationTree({
           </>
         )}
       </div>
+    </div>
+  );
+}
+
+/**
+ * The session a combination belongs to — the tree's top level. Picking it switches the room to that
+ * session (the room's session is shared, so every view follows), which is the quick way to jump between
+ * the room's open files and their combinations.
+ */
+function SessionRow({
+  name,
+  active,
+  onSelect,
+}: {
+  name: string;
+  active: boolean;
+  onSelect: () => void;
+}) {
+  return (
+    <div className="flex items-start gap-0.5">
+      <span className="mt-1.5 w-4 shrink-0" aria-hidden="true" />
+      <button
+        type="button"
+        onClick={onSelect}
+        title={active ? "The room is on this session" : "Switch the room to this session"}
+        className={cn(
+          "block flex-1 rounded-md px-2 py-1.5 text-left text-[11px] font-semibold tracking-tight uppercase transition-colors",
+          active ? "text-foreground" : "text-muted-foreground hover:bg-muted hover:text-foreground",
+        )}
+      >
+        <span className="flex items-center gap-1.5">
+          <span className="truncate">{name}</span>
+          {active ? (
+            <span
+              className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500"
+              title="Active session"
+            />
+          ) : null}
+        </span>
+      </button>
     </div>
   );
 }

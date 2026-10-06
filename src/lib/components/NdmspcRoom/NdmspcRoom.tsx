@@ -215,6 +215,15 @@ export default function NdmspcRoom({
    * the rebuilt session, so it reconnects instead of sitting idle.
    */
   const [wantConnected, setWantConnected] = useState(autoConnect);
+  /**
+   * Whether this client follows the room's live updates (the Sync checkbox, on by default). Off freezes
+   * its views where they are and blocks its actions; on re-syncs to the room's latest. Per client.
+   */
+  const [sync, setSyncOn] = useState(true);
+  const changeSync = (on: boolean) => {
+    setSyncOn(on);
+    room$.setSync(on);
+  };
   /** The level the session is at; it only moves when both tokens are known. */
   const [level, setLevel] = useState<NdmspcRoomAccessLevel>(accessLevel ?? "rw");
   // A read-only link may not list the room's tools at all: `tools/list` is a POST,
@@ -462,8 +471,24 @@ export default function NdmspcRoom({
           ) : null}
           {/* The connection state sits on the right and is the info panel's opener; the
               details it used to spell out (endpoint, user, clients, heartbeat) are in the
-              panel itself. */}
-          <div className="ml-auto">
+              panel itself. Sync sits beside it: this client's own follow-the-room switch. */}
+          <div className="ml-auto flex items-center gap-2">
+            <label
+              className="flex items-center gap-1.5 text-[10px] tracking-wide text-muted-foreground uppercase"
+              title={
+                sync
+                  ? "Following the room's live updates — uncheck to freeze this view"
+                  : "Frozen — check to sync to the room's latest updates"
+              }
+            >
+              <input
+                type="checkbox"
+                className="h-3.5 w-3.5 accent-primary"
+                checked={sync}
+                onChange={(event) => changeSync(event.target.checked)}
+              />
+              Sync
+            </label>
             <StatusChip
               phase={room$.phase}
               clients={room$.clients}

@@ -12,7 +12,7 @@
 import type { ReactNode } from "react";
 import { useEffect, useRef, useSyncExternalStore, useState } from "react";
 
-import { Maximize2, Minimize2, Pencil, Trash2 } from "lucide-react";
+import { ListChecks, Maximize2, Minimize2, Pencil, Trash2 } from "lucide-react";
 
 import type { NdmspcRoomSession } from "../../room/NdmspcRoomSession";
 import type { NdmspcToolsView } from "../../tools";
@@ -102,6 +102,9 @@ export default function NdmspcRoomPane({
   // Naming is one dialog in two modes: starting a session, or editing the name of the one the room is
   // on.
   const [naming, setNaming] = useState<"new" | "rename" | null>(null);
+  /** The run dialog ("Running Workspace"): at this level so a combination can be run from the room bar,
+   *  whichever view is showing. The dialog itself stays in the Explorer, where the picked branch lives. */
+  const [runOpen, setRunOpen] = useState(false);
   /** Deleting from the bar asks first, in the bar: it takes the session and everything done in it. */
   const [deleting, setDeleting] = useState(false);
   /** Whether the room's work has the window to itself, the room's own chrome put away. */
@@ -311,6 +314,21 @@ export default function NdmspcRoomPane({
           </Button>
         ) : null}
 
+        {/* The group's combinations — the tree and the runner — at the level of the sessions they belong
+            to, so they can be opened from the room bar whichever view is showing. */}
+        {selected !== "" && sessions.length > 0 ? (
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => setRunOpen(true)}
+            title={`The ${selected} combinations: run them from here`}
+            className="h-7 rounded-sm px-2 text-[10px]"
+          >
+            <ListChecks className="h-3.5 w-3.5" />
+            Combinations
+          </Button>
+        ) : null}
+
         {/* This row is the top of the room's work, so it is where the room's work takes the screen. */}
         <Button
           type="button"
@@ -373,6 +391,8 @@ export default function NdmspcRoomPane({
           {...(selected === "" ? {} : { group: selected })}
           storageKey={storageKey}
           padsEmpty={padsEmpty}
+          runOpen={runOpen}
+          onRunClose={() => setRunOpen(false)}
         />
       </div>
     </div>

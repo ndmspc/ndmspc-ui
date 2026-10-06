@@ -17,28 +17,33 @@ import {
   ChevronRight,
   ChevronsDownUp,
   ChevronsUpDown,
-  ListTree,
   Loader2,
   Play,
+  Plus,
   SlidersHorizontal,
   Trash2,
 } from "lucide-react";
 import { useState } from "react";
 
-import { createdPathOf, dispatchFieldAction, failureOf, toolNameOf } from "../../explorer/actions";
+import {
+  childTools,
+  createdPathOf,
+  dispatchFieldAction,
+  failureOf,
+  toolNameOf,
+} from "../../explorer/actions";
 import SchemaFields from "../../explorer/schemaFields";
-import type { StackElement } from "../../explorer/stack";
-import { stackOf } from "../../explorer/stack";
+import type { StackDraft, StackElement } from "../../explorer/stack";
+import { carriedDrafts, stackOf } from "../../explorer/stack";
 import type { NdmspcMcpTool } from "../../mcp";
 import type { NdmspcRoomSession } from "../../room/NdmspcRoomSession";
 import type { NdmspcCombinationNode, NdmspcWorkspace } from "../../room/types";
-import { messageOf, splitToolName } from "../../tools";
+import { defaultArguments, messageOf, splitToolName } from "../../tools";
 import { cn } from "../../utils";
-import NdmspcCombinationTree from "../NdmspcCombinationTree";
 import JsonTree from "../NdmspcRoom/JsonTree";
 import { Button } from "../ui/button";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "../ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select";
+import NdmspcRunDialog from "./NdmspcRunDialog";
 
 /** The sentinel the level's picker uses for "a step that does not exist yet"; it never leaves the
  *  control, so it cannot collide with a node id. */
@@ -67,6 +72,19 @@ export interface NdmspcCombinationEditorProps {
   roots: NdmspcCombinationNode[];
   /** The picked node ids, root first: the branch the stack walks. */
   path: string[];
+  /** The room's live chain (`combinations.active`), to tell a live step from one needing a rerun. */
+  active?: string[];
+  /** The session the pane is on (its root's id): the run dialog lists only that session's combination. */
+  sessionId?: string;
+  /** The room's live sessions (their root ids), so the run dialog reads each open session as "on server". */
+  sessionIds?: string[];
+  /**
+   * Whether the run dialog is open. A caller that owns it (the room bar, so a combination can be run from
+   * there) passes it; without one the pane keeps its own.
+   */
+  runOpen?: boolean;
+  /** Called when the run dialog asks to close. */
+  onRunClose?: () => void;
   /** Called with the path to select — a picked configuration, a created step, or a parent after a delete. */
   onSelect: (path: string[]) => void;
   className?: string;
@@ -84,11 +102,23 @@ export default function NdmspcCombinationEditor({
   readOnly,
   roots,
   path,
+  active = [],
+  sessionId,
+  sessionIds,
+  runOpen,
+  onRunClose,
   onSelect,
   className,
 }: NdmspcCombinationEditorProps) {
-  const elements = stackOf({ roots, path, tools, workspace, readOnly });
   const blocked = blockReason(readOnly, tools, toolsLoading, toolsError, toolsHint);
+  /**
+   * The steps the user saved in the pane, by level: the configuration being built forward. A save holds
+   * the step's arguments on the client rather than running it — the header Run then creates the chain.
+   */
+  const [saved, setSaved] = useState<Record<number, StackDraft>>({});
+  /** Whether the branch is showing the next action's form, revealed by a step's **+**. */
+  const [adding, setAdding] = useState(false);
+  const elements = stackOf({ roots, path, tools, workspace, readOnly, showNext: adding, saved });
   // The element being worked on: the first one that describes a step that does not exist yet, else the
   // deepest. It is the one that starts open, so the stack reads as a summary with the live step in
   // front. Which elements are open is the pane's business rather than each element's, since collapsing
@@ -139,34 +169,73 @@ export default function NdmspcCombinationEditor({
     setAuto(on);
   };
 
+  /** Looking at a step (or picking one): the next action's form is not what was asked for, so it goes. */
+  const select = (next: string[]) => {
+    setAdding(false);
+    setSaved({});
+    onSelect(next);
+  };
+
+  /** Asking for a step that does not exist at this level: show its create form there. */
+  const newStepAt = (depth: number) => {
+    setAdding(true);
+    setSaved((current) => withoutSavedFrom(current, depth));
+    onSelect(path.slice(0, depth));
+  };
+
+  /** Asking for the next step under this one: keep the branch and show the form below it. */
+  const addNextAt = (depth: number) => {
+    setAdding(true);
+    setSaved((current) => withoutSavedFrom(current, depth + 1));
+    onSelect(path.slice(0, depth + 1));
+  };
+
+  /**
+   * Holding a step's configuration. The merged **Save & Run** stores it before running, so a refused run
+   * does not lose it: the step stays saved (and shown as such) until it succeeds or the pane moves on.
+   */
+  const saveStep = (depth: number, action: string, values: Record<string, unknown>) => {
+    setSaved((current) => ({ ...current, [depth]: { action, values } }));
+  };
+
+  /**
+   * A step that ran: the branch grew, so the pane moves on — and a run that replaced a node carries the
+   * chain that hung below it along, so the tail is not lost (see {@link carriedFrom}).
+   */
+  const advance = (next: string[]) => {
+    const created = next.length - 1;
+    setSaved((current) => {
+      const kept: Record<number, StackDraft> = {};
+      for (const [key, value] of Object.entries(current)) {
+        const depth = Number(key);
+        if (depth > created) kept[depth] = value;
+      }
+      return { ...kept, ...carriedDrafts(roots, path, next) };
+    });
+    setAdding(true);
+    onSelect(next);
+  };
+
   const anyOpen = elements.some((one) => shown.has(one.depth));
-  /** Whether the whole tree is open in a dialog, to pick another combination from it. */
-  const [browsing, setBrowsing] = useState(false);
+  // The run dialog: the room bar owns it (so a combination can be run from there) when it passes `runOpen`,
+  // otherwise the pane keeps its own.
+  const [ownRunOpen, setOwnRunOpen] = useState(false);
+  const showRun = runOpen ?? ownRunOpen;
+  const closeRun = () => {
+    setOwnRunOpen(false);
+    onRunClose?.();
+  };
 
   return (
     <div className={cn("flex min-h-0 flex-1 flex-col", className)}>
       <div className="flex items-center gap-1.5 border-b border-border px-3 py-2 text-[11px] tracking-wide text-muted-foreground uppercase">
         <SlidersHorizontal className="h-3.5 w-3.5" />
         {title}
-        {/* The pane's own controls, together at the right: pick another combination from the tree, and
-            Auto (only the step being worked on stays open) beside the one button that collapses or opens
-            the lot, which takes Auto off since that is the same decision made by hand. Shown for a single
-            step too, so the header does not come and go as steps are added. */}
+        {/* The pane's own controls, together at the right: Auto (only the step being worked on stays open)
+            beside the one button that collapses or opens the lot, which takes Auto off since that is the
+            same decision made by hand. Shown for a single step too, so the header does not come and go. */}
         {elements.length > 0 ? (
           <span className="ml-auto flex items-center gap-1.5">
-            {/* With one combination there is nothing to choose: the stack already walks it. */}
-            {roots.length > 1 ? (
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                onClick={() => setBrowsing(true)}
-                title="Choose a combination"
-                aria-label="Choose a combination"
-              >
-                <ListTree className="h-3.5 w-3.5" />
-              </Button>
-            ) : null}
             {elements.length > 0 ? (
               <>
                 <label
@@ -220,15 +289,32 @@ export default function NdmspcCombinationEditor({
           <div className="space-y-1">
             {stack.map((element) => (
               <NdmspcElement
-                // The fields are reseeded when the step being described changes, so a pick lands.
-                key={`${element.action}:${element.nodeId}`}
+                // The fields are reseeded when the step being described changes, so a pick lands; the
+                // level is part of the key too, so a level keeps its own values as the stack grows; and
+                // the server's defaults are part of it, so a form mounts empty and is reseeded when the
+                // step it follows publishes them (the room sends them a moment after the run's reply,
+                // which is what fills `map` once `reshape` has run).
+                key={`${element.depth}:${element.action}:${element.nodeId}:${defaultsKey(element.schema)}`}
                 session={session}
                 element={element}
                 path={path}
                 open={shown.has(element.depth)}
                 onToggle={() => toggle(element.depth)}
                 readOnly={readOnly}
-                onSelect={onSelect}
+                onSelect={select}
+                onNewStep={() => newStepAt(element.depth)}
+                onAdvanced={advance}
+                {...(readOnly
+                  ? {}
+                  : {
+                      onSave: (values: Record<string, unknown>) =>
+                        saveStep(element.depth, element.action, values),
+                    })}
+                {...(readOnly ||
+                (element.nodeId === "" && element.draft !== true) ||
+                childTools(tools, element.action).length === 0
+                  ? {}
+                  : { onAdd: () => addNextAt(element.depth) })}
                 onRan={(nodeId) => setRan((previous) => new Set(previous).add(nodeId))}
               />
             ))}
@@ -237,35 +323,22 @@ export default function NdmspcCombinationEditor({
         )}
       </div>
 
-      {/* The whole tree, for choosing among many combinations: the stack below is about one branch, and
-          this is where another one is picked. Picking a step loads it into the stack and closes. */}
-      {browsing ? (
-        <Dialog
-          open
-          onOpenChange={(next) => {
-            if (!next) setBrowsing(false);
-          }}
-        >
-          <DialogContent className="flex h-[70vh] w-[min(90vw,36rem)] max-w-[calc(100vw-2rem)] flex-col gap-0 p-0 sm:max-w-none">
-            <DialogHeader className="border-b border-border px-4 py-3">
-              <DialogTitle className="text-sm font-bold uppercase">
-                Choose a combination
-              </DialogTitle>
-              <p className="text-[11px] text-muted-foreground">Pick a step to load it here.</p>
-            </DialogHeader>
-            <NdmspcCombinationTree
-              session={session}
-              title="Combinations"
-              {...(group === undefined || group === "" ? {} : { group })}
-              {...(path.length === 0 ? {} : { selectedId: path[path.length - 1] })}
-              onSelectPath={(next) => {
-                onSelect(next);
-                setBrowsing(false);
-              }}
-              className="min-h-0 flex-1"
-            />
-          </DialogContent>
-        </Dialog>
+      {/* The combinations as a run: the dialog holds the combinations tree and the runner — which
+          combinations are live on the room, which need (re)running, and an Execute that runs the checked
+          ones in order. Ported from the legacy "Running Workspace". Opened from the room bar. */}
+      {showRun ? (
+        <NdmspcRunDialog
+          session={session}
+          roots={roots}
+          active={active}
+          {...(group === undefined || group === "" ? {} : { group })}
+          {...(sessionId === undefined || sessionId === "" ? {} : { sessionId })}
+          {...(sessionIds === undefined || sessionIds.length === 0 ? {} : { sessionIds })}
+          {...(path.length === 0 ? {} : { selectedId: path[path.length - 1] })}
+          {...(path.length === 0 ? {} : { pickedPath: path })}
+          onSelect={select}
+          onClose={closeRun}
+        />
       ) : null}
     </div>
   );
@@ -280,6 +353,10 @@ function NdmspcElement({
   onToggle,
   readOnly,
   onSelect,
+  onNewStep,
+  onSave,
+  onAdvanced,
+  onAdd,
   onRan,
 }: {
   session: NdmspcRoomSession;
@@ -292,6 +369,14 @@ function NdmspcElement({
   onToggle: () => void;
   readOnly: boolean;
   onSelect: (path: string[]) => void;
+  /** Called when the picker's "New step" is chosen: describe a step not created at this level. */
+  onNewStep: () => void;
+  /** Called with the fields' values before a run: hold the configuration so a refusal does not lose it. */
+  onSave?: (values: Record<string, unknown>) => void;
+  /** Called with the path a successful run produced, so the pane can move on to the next step. */
+  onAdvanced: (path: string[]) => void;
+  /** Called when **+** is pressed: reveal the next action's form below this step. */
+  onAdd?: () => void;
   /** Called with the node id a run produced, once it succeeded. */
   onRan: (nodeId: string) => void;
 }) {
@@ -307,11 +392,13 @@ function NdmspcElement({
   const short =
     element.tool === undefined ? element.action : splitToolName(element.tool.name).action;
 
-  // The same Run the Inspector offers: identical arguments are the same instance (the server refreshes
-  // it), changed ones are a new instance and come back as a sibling — which is why the path the server
-  // resolved is handed up rather than assumed.
-  const run = () => {
+  // **Save & Run**: hold the configuration, then create/refresh the step. Identical arguments are the
+  // same instance (the server refreshes it), changed ones are a new instance and come back as a sibling —
+  // which is why the path the server resolved is handed up rather than assumed. Running is also what fills
+  // the server's defaults for the step below, so the pane moves on to it when this succeeds.
+  const commit = () => {
     if (element.tool === undefined) return;
+    onSave?.(values);
     setBusy(true);
     setError("");
     const args = element.depth === 0 ? values : { ...values, path: parentPath };
@@ -328,7 +415,7 @@ function NdmspcElement({
           // Say which node the run produced, so the pane can move on to the next step: for a session's
           // first step that is the session itself, and what follows it exists only once this has run.
           onRan(created[created.length - 1] ?? "");
-          onSelect(created);
+          onAdvanced(created);
         }
       })
       .catch((reason: unknown) => setError(messageOf(reason)))
@@ -365,6 +452,14 @@ function NdmspcElement({
         <span className="shrink-0 text-[11px] font-bold tracking-tight text-muted-foreground uppercase">
           {short}
         </span>
+        {element.draft === true ? (
+          <span
+            className="shrink-0 rounded-full bg-amber-500/10 px-1.5 py-0.5 text-[9px] tracking-wide text-amber-600 uppercase"
+            title="Saved here, not created on the room yet"
+          >
+            saved
+          </span>
+        ) : null}
         {/* The configurations at this level *are* this step's name, so the picker sits where the name
             would be rather than being repeated down in the settings. Picking one selects that node, which
             is what re-scopes the element under it; "New step" puts this level back to describing
@@ -385,7 +480,8 @@ function NdmspcElement({
             value={element.nodeId === "" ? NEW_STEP : element.nodeId}
             onValueChange={(next: string | null) => {
               if (next === null) return;
-              onSelect(next === NEW_STEP ? parentPath : [...parentPath, next]);
+              if (next === NEW_STEP) onNewStep();
+              else onSelect([...parentPath, next]);
             }}
           >
             <SelectTrigger className="h-6 min-w-0 flex-1 rounded-sm border-none bg-muted/30 px-2 text-[10px]">
@@ -405,6 +501,20 @@ function NdmspcElement({
               ))}
             </SelectContent>
           </Select>
+        )}
+        {/* **+** reveals the next step's form without running anything; **Save & Run** (in the settings
+            below) holds this step's configuration and runs it. */}
+        {onAdd === undefined ? null : (
+          <Button
+            type="button"
+            size="icon-sm"
+            variant="ghost"
+            onClick={onAdd}
+            title="Add the next step"
+            aria-label="Add the next step"
+          >
+            <Plus className="h-3.5 w-3.5" />
+          </Button>
         )}
         {readOnly || here === undefined ? null : confirming ? (
           <>
@@ -481,22 +591,20 @@ function NdmspcElement({
               and its note stay out (a click in the form is what does the work). */}
           <div className="flex flex-wrap items-center gap-2">
             {element.tool?.runButton === false ? null : (
-              <>
-                <Button
-                  type="button"
-                  size="sm"
-                  disabled={busy || element.tool === undefined}
-                  onClick={run}
-                  title={`Run ${element.action}`}
-                >
-                  {busy ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <Play className="h-3.5 w-3.5" />
-                  )}
-                  Run
-                </Button>
-              </>
+              <Button
+                type="button"
+                size="sm"
+                disabled={busy || element.tool === undefined}
+                onClick={commit}
+                title={`Save and run ${element.action}`}
+              >
+                {busy ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Play className="h-3.5 w-3.5" />
+                )}
+                Save &amp; Run
+              </Button>
             )}
           </div>
 
@@ -512,6 +620,27 @@ function NdmspcElement({
       ) : null}
     </div>
   );
+}
+
+/**
+ * A form's identity: it is remounted when the room's defaults for it change, so a form that was opened
+ * before the room's answer arrived still starts from the live values. Typing does not change this key —
+ * only the room's defaults do.
+ */
+function defaultsKey(schema: Record<string, unknown> | undefined): string {
+  return JSON.stringify(defaultArguments(schema));
+}
+
+/** The saved steps that are still ahead of `depth`: changing a level discards the ones saved under it. */
+function withoutSavedFrom(
+  current: Record<number, StackDraft>,
+  depth: number,
+): Record<number, StackDraft> {
+  const next: Record<number, StackDraft> = {};
+  for (const [key, value] of Object.entries(current)) {
+    if (Number(key) < depth) next[Number(key)] = value;
+  }
+  return next;
 }
 
 /** One line saying why the pane has nothing to offer. */
