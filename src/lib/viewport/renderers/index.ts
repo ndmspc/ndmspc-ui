@@ -24,9 +24,9 @@
  * quickest way to see a renderer working. An object whose `kind` nobody claims renders a line naming
  * the kind and the registered ids, so a missing renderer is visible rather than silent.
  *
- * A renderer may also implement `canRender` to claim objects by their shape rather than their `kind`
- * (a fallback), and reports what an object produced through `onAction` — it never performs a request
- * itself.
+ * A renderer may also implement `canRender` to claim an object by its shape — which wins over its
+ * `kind`, since a room names every object it draws `jsroot` — and reports what an object produced
+ * through `onAction`; it never performs a request itself.
  */
 import type { ComponentType } from "react";
 
@@ -34,10 +34,12 @@ import type { NdmspcActionReporter, NdmspcRenderable } from "../types";
 import JsonRenderer from "./JsonRenderer";
 import JsrootRenderer from "./JsrootRenderer";
 import LogRenderer from "./LogRenderer";
+import LogStringRenderer from "./LogStringRenderer";
 import MarkdownRenderer from "./MarkdownRenderer";
 import MermaidRenderer from "./MermaidRenderer";
 import RenderersRenderer from "./RenderersRenderer";
 import TreeRenderer from "./TreeRenderer";
+import { logStringOf } from "./logString";
 import {
   JSON_SAMPLE,
   JSROOT_SAMPLE,
@@ -94,19 +96,31 @@ export function subscribeRenderers(listener: () => void): () => void {
   };
 }
 
-/** The renderer for an object: by its `kind`, else the first that claims it by shape. */
+/**
+ * The renderer for an object: the first that claims it by shape, else the one its `kind` names.
+ *
+ * A claim wins over the kind because a room names every object it draws `jsroot` — the shape is what
+ * says "this is not one to draw" (an `Ndmspc::NLogString`, a message to read). Nothing built in claims
+ * by shape, so an object a `kind` already answers for is unaffected.
+ */
 export function findRenderer(object: NdmspcRenderable): NdmspcRenderer | undefined {
-  const byKind = registry.get(object.kind);
-  if (byKind !== undefined) return byKind;
   for (const renderer of registry.values()) {
     if (renderer.canRender?.(object) === true) return renderer;
   }
-  return undefined;
+  return registry.get(object.kind);
 }
 
 // The built-ins: one line each, next to their peers. A new renderer is added here the same way.
 registerRenderer({ id: "json", label: "JSON", Component: JsonRenderer, sample: JSON_SAMPLE });
 registerRenderer({ id: "log", label: "Log", Component: LogRenderer, sample: LOG_SAMPLE });
+// Claimed by shape, not by `kind`: the room sends an `Ndmspc::NLogString` as `jsroot` like everything
+// else, and this is what says it is a message to read rather than an object to draw.
+registerRenderer({
+  id: "logstring",
+  label: "Log string",
+  Component: LogStringRenderer,
+  canRender: (object) => logStringOf(object.value) !== null,
+});
 registerRenderer({
   id: "jsroot",
   label: "jsroot",
