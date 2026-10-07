@@ -2,32 +2,89 @@
  * NDMSPC UI — the `markdown` renderer (registered in `./index`).
  *
  * Draws markdown as styled HTML. `value` is the markdown text; `options.options` is passed to
- * `marked`. `marked` is imported lazily, like jsroot.
+ * `marked`. LaTeX in the text — `$…$` inline, `$$…$$` on its own lines — is rendered with KaTeX, so a
+ * message can carry formulas, and a ```mermaid fence is drawn as a diagram. `marked`, KaTeX and
+ * mermaid are imported lazily, like jsroot.
  *
  * The HTML is **sanitized** before it is shown, because the text comes from a server and markdown
  * can carry raw HTML: elements that can execute or load are dropped, anything outside a small
  * allowlist is unwrapped (its text kept), every attribute outside a per-element allowlist is
- * removed, and an `href`/`src` is kept only for `http`/`https`/`mailto` or a relative URL. It is the
- * one place a rendered object sets HTML, and it does not do so unchecked.
+ * removed, and an `href`/`src` is kept only for `http`/`https`/`mailto` or a relative URL. A `span`
+ * keeps its `class` and its `style` because that is what KaTeX's output is made of — KaTeX escapes the
+ * formula it is given, so those spans are its own; nothing else may carry a style. It is the one place
+ * a rendered object sets HTML, and it does not do so unchecked.
  */
-import { useEffect, useState } from "react";
+import "katex/dist/katex.min.css";
+
+import { useEffect, useRef, useState } from "react";
 
 import { messageOf } from "../../tools";
+import { drawDiagram } from "./mermaid";
 import type { NdmspcRendererProps } from "./index";
 
 /** The slice of `marked` this renderer uses. */
 interface MarkedLike {
   parse: (text: string, options?: Record<string, unknown>) => string | Promise<string>;
+  use: (extension: unknown) => void;
+}
+
+/** The slice of `marked-katex-extension` this renderer uses. */
+interface KatexExtensionLike {
+  default: (options?: Record<string, unknown>) => unknown;
 }
 
 /**
- * `marked`, loaded once on first use. The import lives here rather than in the component because the
- * library's React Compiler rejects a dynamic `import()` in a component body.
+ * `marked`, loaded once on first use and taught LaTeX as it arrives. The imports live here rather
+ * than in the component because the library's React Compiler rejects a dynamic `import()` in a
+ * component body.
  */
 let markedModule: Promise<MarkedLike> | undefined;
 function loadMarked(): Promise<MarkedLike> {
-  markedModule ??= import("marked").then((module) => module as unknown as MarkedLike);
+  markedModule ??= Promise.all([import("marked"), import("marked-katex-extension")]).then(
+    ([markedImport, katexImport]) => {
+      const marked = markedImport as unknown as MarkedLike;
+      const katex = (katexImport as unknown as KatexExtensionLike).default;
+      // A formula that does not parse is left as the text it was written as, rather than throwing the
+      // whole message away.
+      marked.use(katex({ throwOnError: false }));
+      marked.use({ renderer: { code: mermaidFence } });
+      return marked;
+    },
+  );
   return markedModule;
+}
+
+/** The class a ```mermaid fence leaves behind; `drawDiagrams` looks for it. */
+const MERMAID_FENCE = "ndmspc-mermaid";
+
+/**
+ * Leave a ```mermaid fence as a placeholder rather than a code block. Mermaid can only draw into an
+ * element that is already in the document, so the diagram is drawn after the HTML is shown.
+ * `false` means "not mine" and lets `marked` draw the code block as it normally would.
+ */
+function mermaidFence(token: { text: string; lang?: string }): string | false {
+  if ((token.lang ?? "").trim().toLowerCase() !== "mermaid") return false;
+  return `<pre class="${MERMAID_FENCE}">${escapeHtml(token.text)}</pre>`;
+}
+
+/** Escape for a placeholder's text; the sanitizer would otherwise read the diagram as markup. */
+function escapeHtml(text: string): string {
+  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+/**
+ * Draw every ```mermaid fence in the shown HTML. Each placeholder is replaced by the diagram, or by the
+ * reason mermaid could not draw it; a message with no fence never fetches mermaid.
+ */
+async function drawDiagrams(container: HTMLElement, isCurrent: () => boolean): Promise<void> {
+  const placeholders = Array.from(container.querySelectorAll(`pre.${MERMAID_FENCE}`));
+  for (const placeholder of placeholders) {
+    if (!placeholder.isConnected) continue;
+    const wrapper = document.createElement("div");
+    wrapper.className = "my-1 flex w-full justify-center overflow-auto [&_svg]:max-w-full";
+    placeholder.replaceWith(wrapper);
+    await drawDiagram(wrapper, placeholder.textContent ?? "", isCurrent);
+  }
 }
 
 /** Descendant styling for the rendered markdown (the library ships no typography plugin). */
@@ -54,6 +111,7 @@ export default function MarkdownRenderer({ object }: NdmspcRendererProps) {
   const text =
     typeof object.value === "string" ? object.value : JSON.stringify(object.value ?? "", null, 2);
   const options = object.options?.["options"];
+  const container = useRef<HTMLDivElement>(null);
   const [html, setHtml] = useState("");
   const [error, setError] = useState("");
 
@@ -74,9 +132,24 @@ export default function MarkdownRenderer({ object }: NdmspcRendererProps) {
     };
   }, [text, options]);
 
+  // The diagrams are drawn into the HTML once it is on screen, and only for the HTML that is current:
+  // a newer message may already have replaced it.
+  useEffect(() => {
+    const element = container.current;
+    if (element === null || html === "") return;
+
+    let current = true;
+    void drawDiagrams(element, () => current);
+
+    return () => {
+      current = false;
+    };
+  }, [html]);
+
   if (error !== "") return <p className="text-[11px] text-destructive">{error}</p>;
   return (
     <div
+      ref={container}
       className={MARKDOWN_CLASS}
       // `html` has been through `sanitize`, which is what makes this safe to set.
       dangerouslySetInnerHTML={{ __html: html }}
@@ -146,6 +219,13 @@ const ATTRIBUTES: Record<string, string[]> = {
   TH: ["colspan", "rowspan"],
   TD: ["colspan", "rowspan"],
   CODE: ["class"],
+  // A ```mermaid fence is left as a `pre` carrying the class `drawDiagrams` looks for.
+  PRE: ["class"],
+  // A span keeps its class and its style: that is what KaTeX's rendered formula is made of (the class
+  // carries the layout, the style the parts that cannot be expressed in a class). KaTeX escapes the
+  // formula it is given, so those spans are KaTeX's own - this is not a licence for hand-written
+  // markup to bring a style along.
+  SPAN: ["class", "style"],
 };
 
 /** Markdown HTML, scrubbed. Without a DOM (a non-browser host) the text is escaped instead. */
