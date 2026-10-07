@@ -10,7 +10,12 @@
 import { useMemo, useEffect, useSyncExternalStore } from "react";
 
 import { NdmspcRoomSession } from "../room";
-import type { NdmspcMessageHandler, NdmspcRoomSessionOptions, NdmspcRoomSnapshot } from "../room";
+import type {
+  NdmspcMessageHandler,
+  NdmspcRoomFiles,
+  NdmspcRoomSessionOptions,
+  NdmspcRoomSnapshot,
+} from "../room";
 
 /** Options for {@link useNdmspcRoom}. */
 export interface UseNdmspcRoomOptions {
@@ -63,13 +68,28 @@ export interface NdmspcRoomApi extends NdmspcRoomSnapshot {
   invoke: (name: string, args?: Record<string, unknown>) => Promise<unknown>;
   /** Sends a raw websocket frame (for advanced use). */
   send: (frame: Record<string, unknown>) => boolean;
-  /** Uploads a file into the room (ephemeral); resolves with the name, path and size it stored. */
+  /**
+   * Uploads a file into the room (ephemeral); resolves with the name, path and size it stored.
+   * `signal` aborts the transfer; `onProgress` reports the bytes moved and the total.
+   */
   upload: (
     file: File,
-    options?: { name?: string; force?: boolean; onProgress?: (fraction: number) => void },
+    options?: {
+      name?: string;
+      force?: boolean;
+      onProgress?: (loaded: number, total: number) => void;
+      signal?: AbortSignal;
+    },
   ) => Promise<{ name: string; path: string; bytes: number }>;
-  /** Lists the files in the room's working directory (ephemeral). */
-  files: () => Promise<Array<{ name: string; path: string; size: number; modified: number }>>;
+  /** Lists the room's files, its storage usage, and the ceilings its deployment set (ephemeral). */
+  files: () => Promise<NdmspcRoomFiles>;
+  /** Removes one of the room's files, freeing its storage. */
+  deleteFile: (name: string) => Promise<void>;
+  /** Downloads one of the room's files to the browser; `signal` aborts the transfer. */
+  download: (
+    name: string,
+    options?: { onProgress?: (loaded: number, total: number) => void; signal?: AbortSignal },
+  ) => Promise<{ name: string; bytes: number }>;
 }
 
 /** Subscribes React to one NDMSPC room connection. */
@@ -123,5 +143,7 @@ export function useNdmspcRoom(options: UseNdmspcRoomOptions): NdmspcRoomApi {
     send: session.send,
     upload: session.upload,
     files: session.files,
+    deleteFile: session.deleteFile,
+    download: session.download,
   };
 }

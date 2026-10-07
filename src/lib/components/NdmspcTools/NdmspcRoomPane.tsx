@@ -124,17 +124,21 @@ export default function NdmspcRoomPane({
     return () => window.removeEventListener("keydown", onKey);
   }, [fullscreen]);
 
-  // A group always has a session: the first one is started for it as soon as the room is ready, named by
-  // the room ("browser 1"), rather than left to a control somebody has to find. Once per group while
-  // this view lives - the room keeps it, so a client that joins later finds it already there.
+  // A group is shown on the room's own session when it has one, and is only given a new one when it has
+  // none: a room left with "browser 1" is rejoined on it, not shadowed by a "browser 2". The room's list
+  // arrives in the join frame, so the decision waits for `sessionsKnown` — `sessions` is empty both
+  // before the room has said and when it holds none, and starting one on the former is what made the
+  // duplicate. Once per group while this view lives; the room keeps the session, so a client that joins
+  // later finds it already there.
   const started = useRef<Set<string>>(new Set());
   const ready = state.phase === "ready";
+  const sessionsKnown = state.sessionsKnown;
   useEffect(() => {
-    if (!ready || selected === "" || sessions.length > 0) return;
+    if (!ready || !sessionsKnown || selected === "" || sessions.length > 0) return;
     if (onSessionNew === undefined || started.current.has(selected)) return;
     started.current.add(selected);
     onSessionNew(selected, "");
-  }, [ready, selected, sessions.length, onSessionNew]);
+  }, [ready, sessionsKnown, selected, sessions.length, onSessionNew]);
 
   return (
     <div

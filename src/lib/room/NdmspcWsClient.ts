@@ -654,6 +654,7 @@ const INITIAL_STATE: NdmspcWsState = {
   group: "",
   activeSession: "",
   sessions: [],
+  sessionsKnown: false,
   selfId: null,
   serverStartedAt: null,
   error: null,

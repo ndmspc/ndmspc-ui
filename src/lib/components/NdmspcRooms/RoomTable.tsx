@@ -5,7 +5,13 @@
  * the creation phases a room goes through while the router prepares it.
  */
 import { AlertTriangle, Loader2 } from "lucide-react";
+import { useSyncExternalStore } from "react";
 
+import {
+  acknowledgedSignature,
+  errorSignature,
+  subscribeAcknowledged,
+} from "../../rooms/acknowledgedErrors";
 import type { NdmspcRoomInfo } from "../../rooms/types";
 import { cn } from "../../utils";
 import {
@@ -243,6 +249,13 @@ function RoomState({
   justUsed?: boolean;
 }) {
   const state = roomState(room);
+  // The death last acknowledged for this room, read through the store so the marker clears when it is
+  // acknowledged (a plain derived call would be memoised on the room id — see the module).
+  const ackSignature = useSyncExternalStore(
+    subscribeAcknowledged,
+    () => acknowledgedSignature(room.room),
+    () => acknowledgedSignature(room.room),
+  );
   // Held active because somebody just came back from it: say why, since the router has not reported
   // that pod yet and the word on its own would look like something the cluster said.
   const hint = justUsed
@@ -257,7 +270,7 @@ function RoomState({
         {state.tone === "busy" ? <Loader2 className="h-3 w-3 animate-spin" /> : null}
         {state.label}
       </span>
-      {room.lastError !== undefined ? (
+      {room.lastError !== undefined && ackSignature !== errorSignature(room.lastError) ? (
         <span className="text-destructive" title={lastErrorTitle(room, now)}>
           <AlertTriangle className="h-3 w-3" />
         </span>
