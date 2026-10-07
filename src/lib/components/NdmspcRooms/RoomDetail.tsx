@@ -13,9 +13,16 @@ import {
   Info,
   RefreshCw,
   Trash2,
+  X,
 } from "lucide-react";
-import { useState } from "react";
+import { useSyncExternalStore, useState } from "react";
 
+import {
+  acknowledgedSignature,
+  acknowledgeDeath,
+  errorSignature,
+  subscribeAcknowledged,
+} from "../../rooms/acknowledgedErrors";
 import type { NdmspcRoomEntry, NdmspcRoomInfo } from "../../rooms/types";
 import { roomPageUrl, roomServingUrl, roomServingWsUrl } from "../../rooms/url";
 import { cn } from "../../utils";
@@ -78,6 +85,14 @@ export default function RoomDetail({
   const [level, setLevel] = useState<"rw" | "ro">("rw");
   /** The state section is open by default: it is what the pane is for, and it can be folded away. */
   const [showState, setShowState] = useState(true);
+  // The death last acknowledged for this room, read through the store so acknowledging it re-renders
+  // (a plain derived call would be memoised on the room id and never re-read — see the module).
+  const roomKey = room?.room ?? "";
+  const ackSignature = useSyncExternalStore(
+    subscribeAcknowledged,
+    () => acknowledgedSignature(roomKey),
+    () => acknowledgedSignature(roomKey),
+  );
 
   if (room === null) {
     return (
@@ -86,6 +101,15 @@ export default function RoomDetail({
       </div>
     );
   }
+
+  // Why it died, unless the user has already acknowledged this death. The router re-derives it from
+  // the pod on every read, so it cannot be cleared there; the acknowledgement is remembered per room.
+  const death = room.lastError;
+  const deathAcknowledged = death !== undefined && ackSignature === errorSignature(death);
+  const acknowledge = () => {
+    if (death === undefined) return;
+    acknowledgeDeath(roomKey, errorSignature(death));
+  };
 
   // The same word the table shows for this room, so the two cannot disagree about it. What a room
   // that is up is doing with its pods is the word itself (`active` / `idle`), so the pods row is only
@@ -211,16 +235,30 @@ export default function RoomDetail({
       </div>
 
       {/* Why it died last, when it did: the kernel kills a room that outgrows its limit, so this is
-          where the reason it stopped serving shows up. */}
-      {room.lastError !== undefined ? (
+          where the reason it stopped serving shows up. Acknowledging it hides it; a later death - a
+          different notice - shows again. */}
+      {death !== undefined && !deathAcknowledged ? (
         <div className="rounded border border-destructive/40 bg-destructive/5 px-2 py-1.5 text-[11px]">
-          <p className="font-medium text-destructive">
-            {room.lastError.reason} · exit {room.lastError.exitCode}
-            {room.lastError.at > 0 ? ` · ${formatAge(room.lastError.at, now)}` : ""}
-            {room.lastError.restarts > 0 ? ` · restarted ${room.lastError.restarts}×` : ""}
-          </p>
-          <p className="mt-0.5 text-destructive">{room.lastError.message}</p>
-          {room.lastError.reason === "OOMKilled" ? (
+          <div className="flex items-start justify-between gap-2">
+            <p className="font-medium text-destructive">
+              {death.reason} · exit {death.exitCode}
+              {death.at > 0 ? ` · ${formatAge(death.at, now)}` : ""}
+              {death.restarts > 0 ? ` · restarted ${death.restarts}×` : ""}
+            </p>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              className="-mr-1 -mt-1 shrink-0 text-destructive"
+              onClick={acknowledge}
+              title="Acknowledge and clear"
+              aria-label="Acknowledge and clear this notice"
+            >
+              <X className="h-3.5 w-3.5" />
+            </Button>
+          </div>
+          <p className="mt-0.5 text-destructive">{death.message}</p>
+          {death.reason === "OOMKilled" ? (
             <p className="mt-0.5 text-muted-foreground">
               A bigger profile is what gives this room more memory.
             </p>

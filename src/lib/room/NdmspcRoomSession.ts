@@ -54,6 +54,24 @@ const READ_ONLY_HINT = "Read-only session: this link cannot list the room's tool
  */
 const NOTIFY_SUCCESS_MIN_MS = 800;
 
+/** One file in a room's working directory. */
+export interface NdmspcRoomFile {
+  name: string;
+  path: string;
+  size: number;
+  modified: number;
+}
+
+/**
+ * What `GET /api/files` reports: the files, how much the room holds, and the ceilings its deployment
+ * put on it. `0` in either ceiling means unlimited.
+ */
+export interface NdmspcRoomFiles {
+  files: NdmspcRoomFile[];
+  usage: { usedBytes: number; files: number };
+  limits: { maxFileBytes: number; maxStorageBytes: number };
+}
+
 /** Options for {@link NdmspcRoomSession}. */
 export interface NdmspcRoomSessionOptions {
   /** Room API base URL, e.g. `http://localhost:8080/api`. */
@@ -289,6 +307,10 @@ export class NdmspcRoomSession {
     // the situation rather than a second telling of the same thing, and it is written for somebody who
     // does not know what the app is doing underneath.
     const { group, action } = splitToolName(name);
+    // The tool's full name for a notice: `group/action` (`ngnt/spectra`), so a failure names what
+    // failed rather than a bare action that could belong to any tool. A room action has no group and
+    // reads as itself.
+    const toolName = group === "" ? action : `${group}/${action}`;
     const area = group === "" ? "Room" : "Tool";
     const describe =
       transport === "DELETE"
@@ -327,9 +349,9 @@ export class NdmspcRoomSession {
       // A refusal resolves with the handler's own envelope, so it has to be read to be reported.
       const refusal = failureOf(reply.payload);
       if (refusal !== "") {
-        notify({ level: "error", title: `${action} failed`, description: refusal });
+        notify({ level: "error", title: `${toolName} failed`, description: refusal });
       } else if (transport === "POST" && Date.now() - startedAt >= NOTIFY_SUCCESS_MIN_MS) {
-        notify({ level: "success", title: `${action} finished` });
+        notify({ level: "success", title: `${toolName} finished` });
       }
       return reply.payload;
     } catch (error) {
@@ -338,7 +360,7 @@ export class NdmspcRoomSession {
       const cancelled =
         error instanceof NdmspcWsRequestError && error.code === CANCELLED_REQUEST_CODE;
       if (!cancelled) {
-        notify({ level: "error", title: `${action} failed`, description: messageOf(error) });
+        notify({ level: "error", title: `${toolName} failed`, description: messageOf(error) });
       }
       throw error;
     } finally {
@@ -351,26 +373,39 @@ export class NdmspcRoomSession {
 
   /**
    * Lists the files in the room's working directory — what a browser brought in, and what the room
-   * made. Ephemeral, like the uploads.
+   * made. Ephemeral, like the uploads. Also reports how much the room holds and the ceilings its
+   * deployment set, so a caller can refuse an upload that would not fit before it starts one.
    */
-  files = async (): Promise<
-    Array<{ name: string; path: string; size: number; modified: number }>
-  > => {
+  files = async (): Promise<NdmspcRoomFiles> => {
     const response = await fetch(apiEndpoint(this.apiUrl, "/files"), {
       headers: this.getAuthHeaders(),
     });
     if (!response.ok) throw new Error(`listing failed (${response.status})`);
-    const body = (await response.json()) as { files?: Array<Record<string, unknown>> };
-    const out: Array<{ name: string; path: string; size: number; modified: number }> = [];
-    for (const entry of body.files ?? []) {
-      out.push({
-        name: typeof entry["name"] === "string" ? entry["name"] : "",
-        path: typeof entry["path"] === "string" ? entry["path"] : "",
-        size: typeof entry["size"] === "number" ? entry["size"] : 0,
-        modified: typeof entry["modified"] === "number" ? entry["modified"] : 0,
+    const body = (await response.json()) as Record<string, unknown>;
+    const files: NdmspcRoomFile[] = [];
+    for (const entry of Array.isArray(body["files"]) ? body["files"] : []) {
+      const record = entry as Record<string, unknown>;
+      files.push({
+        name: typeof record["name"] === "string" ? record["name"] : "",
+        path: typeof record["path"] === "string" ? record["path"] : "",
+        size: typeof record["size"] === "number" ? record["size"] : 0,
+        modified: typeof record["modified"] === "number" ? record["modified"] : 0,
       });
     }
-    return out;
+    const usage = (body["usage"] ?? {}) as Record<string, unknown>;
+    const limits = (body["limits"] ?? {}) as Record<string, unknown>;
+    return {
+      files,
+      usage: {
+        usedBytes: typeof usage["usedBytes"] === "number" ? usage["usedBytes"] : 0,
+        files: typeof usage["files"] === "number" ? usage["files"] : files.length,
+      },
+      limits: {
+        maxFileBytes: typeof limits["maxFileBytes"] === "number" ? limits["maxFileBytes"] : 0,
+        maxStorageBytes:
+          typeof limits["maxStorageBytes"] === "number" ? limits["maxStorageBytes"] : 0,
+      },
+    };
   };
 
   /**
@@ -402,23 +437,46 @@ export class NdmspcRoomSession {
    *
    * A name the room already holds is refused (`force` re-uploads over it); the rejection carries
    * `name === "UploadNameExistsError"` so a caller can offer to overwrite or rename. `options.name`
-   * uploads under another name.
+   * uploads under another name. Aborting (`options.signal`) stops the transfer and rejects with
+   * `name === "AbortError"`. A room limit the server refuses (over the per-file cap, or over its
+   * storage) rejects with the server's own `code` (`file_too_large`, `quota_exceeded`) and message.
    */
   upload = (
     file: File,
     options?: {
       name?: string;
       force?: boolean;
-      /** Called with the fraction (0..1) uploaded so far. */
-      onProgress?: (fraction: number) => void;
+      /** Called with the bytes moved and the total, as the transfer goes. */
+      onProgress?: (loaded: number, total: number) => void;
+      /** Aborting stops the transfer; the rejection carries `name === "AbortError"`. */
+      signal?: AbortSignal;
     },
   ): Promise<{ name: string; path: string; bytes: number }> =>
     new Promise((resolve, reject) => {
       const chunkSize = 8 * 1024 * 1024;
       const name = safeUploadName(options?.name ?? file.name);
+      let aborted = false;
+      let current: XMLHttpRequest | null = null;
+
+      if (options?.signal?.aborted === true) {
+        reject(namedError("AbortError", "upload cancelled"));
+        return;
+      }
+      options?.signal?.addEventListener(
+        "abort",
+        () => {
+          aborted = true;
+          current?.abort();
+          reject(namedError("AbortError", "upload cancelled"));
+        },
+        { once: true },
+      );
+
       const post = (offset: number): void => {
+        if (aborted) return;
         const last = offset + chunkSize >= file.size;
         const xhr = new XMLHttpRequest();
+        current = xhr;
         xhr.open(
           "POST",
           apiEndpoint(this.apiUrl, "/upload", {
@@ -433,31 +491,114 @@ export class NdmspcRoomSession {
         }
         if (options?.onProgress !== undefined && file.size > 0) {
           xhr.upload.onprogress = (event) => {
-            options.onProgress?.((offset + event.loaded) / file.size);
+            options.onProgress?.(offset + event.loaded, file.size);
           };
         }
         xhr.onload = () => {
+          if (aborted) return;
           if (xhr.status < 200 || xhr.status >= 300) {
             reject(new Error(`upload failed (${xhr.status})`));
             return;
           }
           if (isUploadExists(xhr.responseText)) {
-            const error = new Error(`the room already has a file named ${name}`);
-            error.name = "UploadNameExistsError";
-            reject(error);
+            reject(
+              namedError("UploadNameExistsError", `the room already has a file named ${name}`),
+            );
+            return;
+          }
+          const refusal = uploadError(xhr.responseText);
+          if (refusal !== null) {
+            reject(refusal);
             return;
           }
           if (last) {
-            options?.onProgress?.(1);
+            options?.onProgress?.(file.size, file.size);
             resolve(uploadResult(xhr.responseText, name));
           } else {
             post(offset + chunkSize);
           }
         };
-        xhr.onerror = () => reject(new Error("upload failed"));
+        xhr.onerror = () => {
+          if (!aborted) reject(new Error("upload failed"));
+        };
         xhr.send(file.slice(offset, offset + chunkSize));
       };
       post(0);
+    });
+
+  /** Removes one of the room's files, freeing its storage against the room's quota. */
+  deleteFile = async (name: string): Promise<void> => {
+    const response = await fetch(apiEndpoint(this.apiUrl, "/delete"), {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...this.getAuthHeaders() },
+      body: JSON.stringify({ name }),
+    });
+    if (!response.ok) throw new Error(`delete failed (${response.status})`);
+    const body = (await response.json()) as Record<string, unknown>;
+    if (body["result"] !== "success") {
+      const message =
+        typeof body["error"] === "string" ? body["error"] : "could not delete the file";
+      throw namedError(typeof body["code"] === "string" ? body["code"] : "DeleteError", message);
+    }
+  };
+
+  /**
+   * Downloads one of the room's files to the browser, saving it under its own name.
+   *
+   * `XMLHttpRequest` rather than a plain link: the room's access token rides in a header, which a
+   * link cannot carry, and the transfer reports its bytes as it goes. Aborting (`options.signal`)
+   * stops it and rejects with `name === "AbortError"`.
+   */
+  download = (
+    name: string,
+    options?: {
+      onProgress?: (loaded: number, total: number) => void;
+      signal?: AbortSignal;
+    },
+  ): Promise<{ name: string; bytes: number }> =>
+    new Promise((resolve, reject) => {
+      if (options?.signal?.aborted === true) {
+        reject(namedError("AbortError", "download cancelled"));
+        return;
+      }
+      const xhr = new XMLHttpRequest();
+      xhr.open("GET", apiEndpoint(this.apiUrl, "/download", { name }));
+      for (const [header, value] of Object.entries(this.getAuthHeaders())) {
+        xhr.setRequestHeader(header, value);
+      }
+      xhr.responseType = "blob";
+      if (options?.onProgress !== undefined) {
+        xhr.onprogress = (event) => {
+          options.onProgress?.(event.loaded, event.lengthComputable ? event.total : 0);
+        };
+      }
+      options?.signal?.addEventListener(
+        "abort",
+        () => {
+          xhr.abort();
+          reject(namedError("AbortError", "download cancelled"));
+        },
+        { once: true },
+      );
+      xhr.onload = () => {
+        if (xhr.status < 200 || xhr.status >= 300) {
+          reject(new Error(`download failed (${xhr.status})`));
+          return;
+        }
+        const blob = xhr.response as Blob;
+        // A refusal (the file is gone) arrives as JSON, not as the file itself.
+        if ((xhr.getResponseHeader("Content-Type") ?? "").includes("application/json")) {
+          const reader = new FileReader();
+          reader.onload = () => reject(downloadError(String(reader.result ?? "")));
+          reader.onerror = () => reject(new Error("download failed"));
+          reader.readAsText(blob);
+          return;
+        }
+        saveBlob(blob, name);
+        resolve({ name, bytes: blob.size });
+      };
+      xhr.onerror = () => reject(new Error("download failed"));
+      xhr.send();
     });
 
   /**
@@ -695,6 +836,53 @@ function safeUploadName(raw: string): string {
   const base = raw.replace(/.*[\\/]/, "");
   const clean = base.replace(/[^A-Za-z0-9._-]/g, "_");
   return clean === "" || clean === "." || clean === ".." ? "upload.root" : clean;
+}
+
+/** An error carrying a `name`, so callers can branch on it (AbortError, UploadNameExistsError, ...). */
+function namedError(name: string, message: string): Error {
+  const error = new Error(message);
+  error.name = name;
+  return error;
+}
+
+/** The server's refusal of an upload, as an error named by its `code` (null when it succeeded). */
+function uploadError(responseText: string): Error | null {
+  try {
+    const parsed = JSON.parse(responseText) as Record<string, unknown>;
+    if (parsed["result"] !== "failure") return null;
+    const code = typeof parsed["code"] === "string" ? parsed["code"] : "UploadError";
+    const message = typeof parsed["error"] === "string" ? parsed["error"] : "upload failed";
+    return namedError(code, message);
+  } catch {
+    return null;
+  }
+}
+
+/** The server's refusal of a download (a JSON body, in place of the file). */
+function downloadError(responseText: string): Error {
+  try {
+    const parsed = JSON.parse(responseText) as Record<string, unknown>;
+    const message = typeof parsed["error"] === "string" ? parsed["error"] : "download failed";
+    return namedError(
+      typeof parsed["code"] === "string" ? parsed["code"] : "DownloadError",
+      message,
+    );
+  } catch {
+    return new Error("download failed");
+  }
+}
+
+/** Hands a downloaded blob to the browser as a file save. */
+function saveBlob(blob: Blob, name: string): void {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = name;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  // Give the browser a moment to start the save before the URL is released.
+  setTimeout(() => URL.revokeObjectURL(url), 0);
 }
 
 /** Whether an upload reply is the room refusing a name it already holds. */

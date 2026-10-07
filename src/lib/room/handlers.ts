@@ -368,6 +368,10 @@ const ngntHandler: NdmspcMessageHandler = {
       ...(workspaces === undefined ? {} : { workspaces }),
       ...(dialog === null ? {} : { dialog }),
       ...(roomGroup === "" ? {} : { group: roomGroup }),
+      // A frame carrying the list — the join frame, or the `session` action's broadcast — is the room
+      // saying what it holds. An empty list is an answer, not silence: this is what lets a view tell
+      // "the room has no session for this group" from "the room has not said yet" (see NdmspcWsState).
+      ...(active.sessions === undefined ? {} : { sessionsKnown: true }),
       ...active,
     });
   },

@@ -22,6 +22,9 @@
  */
 import {
   ArrowLeft,
+  ArrowUpDown,
+  ChevronDown,
+  ChevronUp,
   Eye,
   Info,
   Loader2,
@@ -33,20 +36,23 @@ import {
   Unplug,
   Copy,
   Database,
+  Download,
+  Trash2,
   Upload,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 
 import { toolNameOf } from "../../explorer/actions";
 import { messageOf } from "../../tools";
 import { useNdmspcRoom } from "../../react/useNdmspcRoom";
 import { useOptionalNdmspcAuth } from "../../react/useOptionalNdmspcAuth";
 import { roomIdOf, roomRouterBaseOf } from "../../room";
-import type { NdmspcMessageHandler, NdmspcWsPhase } from "../../room";
+import type { NdmspcMessageHandler, NdmspcRoomFile, NdmspcWsPhase } from "../../room";
 import type { NdmspcRoomAccess, NdmspcRoomAccessLevel } from "../../rooms/types";
 import { roomUrlWithToken } from "../../rooms/url";
 import type { NdmspcToolsView } from "../../tools";
 import { cn } from "../../utils";
+import { formatAge, formatClock } from "../NdmspcRooms/format";
 import NdmspcRoomPane from "../NdmspcTools/NdmspcRoomPane";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -173,6 +179,69 @@ function formatBytes(bytes: number): string {
     unit += 1;
   }
   return `${value.toFixed(1)} ${units[unit]}`;
+}
+
+/** A transfer's percentage, 0..100 (0 while the total is not yet known). */
+function percentOf(progress: { loaded: number; total: number }): number {
+  return progress.total > 0
+    ? Math.min(100, Math.round((progress.loaded / progress.total) * 100))
+    : 0;
+}
+
+/** A transfer's bytes against its total, with the percentage ("12.3 MiB / 45.6 MiB · 27%"). */
+function transferLabel(progress: { loaded: number; total: number }): string {
+  if (progress.total <= 0) return `${formatBytes(progress.loaded)} · 0%`;
+  return `${formatBytes(progress.loaded)} / ${formatBytes(progress.total)} · ${percentOf(progress)}%`;
+}
+
+/** The Storage table's sortable columns. */
+type NdmspcRoomSortKey = "name" | "size" | "modified";
+
+/**
+ * A Storage table header cell that sorts by its column. The arrow says the column is sortable, and
+ * which way it is read; a click toggles the direction, or starts a fresh column in its natural one.
+ */
+function FileSortHeader({
+  label,
+  column,
+  align = "left",
+  widthClass = "",
+  sort,
+  onSort,
+}: {
+  label: string;
+  column: NdmspcRoomSortKey;
+  align?: "left" | "right";
+  widthClass?: string;
+  sort: { key: NdmspcRoomSortKey; dir: "asc" | "desc" };
+  onSort: (key: NdmspcRoomSortKey) => void;
+}) {
+  const active = sort.key === column;
+  return (
+    <th className={cn("px-2 py-1", widthClass)}>
+      <button
+        type="button"
+        onClick={() => onSort(column)}
+        className={cn(
+          "inline-flex w-full items-center gap-1 font-medium uppercase tracking-wide transition-colors hover:text-foreground",
+          align === "right" && "justify-end",
+          active ? "text-foreground" : "text-muted-foreground",
+        )}
+        title={`Sort by ${label.toLowerCase()}`}
+      >
+        {label}
+        {active ? (
+          sort.dir === "asc" ? (
+            <ChevronUp className="h-3 w-3" />
+          ) : (
+            <ChevronDown className="h-3 w-3" />
+          )
+        ) : (
+          <ArrowUpDown className="h-3 w-3 opacity-40" />
+        )}
+      </button>
+    </th>
+  );
 }
 
 /** Copies text to the clipboard, ignoring a refused one (an insecure context, or the user). */
@@ -339,51 +408,14 @@ export default function NdmspcRoom({
     setActiveUrl(nextUrl);
   };
 
-  /** Bringing a file into the room: the name in flight, its progress, the result, and any error. */
-  const [uploading, setUploading] = useState(false);
-  const [uploadName, setUploadName] = useState("");
-  const [progress, setProgress] = useState(0);
-  const [uploadResult, setUploadResult] = useState<{
-    name: string;
-    path: string;
-    bytes: number;
-  } | null>(null);
-  const [uploadError, setUploadError] = useState("");
-  /** The file whose name the room already holds, awaiting an overwrite-or-rename choice. */
-  const [pendingUpload, setPendingUpload] = useState<File | null>(null);
-  const [renameTo, setRenameTo] = useState("");
-  /** Whether the collision dialog is set to replace the existing file rather than rename. */
-  const [overwriteExisting, setOverwriteExisting] = useState(false);
-  const uploadFile = (file: File, options?: { name?: string; force?: boolean }) => {
-    setUploading(true);
-    setUploadName((options?.name ?? file.name).replace(/.*[\\/]/, ""));
-    setProgress(0);
-    setUploadResult(null);
-    setUploadError("");
-    void room$
-      .upload(file, { ...options, onProgress: setProgress })
-      .then((result) => {
-        setUploadResult(result);
-        // Show it in the Storage list straight away.
-        loadFiles();
-      })
-      .catch((error: unknown) => {
-        if ((error as Error).name === "UploadNameExistsError") {
-          setPendingUpload(file);
-          setRenameTo(suggestUploadName(file.name));
-          setOverwriteExisting(false);
-        } else {
-          setUploadError(messageOf(error));
-        }
-      })
-      .finally(() => setUploading(false));
-  };
-
-  /** The room's files, for the Files dialog: list them, copy a path to pass to a tool. */
+  /** The room's files, for the Storage dialog: list them, copy a path to pass to a tool. */
   const [filesOpen, setFilesOpen] = useState(false);
-  const [files, setFiles] = useState<
-    Array<{ name: string; path: string; size: number; modified: number }>
-  >([]);
+  const [files, setFiles] = useState<NdmspcRoomFile[]>([]);
+  const [filesUsage, setFilesUsage] = useState({ usedBytes: 0, files: 0 });
+  const [filesLimits, setFilesLimits] = useState<{
+    maxFileBytes: number;
+    maxStorageBytes: number;
+  } | null>(null);
   const [filesLoading, setFilesLoading] = useState(false);
   const [filesError, setFilesError] = useState("");
   const loadFiles = () => {
@@ -391,13 +423,168 @@ export default function NdmspcRoom({
     setFilesError("");
     void room$
       .files()
-      .then((list) => setFiles(list))
+      .then((result) => {
+        setFiles(result.files);
+        setFilesUsage(result.usage);
+        setFilesLimits(result.limits);
+        setFilesNow(Date.now());
+      })
       .catch((error: unknown) => setFilesError(messageOf(error)))
       .finally(() => setFilesLoading(false));
   };
   const openFiles = () => {
     setFilesOpen(true);
     loadFiles();
+  };
+
+  /**
+   * The Storage table's sort: which column, and which way. Name reads A→Z first; a numeric column
+   * reads largest first, since that is what one looks at it for. `filesNow` is captured with the
+   * list, so the "ago" column and the exact-clock tooltips share one reading.
+   */
+  const [filesSort, setFilesSort] = useState<{ key: NdmspcRoomSortKey; dir: "asc" | "desc" }>({
+    key: "name",
+    dir: "asc",
+  });
+  const [filesNow, setFilesNow] = useState(() => Date.now());
+  const toggleFilesSort = (key: NdmspcRoomSortKey) =>
+    setFilesSort((current) =>
+      current.key === key
+        ? { key, dir: current.dir === "asc" ? "desc" : "asc" }
+        : { key, dir: key === "name" ? "asc" : "desc" },
+    );
+  const sortedFiles = useMemo(() => {
+    const sorted = [...files];
+    sorted.sort((left, right) => {
+      const order =
+        filesSort.key === "name"
+          ? left.name.localeCompare(right.name)
+          : filesSort.key === "size"
+            ? left.size - right.size
+            : left.modified - right.modified;
+      return filesSort.dir === "asc" ? order : -order;
+    });
+    return sorted;
+  }, [files, filesSort]);
+
+  /** Bringing a file into the room: the name in flight, its progress, the result, and any error. */
+  const [uploading, setUploading] = useState(false);
+  const [uploadName, setUploadName] = useState("");
+  const [uploadProgress, setUploadProgress] = useState<{
+    loaded: number;
+    total: number;
+  } | null>(null);
+  const [uploadResult, setUploadResult] = useState<{
+    name: string;
+    path: string;
+    bytes: number;
+  } | null>(null);
+  const [uploadError, setUploadError] = useState("");
+  const uploadAbortRef = useRef<AbortController | null>(null);
+  /** The file whose name the room already holds, awaiting an overwrite-or-rename choice. */
+  const [pendingUpload, setPendingUpload] = useState<File | null>(null);
+  const [renameTo, setRenameTo] = useState("");
+  /** Whether the collision dialog is set to replace the existing file rather than rename. */
+  const [overwriteExisting, setOverwriteExisting] = useState(false);
+
+  /**
+   * Why a file may not be brought in, against the room's ceilings: a file over the per-file limit, or
+   * one that would not fit what the room has left. Returns the reason, or "" when it fits (or the
+   * room has not told us its ceilings yet — the server then refuses it, if anything).
+   */
+  const limitReason = (file: File): string => {
+    if (filesLimits === null) return "";
+    if (filesLimits.maxFileBytes > 0 && file.size > filesLimits.maxFileBytes) {
+      return `${file.name} is ${formatBytes(file.size)}, over the room's per-file limit of ${formatBytes(filesLimits.maxFileBytes)}.`;
+    }
+    if (
+      filesLimits.maxStorageBytes > 0 &&
+      filesUsage.usedBytes + file.size > filesLimits.maxStorageBytes
+    ) {
+      const free = Math.max(0, filesLimits.maxStorageBytes - filesUsage.usedBytes);
+      return `The room has ${formatBytes(free)} of storage left and ${file.name} needs ${formatBytes(file.size)}. Delete a file first.`;
+    }
+    return "";
+  };
+
+  const uploadFile = (file: File, options?: { name?: string; force?: boolean }) => {
+    const reason = limitReason(file);
+    if (reason !== "") {
+      setUploadError(reason);
+      return;
+    }
+    const controller = new AbortController();
+    uploadAbortRef.current = controller;
+    setUploading(true);
+    setUploadName((options?.name ?? file.name).replace(/.*[\\/]/, ""));
+    setUploadProgress({ loaded: 0, total: file.size });
+    setUploadResult(null);
+    setUploadError("");
+    void room$
+      .upload(file, {
+        ...options,
+        signal: controller.signal,
+        onProgress: (loaded, total) => setUploadProgress({ loaded, total }),
+      })
+      .then((result) => {
+        setUploadResult(result);
+        // Show it in the Storage list straight away, and refresh the usage it reports.
+        loadFiles();
+      })
+      .catch((error: unknown) => {
+        if ((error as Error).name === "UploadNameExistsError") {
+          setPendingUpload(file);
+          setRenameTo(suggestUploadName(file.name));
+          setOverwriteExisting(false);
+        } else if ((error as Error).name === "AbortError") {
+          setUploadError("Upload cancelled.");
+        } else {
+          setUploadError(messageOf(error));
+        }
+      })
+      .finally(() => {
+        setUploading(false);
+        setUploadProgress(null);
+        uploadAbortRef.current = null;
+      });
+  };
+  const cancelUpload = () => uploadAbortRef.current?.abort();
+
+  /** Downloading a file out of the room: which one, its bytes, and how to stop it. */
+  const [downloading, setDownloading] = useState<{
+    name: string;
+    loaded: number;
+    total: number;
+  } | null>(null);
+  const downloadAbortRef = useRef<AbortController | null>(null);
+  const downloadFile = (name: string) => {
+    if (downloading !== null) return;
+    const controller = new AbortController();
+    downloadAbortRef.current = controller;
+    setDownloading({ name, loaded: 0, total: 0 });
+    void room$
+      .download(name, {
+        signal: controller.signal,
+        onProgress: (loaded, total) => setDownloading({ name, loaded, total }),
+      })
+      .catch((error: unknown) => {
+        if ((error as Error).name !== "AbortError") setFilesError(messageOf(error));
+      })
+      .finally(() => {
+        setDownloading(null);
+        downloadAbortRef.current = null;
+      });
+  };
+  const cancelDownload = () => downloadAbortRef.current?.abort();
+
+  /** The file awaiting a delete confirmation. */
+  const [pendingDelete, setPendingDelete] = useState<string | null>(null);
+  const deleteFile = (name: string) => {
+    setPendingDelete(null);
+    void room$
+      .deleteFile(name)
+      .then(() => loadFiles())
+      .catch((error: unknown) => setFilesError(messageOf(error)));
   };
 
   return (
@@ -585,29 +772,6 @@ export default function NdmspcRoom({
           ) : null}
         </div>
 
-        {/* The upload in flight: a progress dialog, so a large file is visibly moving. */}
-        {uploading ? (
-          <Dialog open>
-            <DialogContent>
-              <DialogHeader>
-                <DialogTitle>Uploading {uploadName}…</DialogTitle>
-                <DialogDescription>
-                  Writing the file into the room. It is kept only until the room goes idle.
-                </DialogDescription>
-              </DialogHeader>
-              <div className="h-2 w-full overflow-hidden rounded bg-muted">
-                <div
-                  className="h-full bg-primary transition-all"
-                  style={{ width: `${Math.round(progress * 100)}%` }}
-                />
-              </div>
-              <p className="text-right text-[11px] text-muted-foreground tabular-nums">
-                {Math.round(progress * 100)}%
-              </p>
-            </DialogContent>
-          </Dialog>
-        ) : null}
-
         {/* Stored correctly: where it landed, and that it does not outlive the pod. */}
         {uploadResult !== null ? (
           <Dialog
@@ -652,7 +816,7 @@ export default function NdmspcRoom({
               if (!next) setFilesOpen(false);
             }}
           >
-            <DialogContent className="sm:max-w-lg">
+            <DialogContent className="sm:max-w-2xl">
               <DialogHeader>
                 <DialogTitle>Storage</DialogTitle>
                 <DialogDescription>
@@ -660,6 +824,19 @@ export default function NdmspcRoom({
                   a path to pass it to a tool, or add a file to bring one in.
                 </DialogDescription>
               </DialogHeader>
+
+              {/* What the room holds against its ceiling; the "of" half is dropped when unlimited. */}
+              {filesLimits !== null ? (
+                <p className="text-[11px] text-muted-foreground">
+                  {formatBytes(filesUsage.usedBytes)} in use
+                  {filesLimits.maxStorageBytes > 0
+                    ? ` of ${formatBytes(filesLimits.maxStorageBytes)}`
+                    : ""}
+                  {filesLimits.maxFileBytes > 0
+                    ? ` · each file at most ${formatBytes(filesLimits.maxFileBytes)}`
+                    : ""}
+                </p>
+              ) : null}
 
               {/* Bring a file in: the toolbar's Upload, moved into the dialog. */}
               <div className="flex items-center gap-2">
@@ -689,61 +866,133 @@ export default function NdmspcRoom({
                     />
                   </label>
                 )}
-                {uploading ? (
+                {uploading && uploadProgress !== null ? (
                   <div className="flex min-w-0 flex-1 items-center gap-2">
                     <div className="h-2 min-w-0 flex-1 overflow-hidden rounded bg-muted">
                       <div
                         className="h-full bg-primary transition-all"
-                        style={{ width: `${Math.round(progress * 100)}%` }}
+                        style={{ width: `${percentOf(uploadProgress)}%` }}
                       />
                     </div>
-                    <span className="shrink-0 text-[11px] text-muted-foreground tabular-nums">
-                      {Math.round(progress * 100)}%
+                    <span
+                      className="shrink-0 text-[11px] text-muted-foreground tabular-nums"
+                      title={uploadName}
+                    >
+                      {transferLabel(uploadProgress)}
                     </span>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={cancelUpload}
+                      title="Cancel the upload"
+                    >
+                      Cancel
+                    </Button>
                   </div>
                 ) : null}
               </div>
+              {uploadError !== "" ? (
+                <p className="text-[11px] text-destructive">{uploadError}</p>
+              ) : null}
               {filesError !== "" ? (
                 <p className="text-[11px] text-destructive">{filesError}</p>
               ) : null}
               <div className="max-h-72 overflow-auto rounded border border-border/40 bg-muted/20 p-2">
-                <table className="w-full border-collapse">
+                <table className="w-full table-fixed border-collapse">
                   <thead>
-                    <tr className="text-[10px] tracking-wide text-muted-foreground uppercase">
-                      <th className="px-2 py-1 text-left font-medium">Name</th>
-                      <th className="px-2 py-1 text-right font-medium">Size</th>
-                      <th className="w-8 px-2 py-1" />
+                    <tr className="text-[10px]">
+                      {/* Name carries no width of its own, so with `table-fixed` it takes every
+                          column left over - the space a long file name needs. */}
+                      <FileSortHeader
+                        label="Name"
+                        column="name"
+                        sort={filesSort}
+                        onSort={toggleFilesSort}
+                      />
+                      <FileSortHeader
+                        label="Size"
+                        column="size"
+                        align="right"
+                        widthClass="w-20"
+                        sort={filesSort}
+                        onSort={toggleFilesSort}
+                      />
+                      <FileSortHeader
+                        label="Modified"
+                        column="modified"
+                        align="right"
+                        widthClass="w-24"
+                        sort={filesSort}
+                        onSort={toggleFilesSort}
+                      />
+                      <th className="w-24 px-2 py-1" />
                     </tr>
                   </thead>
                   <tbody>
-                    {files.map((entry) => (
-                      <tr key={entry.path} className="border-t border-border/30">
-                        <td
-                          className="max-w-0 truncate px-2 py-1 text-[12px] text-foreground"
-                          title={entry.name}
-                        >
-                          {entry.name}
-                        </td>
-                        <td className="px-2 py-1 text-right text-[11px] whitespace-nowrap text-muted-foreground tabular-nums">
-                          {formatBytes(entry.size)}
-                        </td>
-                        <td className="px-2 py-1 text-right">
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon-sm"
-                            onClick={() => void copyText(entry.path)}
-                            title={`Copy ${entry.path}`}
-                            aria-label={`Copy the path of ${entry.name}`}
+                    {sortedFiles.map((entry) => {
+                      const active = downloading?.name === entry.name ? downloading : null;
+                      return (
+                        <tr key={entry.path} className="border-t border-border/30">
+                          <td
+                            className="truncate px-2 py-1 text-[12px] text-foreground"
+                            title={entry.name}
                           >
-                            <Copy className="h-3.5 w-3.5" />
-                          </Button>
-                        </td>
-                      </tr>
-                    ))}
+                            {entry.name}
+                          </td>
+                          <td className="px-2 py-1 text-right text-[11px] whitespace-nowrap text-muted-foreground tabular-nums">
+                            {active !== null ? transferLabel(active) : formatBytes(entry.size)}
+                          </td>
+                          <td
+                            className="px-2 py-1 text-right text-[11px] whitespace-nowrap text-muted-foreground tabular-nums"
+                            title={entry.modified > 0 ? formatClock(entry.modified) : ""}
+                          >
+                            {entry.modified > 0 ? formatAge(entry.modified, filesNow) : "–"}
+                          </td>
+                          <td className="px-1 py-1">
+                            <div className="flex items-center justify-end gap-0.5">
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon-sm"
+                                onClick={() => void copyText(entry.path)}
+                                title={`Copy ${entry.path}`}
+                                aria-label={`Copy the path of ${entry.name}`}
+                              >
+                                <Copy className="h-3.5 w-3.5" />
+                              </Button>
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon-sm"
+                                disabled={downloading !== null}
+                                onClick={() => downloadFile(entry.name)}
+                                title={`Download ${entry.name}`}
+                                aria-label={`Download ${entry.name}`}
+                              >
+                                <Download className="h-3.5 w-3.5" />
+                              </Button>
+                              {readOnly ? null : (
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="icon-sm"
+                                  disabled={downloading !== null}
+                                  onClick={() => setPendingDelete(entry.name)}
+                                  title={`Delete ${entry.name}`}
+                                  aria-label={`Delete ${entry.name}`}
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </Button>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
                     {files.length === 0 && !filesLoading ? (
                       <tr>
-                        <td className="px-2 py-2 text-[11px] text-muted-foreground" colSpan={3}>
+                        <td className="px-2 py-2 text-[11px] text-muted-foreground" colSpan={4}>
                           No files.
                         </td>
                       </tr>
@@ -752,11 +1001,42 @@ export default function NdmspcRoom({
                 </table>
               </div>
               <DialogFooter>
+                {downloading !== null ? (
+                  <Button variant="outline" onClick={cancelDownload} title="Cancel the download">
+                    Cancel download
+                  </Button>
+                ) : null}
                 <Button variant="outline" onClick={loadFiles} disabled={filesLoading}>
                   {filesLoading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
                   Refresh
                 </Button>
                 <Button onClick={() => setFilesOpen(false)}>Close</Button>
+              </DialogFooter>
+            </DialogContent>
+          </Dialog>
+        ) : null}
+
+        {/* Delete one file: confirm, since it cannot be undone. */}
+        {pendingDelete !== null ? (
+          <Dialog
+            open
+            onOpenChange={(next) => {
+              if (!next) setPendingDelete(null);
+            }}
+          >
+            <DialogContent>
+              <DialogHeader>
+                <DialogTitle>Delete file</DialogTitle>
+                <DialogDescription>
+                  Remove <span className="font-medium text-foreground">{pendingDelete}</span> from
+                  the room? Its storage is freed, and this cannot be undone.
+                </DialogDescription>
+              </DialogHeader>
+              <DialogFooter>
+                <Button variant="outline" onClick={() => setPendingDelete(null)}>
+                  Cancel
+                </Button>
+                <Button onClick={() => deleteFile(pendingDelete)}>Delete</Button>
               </DialogFooter>
             </DialogContent>
           </Dialog>

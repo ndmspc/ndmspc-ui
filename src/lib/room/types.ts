@@ -202,6 +202,15 @@ export interface NdmspcWsState {
   activeSession: string;
   /** The room's sessions, one per open file, each with its group and label for a picker. */
   sessions: NdmspcSessionRef[];
+  /**
+   * Whether the room has reported its session list — even an empty one — over this connection.
+   *
+   * The list arrives in the frame a client is sent when it joins, which lands after the socket is
+   * ready. Until then `sessions` is empty because nothing has been said yet, not because the room has
+   * none; a view that starts a session for a group must wait for this, or it starts a second one
+   * beside the room's own (the "browser 2" beside a restored "browser 1").
+   */
+  sessionsKnown: boolean;
   /** This client's `wsId`, from `welcome`. */
   selfId: number | null;
   /** Server start time (epoch ms), when reported. */

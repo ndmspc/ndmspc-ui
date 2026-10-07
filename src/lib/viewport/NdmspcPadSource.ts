@@ -128,7 +128,9 @@ export class NdmspcPadSource {
     // switch to it — even when its tab is one that is already there, so clicking an object again brings
     // it back up. Several objects in one pad (a map's layers) are one showing: only the **first** may
     // move the pad, and only when it is a tab that was not there, so re-drawing the same layers never
-    // pulls the user off the tab they chose.
+    // pulls the user off the tab they chose — or when the drawing asks to be shown (`reveal`), which is
+    // how a drill opens the deeper layer it went into even though that tab was already on the pad.
+    const revealFirst = payload["reveal"] === true;
     const perPad = new Map<string, number>();
     for (const placement of placements) {
       perPad.set(placement.padId, (perPad.get(placement.padId) ?? 0) + 1);
@@ -142,7 +144,7 @@ export class NdmspcPadSource {
       const known = (this.layout.pads.find((one) => one.id === placement.padId)?.tabs ?? []).some(
         (tab) => tab.id === placement.tabId,
       );
-      this.placeInto(placement, solo || (first && !known));
+      this.placeInto(placement, solo || (first && (revealFirst || !known)));
     }
     // In rotate mode the pads take turns: the one used hands over to the next selected pad.
     if (placements.some((placement) => placement.padId === pad)) this.handOver(pad);

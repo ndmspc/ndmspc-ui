@@ -23,6 +23,7 @@ function makeState(): NdmspcWsState {
     group: "",
     activeSession: "",
     sessions: [],
+    sessionsKnown: false,
     selfId: null,
     serverStartedAt: null,
     error: null,
@@ -260,6 +261,30 @@ describe("the live workspace per session", () => {
     expect(state().sessions.map((one) => one.id)).toEqual(["i1", "i2"]);
     expect(state().workspaces["i1"]?.properties["open"]).toEqual(openSchema("first.root"));
     expect(state().workspaces["i2"]?.properties["open"]).toEqual(openSchema("second.root"));
+  });
+
+  it("marks the session list known once the room reports it, even when it is empty", () => {
+    const { ctx, state } = harness();
+    // A frame with no list leaves the question open - a view must not read silence as "none".
+    handler.handle(
+      {
+        event: "message",
+        requestId: null,
+        contentType: "",
+        raw: {},
+        payload: { group: "browser" },
+      },
+      ctx,
+    );
+    expect(state().sessionsKnown).toBe(false);
+
+    // The join frame carries the list - an empty one is still the room saying it holds none.
+    handler.handle(
+      { event: "ngnt", requestId: null, contentType: "", raw: {}, payload: { sessions: [] } },
+      ctx,
+    );
+    expect(state().sessionsKnown).toBe(true);
+    expect(state().sessions).toEqual([]);
   });
 });
 
