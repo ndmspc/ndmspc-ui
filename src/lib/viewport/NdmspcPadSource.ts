@@ -98,7 +98,7 @@ export class NdmspcPadSource {
   };
 
   /**
-   * Read one websocket payload (an `ngnt` frame's `payload`).
+   * Read one websocket payload (a frame's `payload`).
    *
    * A payload that carries nothing to show is ignored, so the source can be handed every frame.
    */
@@ -124,7 +124,7 @@ export class NdmspcPadSource {
       };
     }
 
-    // One object in a pad is "show me this": a browser click draws a single object, and the pad has to
+    // One object in a pad is "show me this": a click draws a single object, and the pad has to
     // switch to it — even when its tab is one that is already there, so clicking an object again brings
     // it back up. Several objects in one pad (a map's layers) are one showing: only the **first** may
     // move the pad, and only when it is a tab that was not there, so re-drawing the same layers never

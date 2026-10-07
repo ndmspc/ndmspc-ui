@@ -150,9 +150,10 @@ export default function NdmspcAppSwitch() {
           sign-in and sign-out redirects). */}
       <NdmspcBootSplash />
 
-      {/* App-wide websocket wait and outcome toasts, both driven by the room session: the overlay
-          locks the app while the room answers, the toaster reports how it went. Mounted once here
-          (not per view), since each backs a module-level store. */}
+      {/* App-wide websocket wait and outcome toasts, both driven by the room session: the toaster
+          reports how it went, and the overlay locks the app while the room answers. A view whose panes
+          carry their own block — the room's pane, the browser's — mounts one of its own, and this one
+          stands down while it is there (the overlay counts them; see NdmspcActivityOverlay). */}
       <NdmspcActivityOverlay delayMs={ACTIVITY_DELAY_MS} />
       <NdmspcNotifications />
     </>

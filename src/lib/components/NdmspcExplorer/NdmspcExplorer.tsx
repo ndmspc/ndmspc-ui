@@ -28,6 +28,7 @@ import NdmspcPadView from "../NdmspcPadView";
 import { Button } from "../ui/button";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "../ui/resizable";
 import NdmspcCombinationEditor from "./NdmspcCombinationEditor";
+import { WorkAreaContext } from "./workArea";
 
 /** What counts as a narrow screen: two panes side by side do not fit, so the Explorer stacks them. */
 const NARROW_QUERY = "(max-width: 768px)";
@@ -77,6 +78,8 @@ export default function NdmspcExplorer({
   const state = useSyncExternalStore(session.subscribe, session.getState, session.getState);
   /** Whether the pads have the view to themselves, the pane beside them hidden. */
   const [focusPads, setFocusPads] = useState(false);
+  /** The box the panes render in, which is the scope a dialog opened here belongs to (see workArea). */
+  const [workArea, setWorkArea] = useState<HTMLDivElement | null>(null);
   /** Whether the screen is too narrow for the two panes to sit side by side (see the layout below). */
   const [narrow, setNarrow] = useState(
     () => typeof window !== "undefined" && window.matchMedia(NARROW_QUERY).matches,
@@ -220,51 +223,53 @@ export default function NdmspcExplorer({
   // A narrow screen has no room for two panes side by side, so they stack: the combination above, the
   // pads below, each taking half of what there is. Focusing the pads still gives them everything, which
   // is the way to work a drawing on a phone.
-  if (narrow) {
-    return (
-      <>
-        <div className={cn("flex min-h-0 flex-1 flex-col", className)}>
-          {focusPads ? null : (
-            <div className="flex min-h-0 flex-1 flex-col overflow-auto border-b border-border">
-              {combinationPane}
-            </div>
-          )}
-          <div className="flex min-h-0 flex-1 flex-col">{padsPane}</div>
+  const panes = narrow ? (
+    <div className={cn("flex min-h-0 flex-1 flex-col", className)}>
+      {focusPads ? null : (
+        <div className="flex min-h-0 flex-1 flex-col overflow-auto border-b border-border">
+          {combinationPane}
         </div>
-        {dialogPane}
-      </>
-    );
-  }
+      )}
+      <div className="flex min-h-0 flex-1 flex-col">{padsPane}</div>
+    </div>
+  ) : (
+    <ResizablePanelGroup className={cn("min-h-0 flex-1", className)}>
+      {/* Focusing the pads **hides** the pane beside them rather than shrinking it: a sliver of a
+        combination is no more use than none, and the drawing is what the view is for while it is being
+        looked at. Panels carry explicit ids because the set changes; the pads pane is the one that
+        must stay mounted, since it holds what the room has drawn. */}
+      {focusPads ? null : (
+        <>
+          {/* The combination starts at the narrowest it is allowed to be — the pads are what the view is
+            usually about — and can be dragged wider when a step needs the room. Sizes here are
+            proportions, so the two panes' defaults must add up to 100 for the split to be what it says. */}
+          <ResizablePanel id="combination" defaultSize="25%" minSize="20%" className="min-h-0">
+            {combinationPane}
+          </ResizablePanel>
+          <ResizableHandle withHandle />
+        </>
+      )}
 
+      <ResizablePanel
+        id="pads"
+        defaultSize={focusPads ? "100%" : "75%"}
+        minSize="25%"
+        className="min-h-0"
+      >
+        {padsPane}
+      </ResizablePanel>
+    </ResizablePanelGroup>
+  );
+
+  // The box these panes live in, and the scope a dialog opened here belongs to: a tool's dialog (a
+  // browser's projection picker, say) covers the Explorer and the pads rather than the whole window, and
+  // is portalled into this box (see workArea.ts).
   return (
-    <>
-      <ResizablePanelGroup className={cn("min-h-0 flex-1", className)}>
-        {/* Focusing the pads **hides** the pane beside them rather than shrinking it: a sliver of a
-          combination is no more use than none, and the drawing is what the view is for while it is being
-          looked at. Panels carry explicit ids because the set changes; the pads pane is the one that
-          must stay mounted, since it holds what the room has drawn. */}
-        {focusPads ? null : (
-          <>
-            {/* The combination starts at the narrowest it is allowed to be — the pads are what the view is
-              usually about — and can be dragged wider when a step needs the room. Sizes here are
-              proportions, so the two panes' defaults must add up to 100 for the split to be what it says. */}
-            <ResizablePanel id="combination" defaultSize="25%" minSize="20%" className="min-h-0">
-              {combinationPane}
-            </ResizablePanel>
-            <ResizableHandle withHandle />
-          </>
-        )}
-
-        <ResizablePanel
-          id="pads"
-          defaultSize={focusPads ? "100%" : "75%"}
-          minSize="25%"
-          className="min-h-0"
-        >
-          {padsPane}
-        </ResizablePanel>
-      </ResizablePanelGroup>
-      {dialogPane}
-    </>
+    <div ref={setWorkArea} className="relative flex min-h-0 flex-1 flex-col">
+      <WorkAreaContext.Provider value={workArea}>
+        {panes}
+        {dialogPane}
+      </WorkAreaContext.Provider>
+    </div>
   );
 }

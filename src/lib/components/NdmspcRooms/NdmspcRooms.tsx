@@ -19,7 +19,9 @@ import { useNdmspcRooms } from "../../react/useNdmspcRooms";
 import { useOptionalNdmspcAuth } from "../../react/useOptionalNdmspcAuth";
 import type {
   NdmspcRoomBackup,
+  NdmspcRoomConfig,
   NdmspcRoomEntry,
+  NdmspcRoomImportResult,
   NdmspcRoomInfo,
   NdmspcRoomRestoreResult,
   NdmspcRoomViewer,
@@ -31,6 +33,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../ui/
 import {
   ConfirmCloseDialog,
   CreateRoomDialog,
+  ImportRoomDialog,
   RestoreRoomsDialog,
   UpdateRoomDialog,
 } from "./dialogs";
@@ -82,7 +85,7 @@ export interface NdmspcRoomsProps {
   className?: string;
 }
 
-type DialogKind = "none" | "create" | "delete" | "restore" | "update";
+type DialogKind = "none" | "create" | "delete" | "restore" | "import" | "update";
 
 export default function NdmspcRooms({
   baseUrl = "",
@@ -160,6 +163,10 @@ export default function NdmspcRooms({
   const [restoreResult, setRestoreResult] = useState<NdmspcRoomRestoreResult | null>(null);
   /** Whether the restore has been started, so a stale error is not shown as its outcome. */
   const [restoreStarted, setRestoreStarted] = useState(false);
+  /** What the router answered for the import, once it has; `null` until then. */
+  const [importResult, setImportResult] = useState<NdmspcRoomImportResult | null>(null);
+  /** Whether the import has been started, so a stale error is not shown as its outcome. */
+  const [importStarted, setImportStarted] = useState(false);
   /** Whether the router's own panel (cluster capacity) is open; it reads the cluster while it is. */
   const [showRouter, setShowRouter] = useState(false);
   const [notice, setNotice] = useState("");
@@ -222,13 +229,20 @@ export default function NdmspcRooms({
   // holds it - the router registers a room before it is ready, so it is there as "preparing".
   // `profile` here is the pod size the dialog offered, which is what the room is created at; the auth
   // profile of the same name belongs to the caller, not the room.
-  const create = (room: string, profile: string) => {
+  const create = (room: string, profile: string, config: NdmspcRoomConfig | null) => {
     setDialog("none");
     setNotice("");
+    // A create with no config is a plain create. With one it is an import: the router makes the room
+    // carrying the config's session - replacing a room of that id that is already there - which is
+    // the same operation the Import button runs.
+    const created =
+      config === null
+        ? rooms.open(room, profile)
+        : rooms.importRoom(room, config, profile).then((result) => result?.room ?? "");
     // The id the router answered with is the room's own (`alice-mine` for the `mine` alice asked
     // for), and it is what the row is listed as - so it is what gets selected.
-    void rooms.open(room, profile).then((created) => {
-      if (created !== "") setSelectedRoom(created);
+    void created.then((id) => {
+      if (id !== "") setSelectedRoom(id);
     });
   };
 
@@ -311,6 +325,31 @@ export default function NdmspcRooms({
     void rooms.restore(restoreDocument, { replace }).then(setRestoreResult);
   };
 
+  /**
+   * Writes the selected room's configuration to a file: the file it opened, the steps that were run,
+   * its size and what is on screen. Nothing in it is about the room, so it is what you hand to somebody
+   * else - they import it into a room of their own.
+   */
+  const exportRoom = () => {
+    if (current === null) return;
+    setNotice("");
+    const room = current.room;
+    void rooms.exportRoom(room).then((config) => {
+      if (config !== null) downloadJson(`ndmspc-room-${room}-${dateStamp()}.json`, config);
+    });
+  };
+
+  /**
+   * Puts the configuration the dialog is showing into the selected room, keeping the outcome for the
+   * dialog to report. All or nothing: the router deletes the room, so what comes back is that
+   * configuration and nothing of what the room was holding.
+   */
+  const confirmImport = (config: NdmspcRoomConfig, profile: string) => {
+    if (current === null) return;
+    setImportStarted(true);
+    void rooms.importRoom(current.room, config, profile).then(setImportResult);
+  };
+
   const message = notice !== "" ? notice : rooms.error !== "" ? rooms.error : rooms.message;
 
   // Defined once and placed by the branch below: side by side they are two panels of the split, and
@@ -342,6 +381,13 @@ export default function NdmspcRooms({
       showOwner={showOwner}
       onStatus={showStatus}
       onDelete={() => setDialog("delete")}
+      onExport={exportRoom}
+      onImport={() => {
+        setNotice("");
+        setImportResult(null);
+        setImportStarted(false);
+        setDialog("import");
+      }}
       onUpdate={() => {
         setNotice("");
         setDialog("update");
@@ -538,6 +584,18 @@ export default function NdmspcRooms({
             result={restoreResult}
             error={restoreStarted && restoreResult === null ? rooms.error : ""}
             onRestore={confirmRestore}
+            onClose={() => setDialog("none")}
+          />
+        ) : null}
+        {dialog === "import" && current !== null ? (
+          <ImportRoomDialog
+            room={current.room}
+            profiles={rooms.profiles}
+            busy={rooms.busy}
+            busyLabel={rooms.busyLabel}
+            result={importResult}
+            error={importStarted && importResult === null ? rooms.error : ""}
+            onImport={confirmImport}
             onClose={() => setDialog("none")}
           />
         ) : null}

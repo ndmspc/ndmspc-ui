@@ -19,6 +19,7 @@ import type { NdmspcToolsView } from "../../tools";
 import { groupTools } from "../../tools";
 import { cn } from "../../utils";
 import NdmspcExplorer from "../NdmspcExplorer";
+import CpuChip from "../NdmspcRoom/CpuChip";
 import MemoryChip from "../NdmspcRoom/MemoryChip";
 import { Button } from "../ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select";
@@ -337,9 +338,14 @@ export default function NdmspcRoomPane({
           </Button>
         ) : null}
 
-        {/* The row's right end: how full the room is — silent while the reading is comfortable, and the
-            trigger for the panel that explains it — beside the control that gives the work the screen. */}
+        {/* The row's right end: what the room is using of what it was given — its CPU and its memory,
+            both the trigger for the panel that explains them — beside the control that gives the work
+            the screen. */}
         <span className="ml-auto flex items-center gap-1.5">
+          <CpuChip
+            stats={state.stats}
+            {...(onOpenInfo === undefined ? {} : { onClick: onOpenInfo })}
+          />
           <MemoryChip
             heartbeat={state.heartbeat}
             {...(onOpenInfo === undefined ? {} : { onClick: onOpenInfo })}

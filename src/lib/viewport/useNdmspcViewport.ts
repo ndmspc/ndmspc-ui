@@ -2,7 +2,7 @@
  * NDMSPC UI — `useNdmspcViewport`.
  *
  * Wire a viewport to a room session. The hook builds a `NdmspcPadSource`, subscribes it to the
- * session's `ngnt` frames as an **observing** handler (so it watches them without hiding the
+ * session's frames as an **observing** handler (so it watches them without hiding the
  * handler that reads the same frames for the combination tree), and returns the layout to draw.
  *
  * Pads are kept **per tool group**: a draw is remembered under the group that made it, and only the
@@ -14,7 +14,7 @@
  * them itself (`show`, `setLayout`, `clear`).
  *
  * An object's action is carried out over the same session by default: the action's path and method
- * become a request (`PATCH ngnt/map`, say), with the renderer's `args` beside the action's own
+ * become a request (the click's own action, say), with the renderer's `args` beside the action's own
  * payload. A tool that expects a different shape passes its own `dispatch`.
  */
 import { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
@@ -78,13 +78,6 @@ export function useNdmspcViewport(
     [session, layout, dispatch, defaultPad, defaultTab],
   );
 
-  // The browser group draws one object at a time (a click means "show me this"), so a new pad there
-  // replaces the previous tab by default; every other group keeps a tab per drawing. Pads already
-  // created keep their own setting — this is only what a **new** pad starts from.
-  useEffect(() => {
-    source.setDefaultAddTabs(group !== "browser");
-  }, [source, group]);
-
   // Each session's pads, as the server keeps them: a draw replaces the entry of the same (pad, label)
   // rather than stacking, so a session's list is what it is showing. A session that is not on screen
   // has its draws remembered here, ready for when it is shown again. A request that named no session
@@ -99,7 +92,7 @@ export function useNdmspcViewport(
     // Show one session from scratch — this is what makes a switch a switch rather than an append, and
     // what replays what a joining client was handed. The pads themselves are emptied, cells included:
     // `clear()` keeps a pad in its cell, so clearing alone would leave the previous session's cells and
-    // add this session's on top (a browser with one pad would show the four ngnt left behind).
+    // add this session's on top (a session with one pad would show the last one's left behind).
     const show = (name: string) => {
       source.setLayout({ ...source.getState().layout, pads: [] });
       const kept = groupPads(padsBySession.current, name);
@@ -110,9 +103,10 @@ export function useNdmspcViewport(
     return session.addHandler({
       name: "viewport",
       observe: true,
-      // A live draw arrives as `message`; the pads a client is handed when it joins arrive on the
-      // `ngnt` frame the server sends it (see NHttpServer::SessionState).
-      match: (frame) => frame.event === "message" || frame.event === "ngnt",
+      // A draw arrives as `message`, which is what every tool's envelope is tagged with. Any frame that
+      // carries a payload is handed over and one with nothing to show is ignored (see
+      // NdmspcPadSource.read), so no tool's own frame name has to be known here.
+      match: (frame) => frame.payload !== undefined,
       handle: (frame) => {
         const payload = frame.payload;
         if (!isRecord(payload)) return;

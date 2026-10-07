@@ -122,7 +122,15 @@ export function withLiveDefaults(
     }
     if (changed) properties[key] = next;
   }
-  return { ...schema, properties };
+  return {
+    ...schema,
+    // The live schema is the authority on the form's own `hint` too: it is built from what the room
+    // holds now (the axes and their bins, say), where the tool's copy is whatever it was when the
+    // tools were last listed - which is once per connection, so a state-dependent hint would otherwise
+    // show or not depending on when the page happened to be opened.
+    ...(typeof live["hint"] === "string" ? { hint: live["hint"] } : {}),
+    properties,
+  };
 }
 
 /** True for a plain object (not null, not an array). */

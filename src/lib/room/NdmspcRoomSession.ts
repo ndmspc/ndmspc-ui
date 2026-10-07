@@ -18,6 +18,7 @@ import {
   NdmspcWsClient,
   NdmspcWsRequestError,
 } from "./NdmspcWsClient";
+import { publishRoomReadings } from "./readings";
 import { failureOf } from "./reply";
 import type {
   NdmspcCombinationNode,
@@ -709,6 +710,10 @@ export class NdmspcRoomSession {
     const previous = this.lastSample ?? previousSampleOf(heartbeat, now);
     this.lastSample = { at: now, system };
     this.stats = previous === null ? null : computeStats(previous, now, system);
+    // Publish them for surfaces outside the room view: the wait dialog locks the whole window while a
+    // tool runs, so it cannot reach a session's snapshot — and the readings are what one wants to see
+    // while something takes a long time.
+    publishRoomReadings({ stats: this.stats, heartbeat: heartbeat ?? null });
   }
 
   private rebuild(): void {

@@ -410,6 +410,12 @@ function TreeField({
  * free space, so the options sit to its right), a boolean column is a checkbox, and a number or string is
  * an inline control. The header sizes each cell like the line's own, so the columns line up.
  */
+/** The cells a row turns off (a `disabled` list beside its values), so a form greys what cannot be set. */
+function rowDisabled(row: Record<string, unknown>, columnKey: string): boolean {
+  const off = row["disabled"];
+  return Array.isArray(off) && off.includes(columnKey);
+}
+
 function TableField({
   property,
   value,
@@ -441,7 +447,9 @@ function TableField({
                 key={column.key}
                 column={column}
                 value={row[column.key]}
-                disabled={disabled}
+                // A row may turn a cell off — the room knows things the form cannot (an axis ROOT will
+                // not rebin, say) — and it says so with a `disabled` list beside the row's values.
+                disabled={disabled || rowDisabled(row, column.key)}
                 onChange={(next) => onChange(setCell(rows, index, column.key, next))}
               />
             ))}

@@ -116,8 +116,8 @@ router's rooms with their live state (`preparing`, `waiting` for cluster resourc
 `idle`, `active`, `failed` / `killed`), creates and deletes rooms — a room it creates
 is selected as soon as the router registers it, so the pane shows it while it is still
 being prepared — shows each room's client (`?room=`) and WebSocket URLs, exports/imports
-the whole room set, and polls every 5 s (pausable). A room the cluster has no room for is
-`pending` on the wire and reads as **waiting** in the view (the router's vocabulary is the
+rooms (the whole set, or one room on its own), and polls every 5 s (pausable). A room the
+cluster has no room for is `pending` on the wire and reads as **waiting** in the view (the router's vocabulary is the
 API's; the view keeps one word per state, in the table and the panes alike): it is kept and
 comes up on its own once there is room for its pod, and its **Enter** button stays disabled
 until then.
@@ -132,6 +132,20 @@ creates each room and waits for its revision, so it takes a while), and when it 
 marked `restored`, `live` (left alone) or `failed` with the router's own reason. Rooms the document
 does not name are untouched either way.
 
+**One room's configuration exports, and imports, on its own.** The selected room's pane carries
+**Export** — writing that room's _configuration_: the file it opened, the steps that were run, the size
+it was created at and what is on screen, and nothing at all about the room (no id, no owner, no link) —
+and **Import**, which puts a configuration somebody handed you into the selected room. Since nothing in
+the file reaches back into the room it came from, it is simply something to pass on: the person
+importing it gets a room of their own, at the size the configuration names, holding that work.
+
+An import is all or nothing: the room is deleted if it is there and created again carrying the
+configuration, because a room takes its session once, as it starts, so there is nothing to merge into.
+The dialog says as much before it runs, and a configuration can also be attached while creating a room,
+which is the same operation — the room comes up holding that work rather than empty. Only a file is
+read (nothing is fetched over the network), and a size the deployment does not offer is refused before
+anything is deleted.
+
 The library reads no environment variables, so the app supplies the router URL: set
 `VITE_NDMSPC_ROOM_URL` (empty/omitted = the UI's own origin). A cross-origin router
 must answer the CORS `OPTIONS` preflight for `POST /api/mcp`, including the
@@ -141,7 +155,7 @@ router's own origin in that case.
 
 The parts are reusable on their own:
 
-- `NdmspcRoomClient` — the MCP transport (list/open/status/close/backup/restore).
+- `NdmspcRoomClient` — the MCP transport (list/open/status/close/backup/restore/import).
 - `NdmspcRoomService` — framework-agnostic polling store (`getState()` / `subscribe()`).
 - `useNdmspcRooms()` — React binding for the service.
 - `NdmspcRooms` — the ready-made management component.
