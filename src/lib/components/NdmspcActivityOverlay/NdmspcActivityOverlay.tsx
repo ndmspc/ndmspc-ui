@@ -7,15 +7,23 @@
  * and counts the seconds since it started.
  *
  * It is deliberately hard to leave — no close button, outside presses and Escape are ignored — because
- * the point is that the user cannot act until the room answers (or the request times out). The one way
- * out is the **Cancel** button, offered for an operation that can be cancelled (see `activity/`): it
- * stops the wait and releases the UI. Render it once, near the root of the app.
+ * the point is that nothing can be done until the room answers (or the request times out). The one way
+ * out is the **Cancel** button, offered for an operation that can be cancelled (see `activity/`).
+ *
+ * One block over the whole window, rather than one clipped to the panes: a screen that is only partly
+ * dimmed reads as "the rest is still yours to click", whatever it actually does. What the room is doing
+ * — the System Stats block its info panel shows, which the block now covers — is repeated inside the
+ * modal instead (see `room/readings`), so it stays in front of the reader without splitting the screen.
+ *
+ * Render it once, near the root of the app.
  */
 import { Loader2 } from "lucide-react";
 import { useEffect, useState, useSyncExternalStore } from "react";
 
 import type { NdmspcActivity } from "../../activity";
 import { getActivityState, subscribeActivity } from "../../activity";
+import { getRoomReadings, subscribeRoomReadings } from "../../room/readings";
+import RoomServerStats from "../NdmspcRoom/RoomServerStats";
 import { Button } from "../ui/button";
 import {
   Dialog,
@@ -63,6 +71,9 @@ export default function NdmspcActivityOverlay({
 
 function BlockingDialog({ activity, count }: { activity: NdmspcActivity; count: number }) {
   const elapsed = useElapsed(activity.startedAt);
+  // The room's readings are published by its session (see room/readings): this dialog is app-wide, so
+  // it cannot reach the session's snapshot to ask for them itself.
+  const readings = useSyncExternalStore(subscribeRoomReadings, getRoomReadings, getRoomReadings);
 
   return (
     <Dialog
@@ -88,6 +99,11 @@ function BlockingDialog({ activity, count }: { activity: NdmspcActivity; count: 
             {activity.describe !== "" ? activity.describe : "This can take a moment."}
           </DialogDescription>
         </DialogHeader>
+
+        {/* What the room is doing, in the same block the room's own info panel shows as "System Stats"
+            — its readings are behind this dialog, and this block is the fuller answer to "is it busy,
+            is it about to run out of memory". */}
+        <RoomServerStats heartbeat={readings.heartbeat} stats={readings.stats} />
 
         <div className="flex items-center justify-between gap-3 text-[11px] text-muted-foreground">
           {activity.detail === "" ? null : (

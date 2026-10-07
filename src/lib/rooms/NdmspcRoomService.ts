@@ -11,6 +11,8 @@ import { NdmspcWsClient } from "../room/NdmspcWsClient";
 import { NdmspcRoomClient, NdmspcRoomError } from "./NdmspcRoomClient";
 import type {
   NdmspcRoomBackup,
+  NdmspcRoomConfig,
+  NdmspcRoomImportResult,
   NdmspcRoomInfo,
   NdmspcRoomRestoreResult,
   NdmspcRoomServiceOptions,
@@ -392,6 +394,43 @@ export class NdmspcRoomService {
         error: "",
         message: `restored ${result.restored.length} room(s), ${result.failed.length} failed`,
       });
+    });
+    return result;
+  };
+
+  /**
+   * Exports one room's configuration - the file, the steps, the size, the view - or `null` on failure.
+   *
+   * It is what somebody hands to somebody else: there is nothing in it about the room it came from, so
+   * whoever imports it gets a room of their own holding that work.
+   */
+  exportRoom = async (room: string): Promise<NdmspcRoomConfig | null> => {
+    if (this.refuseWhileBusy()) return null;
+    let config: NdmspcRoomConfig | null = null;
+    await this.run(`exporting ${room}`, async () => {
+      config = await this.client.config(room);
+      this.setState({ error: "", message: `exported the configuration of ${room}` });
+    });
+    return config;
+  };
+
+  /**
+   * Puts a configuration into a room; returns the outcome (or `null` on failure).
+   *
+   * All or nothing, unlike a restore: the room is deleted if the router tracks it and created again
+   * carrying the configuration, so what comes back is the configuration and nothing of the one that
+   * was there. A room the router does not track is simply created.
+   */
+  importRoom = async (
+    room: string,
+    config: NdmspcRoomConfig | NdmspcRoomBackup | Record<string, unknown>,
+    profile?: string,
+  ): Promise<NdmspcRoomImportResult | null> => {
+    if (this.refuseWhileBusy()) return null;
+    let result: NdmspcRoomImportResult | null = null;
+    await this.run(`importing into ${room}`, async () => {
+      result = await this.client.importRoom(room, config, profile);
+      this.setState({ error: "", message: `imported into ${room}` });
     });
     return result;
   };

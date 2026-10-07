@@ -415,6 +415,10 @@ export interface NdmspcRoomBackupEntry {
   snapshot?: Record<string, unknown>;
   /** Who the room belongs to, so a restore hands it back to the same person. */
   owner?: string;
+  /** The size it was created at; a `room_import` recreates the room at it. */
+  profile?: string;
+  /** The image it is pinned to; applied only when the deployment offers it. */
+  image?: string;
 }
 
 /** The document produced by `room_backup` and replayed by `room_restore`. */
@@ -446,6 +450,57 @@ export interface NdmspcRoomRestoreEntry {
 export interface NdmspcRoomRestoreResult {
   restored: NdmspcRoomRestoreEntry[];
   failed: NdmspcRoomRestoreEntry[];
+}
+
+/** A setting an import could not apply, and why - an image this deployment does not offer. */
+export interface NdmspcRoomImportSkip {
+  setting: string;
+  reason: string;
+}
+
+/** One step of a room's configuration: a tool the room ran, and what it was run with. */
+export interface NdmspcRoomConfigStep {
+  action: string;
+  params?: Record<string, unknown>;
+}
+
+/**
+ * One room's configuration, as `room_config` answers it and `room_import` takes it.
+ *
+ * It is what somebody hands to somebody else: the file, the steps that were run, the size the room was
+ * created at and what was on screen — and nothing about the room itself. There is no id, no owner and
+ * no link in it, so importing one makes a room of the importer's own.
+ */
+export interface NdmspcRoomConfig {
+  /** Format version. */
+  v: number;
+  /** The file the room had open. */
+  file?: string;
+  /** The size the room was created at; absent when the deployment defines no sizes. */
+  profile?: string;
+  /** The steps that were run, in the tools' own vocabulary. */
+  steps?: NdmspcRoomConfigStep[];
+  /** What was on screen: the sessions, the pads and their tabs, and the drill-down point. */
+  view?: {
+    sessions?: Record<string, string>;
+    pads?: Record<string, unknown>;
+    point?: unknown[];
+  };
+}
+
+/** Payload of `room_import`: the room the config became. */
+export interface NdmspcRoomImportResult {
+  room: string;
+  name: string;
+  revision: string;
+  /** `restored` when the config's session was replayed, `live` when the room was already in use. */
+  session?: string;
+  /** The size the room was created at. */
+  profile?: string;
+  /** The image it was pinned to, when the deployment offers it. */
+  image?: string;
+  /** Settings that were dropped rather than applied, said out loud instead of failing the import. */
+  skipped?: NdmspcRoomImportSkip[];
 }
 
 /** Options for {@link NdmspcRoomClient}. */

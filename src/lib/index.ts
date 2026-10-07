@@ -143,12 +143,14 @@ export type { NdmspcMcpClientOptions, NdmspcMcpTool, NdmspcMcpToolResult } from 
 export { useNdmspcRoom } from "./react";
 export type { NdmspcRoomApi, UseNdmspcRoomOptions } from "./react";
 export {
+  CpuChip,
   MemoryChip,
   NDMSPC_ROOM_DEFAULT_API_URL,
   NdmspcRoom,
   RoomMessageLog,
 } from "./components/NdmspcRoom";
 export type {
+  CpuChipProps,
   MemoryChipProps,
   NdmspcRoomProps,
   RoomMessageLogProps,

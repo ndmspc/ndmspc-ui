@@ -323,28 +323,35 @@ export default function NdmspcPad({
           </div>
         ) : null}
 
-        {tabs.map((tab) => (
-          <TabsContent
-            key={tab.id}
-            value={tab.id}
-            className="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden p-2"
-          >
-            {tab.objects.length === 0 ? (
-              <p className="text-[11px] text-muted-foreground">Nothing to show.</p>
-            ) : (
-              tab.objects.map((object, index) => (
-                <div
-                  // Objects of a tab are an ordered list (a plot above its log), so position is
-                  // their identity.
-                  key={index}
-                  className="min-h-0 flex-1 overflow-auto"
-                >
-                  <RenderedObject object={object} onAction={onAction} />
-                </div>
-              ))
-            )}
-          </TabsContent>
-        ))}
+        {tabs.map((tab) =>
+          // Only the shown tab is mounted. A hidden one is not "nothing": it is a drawing that stays
+          // alive — a jsroot canvas keeps rendering while it is merely hidden, and `jsroot.cleanup`
+          // only runs when the drawing unmounts — so a pad holding a heavy projection nobody is looking
+          // at goes on burning CPU until the pad is cleared. Switching tabs draws the other one again,
+          // which is the cheap side of that trade.
+          tab.id === activeTabId ? (
+            <TabsContent
+              key={tab.id}
+              value={tab.id}
+              className="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden p-2"
+            >
+              {tab.objects.length === 0 ? (
+                <p className="text-[11px] text-muted-foreground">Nothing to show.</p>
+              ) : (
+                tab.objects.map((object, index) => (
+                  <div
+                    // Objects of a tab are an ordered list (a plot above its log), so position is
+                    // their identity.
+                    key={index}
+                    className="min-h-0 flex-1 overflow-auto"
+                  >
+                    <RenderedObject object={object} onAction={onAction} />
+                  </div>
+                ))
+              )}
+            </TabsContent>
+          ) : null,
+        )}
       </Tabs>
     </div>
   );

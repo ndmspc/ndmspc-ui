@@ -12,6 +12,8 @@ import { useEffect, useMemo, useSyncExternalStore } from "react";
 import { NdmspcRoomService } from "../rooms/NdmspcRoomService";
 import type {
   NdmspcRoomBackup,
+  NdmspcRoomConfig,
+  NdmspcRoomImportResult,
   NdmspcRoomRestoreResult,
   NdmspcRoomServiceOptions,
   NdmspcRoomStateSnapshot,
@@ -64,6 +66,20 @@ export interface NdmspcRoomsApi extends NdmspcRoomStateSnapshot {
     document: NdmspcRoomBackup,
     options?: { replace?: boolean },
   ) => Promise<NdmspcRoomRestoreResult | null>;
+  /**
+   * Exports one room's configuration - the file, the steps, the size, the view - or `null` on failure.
+   * It holds nothing about the room, so it is what somebody hands to somebody else.
+   */
+  exportRoom: (room: string) => Promise<NdmspcRoomConfig | null>;
+  /**
+   * Puts a configuration into a room: the room is deleted if the router tracks it, and created again
+   * carrying the configuration. A room that is not there is simply created.
+   */
+  importRoom: (
+    room: string,
+    config: NdmspcRoomConfig | NdmspcRoomBackup | Record<string, unknown>,
+    profile?: string,
+  ) => Promise<NdmspcRoomImportResult | null>;
 }
 
 /**
@@ -114,5 +130,7 @@ export function useNdmspcRooms(options: NdmspcRoomServiceOptions): NdmspcRoomsAp
     close: service.close,
     backup: service.backup,
     restore: service.restore,
+    exportRoom: service.exportRoom,
+    importRoom: service.importRoom,
   };
 }

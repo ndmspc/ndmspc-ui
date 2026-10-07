@@ -12,6 +12,7 @@ import { useState } from "react";
 import type { NdmspcDialog } from "../../dialog/types";
 import { failureOf, toolNameOf } from "../../explorer/actions";
 import SchemaFields from "../../explorer/schemaFields";
+import { useWorkArea } from "../NdmspcExplorer/workArea";
 import type { NdmspcRoomSession } from "../../room/NdmspcRoomSession";
 import { defaultArguments, messageOf } from "../../tools/schema";
 import { Button } from "../ui/button";
@@ -24,7 +25,7 @@ export interface NdmspcActionDialogProps {
   session: NdmspcRoomSession;
   /**
    * The combination the form belongs to (the parent a step action would attach to), as a form's tree
-   * actions carry it. An action outside a combination (the browser's internal ones) ignores it.
+   * actions carry it. An action outside a combination ignores it.
    */
   path?: string[];
   /** Called to close the dialog: on submit, on cancel, and on Escape. */
@@ -40,6 +41,7 @@ export default function NdmspcActionDialog({
   const [values, setValues] = useState<Record<string, unknown>>(() =>
     defaultArguments(dialog.schema),
   );
+  const workArea = useWorkArea();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -79,7 +81,12 @@ export default function NdmspcActionDialog({
         if (!next && !busy) onClose();
       }}
     >
-      <DialogContent className="sm:max-w-3xl">
+      <DialogContent
+        className="sm:max-w-3xl"
+        // Inside a work area the dialog belongs over the panes it is about, not over the window: it is
+        // portalled into that box and covers only it (see workArea.ts).
+        {...(workArea === null ? {} : { container: workArea, scoped: true })}
+      >
         <DialogHeader>
           <DialogTitle className="text-sm font-bold uppercase">
             {dialog.title ?? "Action"}

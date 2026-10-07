@@ -18,6 +18,10 @@ import type {
   NdmspcRoomCapacity,
   NdmspcRoomClientOptions,
   NdmspcRoomClose,
+  NdmspcRoomConfig,
+  NdmspcRoomConfigStep,
+  NdmspcRoomImportResult,
+  NdmspcRoomImportSkip,
   NdmspcRoomInfo,
   NdmspcRoomLastError,
   NdmspcRoomList,
@@ -228,10 +232,31 @@ export class NdmspcRoomClient {
     return { room: asString(payload["room"]) || room, name: asString(payload["name"]) };
   }
 
-  /** Exports every tracked room and its session as one document. */
-  async backup(): Promise<NdmspcRoomBackup> {
-    const payload = await this.callTool("room_backup", { method: "GET" });
+  /**
+   * Exports the tracked rooms and their sessions as one document.
+   *
+   * Naming a room asks for a document holding that room alone. This is a **backup** - it keeps the
+   * rooms' links, so restoring it hands the same links back. For one room's configuration, which is
+   * what you hand to somebody else, see {@link config}.
+   */
+  async backup(options: { room?: string } = {}): Promise<NdmspcRoomBackup> {
+    const payload = await this.callTool("room_backup", {
+      method: "GET",
+      ...(options.room === undefined || options.room === "" ? {} : { room: options.room }),
+    });
     return toBackup(payload);
+  }
+
+  /**
+   * Reads one room's configuration: the file it opened, the steps that were run, the size it was
+   * created at and what was on screen.
+   *
+   * It holds nothing about the room itself — no id, no owner, no link — so it is what somebody hands to
+   * somebody else, and what {@link importRoom} takes.
+   */
+  async config(room: string): Promise<NdmspcRoomConfig> {
+    const payload = await this.callTool("room_config", { method: "GET", room });
+    return toConfig(payload);
   }
 
   /**
@@ -255,6 +280,30 @@ export class NdmspcRoomClient {
       restored: asArray(payload["restored"]).map(toRestoreEntry),
       failed: asArray(payload["failed"]).map(toRestoreEntry),
     };
+  }
+
+  /**
+   * Puts a configuration into a room.
+   *
+   * The config is what {@link config} answers - or a document from {@link backup}, one room of it. The
+   * room is deleted if the router tracks it and created again carrying that configuration, so what
+   * comes back is the configuration and nothing of the one that was there; naming a room the router
+   * does not track simply creates it. A setting the deployment cannot apply - a size it does not offer
+   * - is refused rather than half-applied.
+   */
+  async importRoom(
+    room: string,
+    config: NdmspcRoomConfig | NdmspcRoomBackup | Record<string, unknown>,
+    profile?: string,
+  ): Promise<NdmspcRoomImportResult> {
+    const payload = await this.callTool("room_import", {
+      method: "POST",
+      room,
+      config,
+      // Only sent when asked for: the router otherwise takes the config's own size, then the skeleton's.
+      ...(profile === undefined || profile === "" ? {} : { profile }),
+    });
+    return toImportResult(payload, room);
   }
 
   /** Performs the MCP `initialize` handshake once, before the first `tools/call`. */
@@ -635,11 +684,68 @@ function toBackup(value: Record<string, unknown>): NdmspcRoomBackup {
       };
       const owner = asString(room["owner"]);
       if (owner !== "") result.owner = owner;
+      const profile = asString(room["profile"]);
+      if (profile !== "") result.profile = profile;
+      const image = asString(room["image"]);
+      if (image !== "") result.image = image;
       const snapshot = room["snapshot"];
       if (isRecord(snapshot)) result.snapshot = snapshot;
       return result;
     }),
   };
+}
+
+function toConfig(value: Record<string, unknown>): NdmspcRoomConfig {
+  const result: NdmspcRoomConfig = { v: asNumber(value["v"]) };
+  const file = asString(value["file"]);
+  if (file !== "") result.file = file;
+  const profile = asString(value["profile"]);
+  if (profile !== "") result.profile = profile;
+
+  const steps = asArray(value["steps"])
+    .map((entry): NdmspcRoomConfigStep => {
+      const step = asRecord(entry);
+      const params = asRecord(step["params"]);
+      return {
+        action: asString(step["action"]),
+        ...(Object.keys(params).length > 0 ? { params } : {}),
+      };
+    })
+    .filter((step) => step.action !== "");
+  if (steps.length > 0) result.steps = steps;
+
+  const view = asRecord(value["view"]);
+  const sessions = asRecord(view["sessions"]);
+  const pads = asRecord(view["pads"]);
+  const point = view["point"];
+  const kept: NdmspcRoomConfig["view"] = {};
+  if (Object.keys(sessions).length > 0) kept.sessions = sessions as Record<string, string>;
+  if (Object.keys(pads).length > 0) kept.pads = pads;
+  if (Array.isArray(point) && point.length > 0) kept.point = point;
+  if (Object.keys(kept).length > 0) result.view = kept;
+  return result;
+}
+
+function toImportResult(value: Record<string, unknown>, room: string): NdmspcRoomImportResult {
+  const result: NdmspcRoomImportResult = {
+    room: asString(value["room"]) || room,
+    name: asString(value["name"]),
+    revision: asString(value["revision"]),
+  };
+  const session = asString(value["session"]);
+  if (session !== "") result.session = session;
+  const profile = asString(value["profile"]);
+  if (profile !== "") result.profile = profile;
+  const image = asString(value["image"]);
+  if (image !== "") result.image = image;
+  const skipped = asArray(value["skipped"])
+    .map((entry): NdmspcRoomImportSkip => {
+      const skip = asRecord(entry);
+      return { setting: asString(skip["setting"]), reason: asString(skip["reason"]) };
+    })
+    .filter((skip) => skip.setting !== "");
+  if (skipped.length > 0) result.skipped = skipped;
+  return result;
 }
 
 function toRestoreEntry(value: unknown): NdmspcRoomRestoreEntry {

@@ -57,6 +57,17 @@ export interface RoomDetailProps {
    * the room it is for. When omitted, the detail pane offers no enter action.
    */
   onEnter?: (apiUrl: string, room: NdmspcRoomEntry) => void;
+  /**
+   * Writes this room's configuration to a file: the file it opened, the steps that were run, its size
+   * and what is on screen - and nothing about the room, so it can be handed to somebody else. When
+   * omitted, the detail pane offers no export action.
+   */
+  onExport?: () => void;
+  /**
+   * Opens the import dialog for this room: putting a configuration (a file somebody handed over) into
+   * it. When omitted, the detail pane offers no import action.
+   */
+  onImport?: () => void;
   /** Whether to show whose room it is (see `RoomTableProps.showOwner`). */
   showOwner?: boolean;
   /** The router's idle TTL in seconds (`0` = rooms are kept indefinitely). */
@@ -77,6 +88,8 @@ export default function RoomDetail({
   onDelete,
   onUpdate,
   onEnter,
+  onExport,
+  onImport,
   showOwner = false,
   ttl = 0,
   session = null,
@@ -322,17 +335,49 @@ export default function RoomDetail({
           drill-down - read from the room's own endpoint and shown as a tree, since it nests. Open by
           default, since it is the point of the section; collapsible, since it can be long. */}
       <div className="flex min-h-0 flex-1 flex-col gap-1 border-t border-border pt-3">
-        <button
-          type="button"
-          onClick={() => setShowState((wasOpen) => !wasOpen)}
-          aria-expanded={showState}
-          title="what a backup stores for this room, read from the room's own /api"
+        {/* The session is what a config holds, so the actions that write one and read one back sit
+            here, beside it rather than up in the toolbar where they would look like room actions. */}
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() => setShowState((wasOpen) => !wasOpen)}
+            aria-expanded={showState}
+            title="what a backup stores for this room, read from the room's own /api"
 
-          className="flex items-center gap-1 self-start text-[11px] uppercase tracking-wide text-muted-foreground transition-colors hover:text-foreground"
-        >
-          {showState ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
-          session
-        </button>
+            className="flex items-center gap-1 text-[11px] uppercase tracking-wide text-muted-foreground transition-colors hover:text-foreground"
+          >
+            {showState ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
+            session
+          </button>
+          <div className="ml-auto flex items-center gap-1">
+            {onImport ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="h-6 px-2 text-[11px]"
+                disabled={busy}
+                onClick={onImport}
+                title="Put a configuration into this room - a file somebody handed over"
+              >
+                Import
+              </Button>
+            ) : null}
+            {onExport ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="h-6 px-2 text-[11px]"
+                disabled={busy}
+                onClick={onExport}
+                title="Write this room's configuration to a file - the steps, the file, the size"
+              >
+                Export
+              </Button>
+            ) : null}
+          </div>
+        </div>
         {/* Filled to the bottom of the pane rather than capped: a tree the height of the window is
             easier to read than a scrollbox inside one. The floor keeps it visible when the fields
             above need the room, and the root then scrolls. */}

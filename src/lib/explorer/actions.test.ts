@@ -64,4 +64,24 @@ describe("folding the live workspace into a tool's schema", () => {
     });
     expect(withLiveDefaults(undefined, { properties: {} })).toBeUndefined();
   });
+
+  // The form's own `hint` (the reshape one lists the axes and their bins) is built from what the room
+  // holds *now*, so it is the live schema's to say - the tool's copy is whatever it was when the tools
+  // were last listed, which is once per connection.
+  it("takes the form hint from the live schema, which is the one that knows", () => {
+    const declared = { hint: "opened file", properties: { levels: { type: "array" } } };
+    const live = { hint: "[0] mean: 5 bins \n[1] sigma: 6 bins \n", properties: {} };
+
+    expect(withLiveDefaults(declared, live)).toEqual({
+      hint: "[0] mean: 5 bins \n[1] sigma: 6 bins \n",
+      properties: { levels: { type: "array" } },
+    });
+  });
+
+  it("keeps the tool's own hint when the live schema carries none", () => {
+    const declared = { hint: "the tool's words", properties: { levels: { type: "array" } } };
+
+    expect(withLiveDefaults(declared, { properties: {} })?.["hint"]).toBe("the tool's words");
+    expect(withLiveDefaults({ properties: {} }, { hint: 7 })?.hint).toBeUndefined();
+  });
 });

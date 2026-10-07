@@ -6,8 +6,8 @@
  * wiring come from the primitive rather than being hand-rolled, and the delete confirmation is an
  * `AlertDialog` so an outside press does not dismiss it.
  */
-import { Loader2 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { Loader2, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 
 import {
   AlertDialog,
@@ -42,11 +42,14 @@ import {
 } from "../ui/select";
 import type {
   NdmspcRoomBackup,
+  NdmspcRoomConfig,
+  NdmspcRoomImportResult,
   NdmspcRoomProfile,
   NdmspcRoomRestoreEntry,
   NdmspcRoomRestoreResult,
   NdmspcRoomVersion,
 } from "../../rooms/types";
+import { asConfig, parseConfig } from "./config";
 import { formatAge, formatClock, profileResources, profilesBySize } from "./format";
 
 export interface CreateRoomDialogProps {
@@ -59,12 +62,17 @@ export interface CreateRoomDialogProps {
   profiles?: Record<string, NdmspcRoomProfile>;
   /** The profile to preselect. */
   defaultProfile?: string;
-  /** Called with the room id and the profile it should be created at ("" when none was chosen). */
-  onCreate: (room: string, profile: string) => void;
+  /**
+   * Called with the room id, the profile it should be created at ("" when none was chosen) and the
+   * config to create it from - a document a room's Export wrote, or `null` for an empty room. A room
+   * created from a config is the same operation as importing into one: it is created carrying the
+   * config's session, so naming a room that already exists replaces it.
+   */
+  onCreate: (room: string, profile: string, config: NdmspcRoomConfig | null) => void;
   onClose: () => void;
 }
 
-/** Prompts for a room id and a size, and creates it. */
+/** Prompts for a room id and a size - and, optionally, a config to start it from - and creates it. */
 export function CreateRoomDialog({
   busy,
   busyLabel,
@@ -75,6 +83,10 @@ export function CreateRoomDialog({
 }: CreateRoomDialogProps) {
   const [value, setValue] = useState("");
   const [chosen, setChosen] = useState(defaultProfile ?? "");
+  const [config, setConfig] = useState<NdmspcRoomConfig | null>(null);
+  const [configName, setConfigName] = useState("");
+  const [configFailure, setConfigFailure] = useState("");
+  const configInput = useRef<HTMLInputElement>(null);
   const room = value.trim();
   const canSubmit = room !== "" && !busy;
 
@@ -85,8 +97,35 @@ export function CreateRoomDialog({
   const showProfiles = names.length > 0;
   const profile = showProfiles ? (chosen !== "" ? chosen : (defaultProfile ?? names[0])) : "";
 
+  const readConfig = (file: File) => {
+    setConfigFailure("");
+    void file
+      .text()
+      .then((text) => {
+        const loaded = asConfig(parseConfig(text));
+        if (loaded === null) {
+          setConfigFailure("That file is not a room configuration.");
+          return;
+        }
+        setConfig(loaded);
+        setConfigName(file.name);
+        // The configuration's own size is offered as the choice, as it is what the room was at.
+        const wanted = loaded.profile ?? "";
+        if (wanted !== "" && names.includes(wanted)) setChosen(wanted);
+      })
+      .catch(() => {
+        setConfigFailure("Could not read that file.");
+      });
+  };
+
+  const clearConfig = () => {
+    setConfig(null);
+    setConfigName("");
+    setConfigFailure("");
+  };
+
   const submit = () => {
-    if (canSubmit) onCreate(room, profile);
+    if (canSubmit) onCreate(room, profile, config);
   };
 
   return (
@@ -154,6 +193,59 @@ export function CreateRoomDialog({
             ) : null}
           </div>
         ) : null}
+
+        {/* A config is optional: without one the room starts empty, which is what most creates want.
+            With one the room is created carrying it - the same operation as an import, so naming a room
+            that already exists replaces it. */}
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor="ndmspc-room-config">
+            Config <span className="text-muted-foreground">(optional)</span>
+          </Label>
+          <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              id="ndmspc-room-config"
+              variant="outline"
+              className="h-8 shrink-0 rounded-lg text-xs"
+              disabled={busy}
+              onClick={() => configInput.current?.click()}
+            >
+              {config === null ? "Load…" : "Change…"}
+            </Button>
+            {config !== null ? (
+              <>
+                <span className="truncate text-[11px] text-muted-foreground" title={configName}>
+                  {configName}
+                </span>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  className="ml-auto shrink-0"
+                  onClick={clearConfig}
+                  title="Clear the configuration"
+                  aria-label="Clear the configuration"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </Button>
+              </>
+            ) : null}
+            <input
+              ref={configInput}
+              type="file"
+              accept="application/json,.json"
+              className="hidden"
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                event.target.value = "";
+                if (file !== undefined) readConfig(file);
+              }}
+            />
+          </div>
+          {configFailure !== "" ? (
+            <p className="text-[11px] text-destructive">{configFailure}</p>
+          ) : null}
+        </div>
 
         {busy ? (
           <p className="text-xs text-amber-600">
@@ -424,6 +516,218 @@ export function RestoreRoomsDialog({
             <Button onClick={() => onRestore(replace)} disabled={busy || count === 0}>
               {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
               Restore {count} room(s)
+            </Button>
+          )}
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+export interface ImportRoomDialogProps {
+  /** The room being imported into, by id. */
+  room: string;
+  /** The sizes the deployment offers; empty when it offers none. */
+  profiles?: Record<string, NdmspcRoomProfile>;
+  /** Whether an action is in flight in the view - the same flag the toolbar is disabled by. */
+  busy: boolean;
+  /** What the in-flight action is doing, for the wait to say. */
+  busyLabel: string;
+  /** The router's answer, once the import has run; `null` until then. */
+  result: NdmspcRoomImportResult | null;
+  /** Why it was refused, when it was - the router's own message. */
+  error: string;
+  /** Runs the import: the configuration as it was read, and the size to create the room at. */
+  onImport: (config: NdmspcRoomConfig, profile: string) => void;
+  onClose: () => void;
+}
+
+/**
+ * Reviews a config before it replaces a room.
+ *
+ * The room is deleted and created again from the config, so what is about to happen is shown before
+ * it does: which room the file was exported from, whether a session comes back, and at what size. The
+ * file is uploaded and nothing else - nothing here fetches a document over the network, so an import
+ * adds no request surface a file picker does not.
+ */
+export function ImportRoomDialog({
+  room,
+  profiles,
+  busy,
+  busyLabel,
+  result,
+  error,
+  onImport,
+  onClose,
+}: ImportRoomDialogProps) {
+  const [config, setConfig] = useState<NdmspcRoomConfig | null>(null);
+  const [source, setSource] = useState("");
+  const [failure, setFailure] = useState("");
+  const [profile, setProfile] = useState("");
+  const configInput = useRef<HTMLInputElement>(null);
+
+  const names = profilesBySize(profiles);
+  const configProfile = config?.profile ?? "";
+  // An explicit choice wins; without one the configuration's own size is taken, which is what the
+  // router would take - then the deployment's smallest, as a create would.
+  const effective =
+    profile !== "" ? profile : configProfile !== "" ? configProfile : (names[0] ?? "");
+  const finished = result !== null || error !== "";
+  const steps = config?.steps ?? [];
+
+  const read = (file: File) => {
+    setFailure("");
+    void file
+      .text()
+      .then((text) => {
+        const loaded = asConfig(parseConfig(text));
+        if (loaded === null) {
+          setFailure("That file is not a room configuration.");
+          return;
+        }
+        setConfig(loaded);
+        setSource(file.name);
+        setProfile("");
+      })
+      .catch(() => {
+        setFailure("Could not read that file.");
+      });
+  };
+
+  return (
+    <Dialog
+      open
+      onOpenChange={(next) => {
+        if (!next) onClose();
+      }}
+    >
+      <DialogContent className="sm:max-w-2xl">
+        <DialogHeader>
+          <DialogTitle>Import into {room}</DialogTitle>
+          <DialogDescription>
+            {room} is deleted and created again from the config, so its current work is lost. A room
+            that is not there yet is simply created at the config&apos;s own size.
+          </DialogDescription>
+        </DialogHeader>
+
+        <div className="flex items-center gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            className="h-8 shrink-0 rounded-lg text-xs"
+            disabled={busy}
+            onClick={() => configInput.current?.click()}
+          >
+            {config === null ? "Load config…" : "Change…"}
+          </Button>
+          {config !== null ? (
+            <span className="truncate text-[11px] text-muted-foreground" title={source}>
+              {source}
+            </span>
+          ) : null}
+          <input
+            ref={configInput}
+            type="file"
+            accept="application/json,.json"
+            className="hidden"
+            onChange={(event) => {
+              const file = event.target.files?.[0];
+              event.target.value = "";
+              if (file !== undefined) read(file);
+            }}
+          />
+        </div>
+
+        {failure !== "" ? <p className="text-[11px] text-destructive">{failure}</p> : null}
+
+        {config !== null ? (
+          <div className="flex flex-col gap-0.5">
+            <p className="text-[11px] text-muted-foreground">
+              {config.file === undefined ? "no file" : `file ${config.file}`}
+              {steps.length === 0
+                ? " · no steps"
+                : ` · ${steps.length} step(s): ${steps.map((step) => step.action).join(", ")}`}
+            </p>
+            <p className="text-[11px] text-muted-foreground">
+              {config.view === undefined
+                ? "nothing was on screen, so the room comes back with those steps alone"
+                : "what was on screen comes back too: the sessions and the pads"}
+            </p>
+          </div>
+        ) : null}
+
+        {config !== null && names.length > 0 ? (
+          <div className="flex flex-col gap-1">
+            <Label
+              htmlFor="ndmspc-import-profile"
+              className="text-[11px] uppercase tracking-wide text-muted-foreground"
+            >
+              size
+            </Label>
+            <Select
+              value={effective}
+              onValueChange={(next) => {
+                if (next !== null) setProfile(next);
+              }}
+            >
+              <SelectTrigger id="ndmspc-import-profile" aria-label="Room size">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {names.map((name) => (
+                  <SelectItem key={name} value={name} label={name}>
+                    {name}
+                    {profileResources(profiles, name) !== "" ? (
+                      <span className="ml-2 text-muted-foreground">
+                        {profileResources(profiles, name)}
+                      </span>
+                    ) : null}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+        ) : null}
+
+        {finished ? (
+          <div className="flex flex-col gap-1 rounded border border-border/40 bg-muted/20 p-2">
+            {result !== null ? (
+              <>
+                <p className="text-[11px]">
+                  {result.room}{" "}
+                  {result.revision === "" ? "was created" : `is on ${result.revision}`}
+                  {result.profile !== undefined && result.profile !== ""
+                    ? ` at ${result.profile}`
+                    : ""}
+                  {result.session === "restored" ? " · its session came back" : ""}
+                </p>
+                {(result.skipped ?? []).map((skip) => (
+                  <p key={skip.setting} className="text-[11px] text-muted-foreground">
+                    {skip.setting} not applied: {skip.reason}
+                  </p>
+                ))}
+              </>
+            ) : (
+              <p className="text-[11px] text-destructive">{error}</p>
+            )}
+          </div>
+        ) : null}
+
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose}>
+            {finished ? "Close" : "Cancel"}
+          </Button>
+          {/* The action goes away once it has run: what is left to do is read the outcome. */}
+          {finished ? null : (
+            <Button
+              disabled={busy || config === null}
+              onClick={() => {
+                if (config === null) return;
+                onImport(config, effective);
+              }}
+            >
+              {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+              {busy ? busyLabel : `Replace ${room}`}
             </Button>
           )}
         </DialogFooter>
