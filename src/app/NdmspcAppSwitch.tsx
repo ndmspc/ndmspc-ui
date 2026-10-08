@@ -6,6 +6,7 @@ import {
   NdmspcBootSplash,
   NdmspcNotifications,
   NdmspcRoomLink,
+  NdmspcTour,
 } from "@/lib";
 import { env } from "@/lib/utils/runtimeEnv";
 import NdmspcNgntAppOld from "@/app_old/components/pages/NdmspcNgntAppOld";
@@ -53,6 +54,12 @@ const ROOM_LINK_ENABLED = boolFromEnv(env("VITE_NDMSPC_ROOM_LINK_ENABLED"));
 
 /** Which tool panel the entered room shows (`VITE_NDMSPC_ROOM_TOOLS_VIEW`). */
 const ROOM_TOOLS_VIEW = toolsViewFromEnv(env("VITE_NDMSPC_ROOM_TOOLS_VIEW"));
+
+/** Whether the in-app tutorial is offered (`VITE_NDMSPC_TOUR_ENABLED`, on by default). */
+const TOUR_ENABLED = boolFromEnv(env("VITE_NDMSPC_TOUR_ENABLED"));
+
+/** Show the tour on every load, ignoring the first-access memory (`VITE_NDMSPC_TOUR_FORCE`). */
+const TOUR_FORCE = boolFromEnv(env("VITE_NDMSPC_TOUR_FORCE"), false);
 
 /** The router base a room link resolves against; empty = the UI's own origin. */
 const ROOM_BASE_URL = env("VITE_NDMSPC_ROOM_URL");
@@ -115,34 +122,39 @@ export default function NdmspcAppSwitch() {
           )}
         </div>
 
-        <div className="fixed bottom-4 left-1/2 z-[9999] -translate-x-1/2">
-          <div
-            role="tablist"
-            aria-label="NDMSPC UI version"
-            className="flex items-center gap-0.5 rounded-full border border-border/60 bg-background/80 p-0.5 shadow-lg backdrop-blur-md"
-          >
-            {VARIANTS.map(({ key, label }) => {
-              const isActive = variant === key;
-              return (
-                <button
-                  key={key}
-                  type="button"
-                  role="tab"
-                  aria-selected={isActive}
-                  onClick={() => setVariant(key)}
-                  className={cn(
-                    "rounded-full px-3 py-1 text-xs font-medium transition-colors",
-                    isActive
-                      ? "bg-primary text-primary-foreground shadow-sm"
-                      : "text-muted-foreground hover:text-foreground",
-                  )}
-                >
-                  {label}
-                </button>
-              );
-            })}
+        {/* One tab is not a choice, so the bar is not offered: a build that serves a single view shows
+            that view and nothing to switch to. */}
+        {VARIANTS.length > 1 ? (
+          <div className="fixed bottom-4 left-1/2 z-[9999] -translate-x-1/2">
+            <div
+              role="tablist"
+              aria-label="NDMSPC UI version"
+              data-tour="nav-tabs"
+              className="flex items-center gap-0.5 rounded-full border border-border/60 bg-background/80 p-0.5 shadow-lg backdrop-blur-md"
+            >
+              {VARIANTS.map(({ key, label }) => {
+                const isActive = variant === key;
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    role="tab"
+                    aria-selected={isActive}
+                    onClick={() => setVariant(key)}
+                    className={cn(
+                      "rounded-full px-3 py-1 text-xs font-medium transition-colors",
+                      isActive
+                        ? "bg-primary text-primary-foreground shadow-sm"
+                        : "text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
           </div>
-        </div>
+        ) : null}
       </NdmspcRoomLink>
 
       {/* App-wide startup overlay; any boot work can drive it via the library's
@@ -156,6 +168,23 @@ export default function NdmspcAppSwitch() {
           stands down while it is there (the overlay counts them; see NdmspcActivityOverlay). */}
       <NdmspcActivityOverlay delayMs={ACTIVITY_DELAY_MS} />
       <NdmspcNotifications />
+
+      {/* The in-app tutorial: a first-access guided tour and the Help panel (its trigger is in the
+          corner). Mounted once here, beside the other app-wide overlays. It is offered on the rooms
+          view and the single-room view — the latter so a room's tool tours are reachable without the
+          rooms list — while the first-access workflow tour only auto-opens on the rooms view. */}
+      <NdmspcTour
+        enabled={TOUR_ENABLED}
+        force={TOUR_FORCE}
+        showOn={["rooms", "room"]}
+        autoShowOn={["rooms"]}
+        availableViews={VARIANTS.map((tab) => tab.key)}
+        view={variant}
+        onNavigate={(key) => {
+          const target = VARIANTS.find((tab) => tab.key === key);
+          if (target !== undefined) setVariant(target.key);
+        }}
+      />
     </>
   );
 }

@@ -112,6 +112,17 @@ export interface StackInput {
    * level below the deepest one is a fresh form again.
    */
   saved?: Record<number, StackDraft>;
+  /**
+   * The action a fresh, not-yet-created level should describe, as a handler key (`browser/open`), when
+   * the caller wants a specific tool's form rather than the first the tools allow. Used by the tutorial:
+   * "open this tool's step". Ignored when the action is not one the tools allow there.
+   */
+  prefer?: string;
+  /**
+   * The values to open a fresh level with, when it describes the `prefer`red action: a tutorial's
+   * declared arguments, merged over the action's own defaults. Ignored without `prefer`.
+   */
+  preferParams?: Record<string, unknown>;
 }
 
 /**
@@ -128,6 +139,8 @@ export function stackOf({
   readOnly,
   showNext = false,
   saved = {},
+  prefer,
+  preferParams,
 }: StackInput): StackElement[] {
   const elements: StackElement[] = [];
   let parent: NdmspcCombinationNode | undefined;
@@ -144,11 +157,20 @@ export function stackOf({
     // Nothing exists here and nothing was saved here: only a fresh form the user asked for keeps going.
     if (picked === undefined && draft === undefined && depth > 0 && !showNext) break;
 
-    // What may be added here: the first action the tools allow, unless this link may only read.
+    // What may be added here: the first action the tools allow, unless this link may only read. A caller
+    // may ask for a specific one (the tutorial's "open this tool's step"), when the tools allow it.
     let allowed: NdmspcMcpTool | undefined;
+    let preferHere = false;
     if (!readOnly) {
-      if (depth === 0) allowed = rootTools(tools)[0];
-      else if (parentAction !== undefined) allowed = childTools(tools, parentAction)[0];
+      const candidates =
+        depth === 0
+          ? rootTools(tools)
+          : parentAction === undefined
+            ? []
+            : childTools(tools, parentAction);
+      const chosen = preferred(candidates, prefer);
+      preferHere = chosen !== undefined;
+      allowed = chosen ?? candidates[0];
     }
 
     const action =
@@ -162,6 +184,8 @@ export function stackOf({
     let values: Record<string, unknown>;
     if (picked !== undefined) values = paramsOf(picked);
     else if (draft !== undefined) values = { ...draft.values };
+    else if (preferHere && preferParams !== undefined)
+      values = { ...defaultArguments(schema), ...preferParams };
     else values = defaultArguments(schema);
 
     elements.push({
@@ -240,6 +264,15 @@ export function carriedDrafts(
 function actionOf(tool: NdmspcMcpTool): string {
   const { group, action } = splitToolName(tool.name);
   return group === "" ? action : `${group}/${action}`;
+}
+
+/** The candidate whose action the caller asked for (`prefer`), when it is among them. */
+function preferred(
+  candidates: NdmspcMcpTool[],
+  prefer: string | undefined,
+): NdmspcMcpTool | undefined {
+  if (prefer === undefined || prefer === "") return undefined;
+  return candidates.find((tool) => actionOf(tool) === prefer);
 }
 
 /** A node as one of a level's options. */

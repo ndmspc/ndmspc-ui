@@ -1,0 +1,332 @@
+/**
+ * NDMSPC UI — the guided tour's spotlight.
+ *
+ * One step on screen at a time: the page is dimmed except for a hole over the
+ * step's target, and a card beside it explains the step and moves it along.
+ *
+ * The tour never blocks the app — the dimming is a **highlight, not a barrier**:
+ * pointer events pass through it, so the user can click and type anywhere (open
+ * a dialog the step asks for, fill it in, create the room) and the tour follows
+ * along. Only the card's own buttons take clicks.
+ *
+ * No tour dependency: the highlight is one rounded element over the target whose
+ * huge shadow dims the rest of the page (a rounded hole), and the card is
+ * positioned from the target's own rectangle, re-measured as the page scrolls or
+ * resizes.
+ */
+import { PartyPopper, X } from "lucide-react";
+import { useEffect, useState, useSyncExternalStore } from "react";
+import type { CSSProperties } from "react";
+import { createPortal } from "react-dom";
+
+import { getTourState, startToolTour, subscribeTour, tourLabelOf } from "../../tour";
+import type { NdmspcTourPlacement, NdmspcTourStep } from "../../tour";
+import { Button } from "../ui/button";
+
+/** How far the hole extends past the target's own edges. */
+const PAD = 6;
+
+/**
+ * The dimmed stage falls behind a modal the tour is showing (a dialog it points into), in front of the
+ * app's floating panels, and *above* the blocking activity dialog (`z-[10000]`) a long operation puts
+ * up — a job running mid-tour must not bury the step that explains it. A select's popup sits above
+ * this (`z-[10010]`), so a dropdown the tour opens is never dimmed.
+ */
+const STAGE_Z = "z-[10005]";
+
+export interface NdmspcTourSpotlightProps {
+  /** The step being shown. */
+  step: NdmspcTourStep;
+  /** Its position in the run (zero-based). */
+  index: number;
+  /** How many steps the run has. */
+  total: number;
+  /** The element to spotlight, or `null` for a centred card. */
+  target: HTMLElement | null;
+  /** Disable Next — a step that needs a choice made first (e.g. the right tool picked). */
+  nextDisabled?: boolean;
+  onNext: () => void;
+  onBack: () => void;
+  onSkip: () => void;
+  onDone: () => void;
+}
+
+export default function NdmspcTourSpotlight({
+  step,
+  index,
+  total,
+  target,
+  nextDisabled = false,
+  onNext,
+  onBack,
+  onSkip,
+  onDone,
+}: NdmspcTourSpotlightProps) {
+  const rect = useElementRect(target);
+  if (typeof document === "undefined") return null;
+  const last = index >= total - 1;
+  // A step the user has to act on: one the card offers no Next for (or whose Next is waiting on a choice
+  // to be made), or one that hands the user an action to run. A pointer marks where to click.
+  const awaitsUser = (step.next ?? true) === false || nextDisabled || step.focus !== undefined;
+
+  return createPortal(
+    <div
+      className={`pointer-events-none fixed inset-0 ${STAGE_Z}`}
+      role="dialog"
+      aria-label={step.title}
+    >
+      {step.celebrate === true ? <Celebration /> : null}
+      {rect === null ? (
+        // A step with nothing to point at: the whole page is dimmed. A celebration is the one that
+        // should not feel like a blackout — the room the user just made is behind it — so it only
+        // takes the edge off, and the glow in `Celebration` carries the mood.
+        <div
+          className={`pointer-events-none absolute inset-0 ${
+            step.celebrate === true ? "bg-black/25" : "bg-black/60"
+          }`}
+        />
+      ) : (
+        <>
+          {/* A single rounded element whose huge shadow is the dimming: the "hole" it leaves is rounded
+              like the outline, so no page shows through at the corners. It blocks nothing. A step the
+              user has to act on is ringed in red, *inside* the hole and painted above the dimming (the
+              shadows are painted in order, first on top), so the mark lands on the element itself and
+              reads through the dimmed page around it. */}
+          <div
+            className="pointer-events-none absolute rounded-lg"
+            style={{
+              left: rect.left - (awaitsUser ? 2 : PAD),
+              top: rect.top - (awaitsUser ? 2 : PAD),
+              width: rect.width + (awaitsUser ? 4 : PAD * 2),
+              height: rect.height + (awaitsUser ? 4 : PAD * 2),
+              boxShadow: awaitsUser
+                ? "inset 0 0 0 3px rgba(239, 68, 68, 0.95), 0 0 0 9999px rgba(0, 0, 0, 0.6)"
+                : "0 0 0 9999px rgba(0, 0, 0, 0.6)",
+            }}
+          />
+        </>
+      )}
+      <Callout
+        step={step}
+        index={index}
+        total={total}
+        rect={rect}
+        last={last}
+        nextDisabled={nextDisabled}
+        onNext={onNext}
+        onBack={onBack}
+        onSkip={onSkip}
+        onDone={onDone}
+      />
+    </div>,
+    document.body,
+  );
+}
+
+/** The celebration step's own party: a burst of pips and a pair of popping poppers. Pure CSS. */
+function Celebration() {
+  const palette = ["bg-primary", "bg-amber-400", "bg-emerald-400", "bg-sky-400", "bg-fuchsia-400"];
+  return (
+    <>
+      {/* A warm glow behind the card, so the moment reads as lit rather than dimmed. */}
+      <div
+        aria-hidden
+        className="pointer-events-none absolute top-1/2 left-1/2 h-[70vmin] w-[70vmin] -translate-x-1/2 -translate-y-1/2 rounded-full bg-primary/15 blur-3xl"
+      />
+      <div aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden">
+        {Array.from({ length: 28 }, (_, i) => (
+          <span
+            key={i}
+            className={`absolute h-2 w-2 rounded-full ${palette[i % palette.length]} animate-ping`}
+            style={{
+              left: `${(i * 41) % 100}%`,
+              top: `${(i * 29) % 100}%`,
+              animationDelay: `${(i % 14) * 0.16}s`,
+              animationDuration: `${1.5 + (i % 5) * 0.3}s`,
+            }}
+          />
+        ))}
+      </div>
+      <PartyPopper
+        aria-hidden
+        className="absolute top-[16%] left-[18%] h-10 w-10 animate-bounce text-amber-400"
+      />
+      <PartyPopper
+        aria-hidden
+        className="absolute top-[22%] right-[16%] h-8 w-8 animate-bounce text-fuchsia-400"
+        style={{ animationDelay: "0.2s" }}
+      />
+    </>
+  );
+}
+
+/** The tool tours the room offers: one button per tool, which starts that tool's own tour. */
+function TourTools() {
+  const tools = useSyncExternalStore(subscribeTour, getTourState).context.tools;
+  const withTours = tools.filter((tool) => (tool.tutorial?.steps.length ?? 0) > 0);
+  if (withTours.length === 0) return null;
+  return (
+    <div className="mt-3">
+      <p className="text-[10px] tracking-wide text-muted-foreground uppercase">Guided tours</p>
+      <p className="mt-0.5 text-[11px] leading-4 text-muted-foreground">
+        Feel free to start any of these — each one walks you through running its tool. They are also
+        behind the ? next to the session, inside the room, whenever you want them again.
+      </p>
+      <div className="mt-2 flex flex-wrap gap-1.5">
+        {withTours.map((tool) => (
+          <Button
+            key={tool.name}
+            type="button"
+            size="sm"
+            variant="secondary"
+            onClick={() => startToolTour(tool.name)}
+          >
+            {tourLabelOf(tool)}
+          </Button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** The step's card: heading, one paragraph, and how to move on. */
+function Callout({
+  step,
+  index,
+  total,
+  rect,
+  last,
+  nextDisabled,
+  onNext,
+  onBack,
+  onSkip,
+  onDone,
+}: {
+  step: NdmspcTourStep;
+  index: number;
+  total: number;
+  rect: DOMRect | null;
+  last: boolean;
+  nextDisabled: boolean;
+  onNext: () => void;
+  onBack: () => void;
+  onSkip: () => void;
+  onDone: () => void;
+}) {
+  return (
+    <div
+      className={`pointer-events-auto fixed rounded-xl bg-popover p-4 text-sm text-popover-foreground shadow-2xl ring-1 ${
+        step.celebrate === true ? "ring-2 ring-primary/40" : "ring-foreground/10"
+      }`}
+      style={calloutStyle(rect, step.placement)}
+    >
+      <div className="flex items-start justify-between gap-3">
+        <h2 className={`font-semibold ${step.celebrate === true ? "text-base" : "text-sm"}`}>
+          {step.title}
+        </h2>
+        <button
+          type="button"
+          onClick={onSkip}
+          aria-label="Skip the tour"
+          className="-mt-1 -mr-1 rounded p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+        >
+          <X className="h-3.5 w-3.5" />
+        </button>
+      </div>
+      <p className="mt-1 text-[12px] leading-5 break-words text-muted-foreground">{step.body}</p>
+      {step.celebrate === true ? <TourTools /> : null}
+      <div className="mt-3 flex items-center gap-2">
+        <span className="text-[10px] tracking-wide text-muted-foreground uppercase tabular-nums">
+          {index + 1} / {total}
+        </span>
+        <div className="ml-auto flex items-center gap-1.5">
+          {index > 0 ? (
+            <Button type="button" variant="ghost" size="sm" onClick={onBack}>
+              Back
+            </Button>
+          ) : null}
+          {step.next === false ? null : last ? (
+            <Button type="button" size="sm" onClick={onDone}>
+              Done
+            </Button>
+          ) : (
+            <Button type="button" size="sm" disabled={nextDisabled} onClick={onNext}>
+              Next
+            </Button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** Where the card sits: beside the target, or centred when there is none. */
+function calloutStyle(rect: DOMRect | null, placement?: NdmspcTourPlacement): CSSProperties {
+  if (rect === null) {
+    return {
+      left: "50%",
+      top: "50%",
+      transform: "translate(-50%, -50%)",
+      width: "min(360px, calc(100vw - 16px))",
+      maxHeight: "calc(100vh - 16px)",
+      overflowY: "auto",
+    };
+  }
+  const width = window.innerWidth;
+  const height = window.innerHeight;
+  const margin = 12;
+  const box = Math.min(360, width - 16);
+  const left = Math.max(8, Math.min(rect.left + rect.width / 2 - box / 2, width - box - 8));
+  const below = height - rect.bottom - margin - 8;
+  const above = rect.top - margin - 8;
+  // Which side to sit on: what the step asked for, else the roomier one. Then the card is capped to
+  // that space (with a floor, so it scrolls rather than disappearing) — never off the screen.
+  let top = placement === "top" ? true : placement === "bottom" ? false : below < above;
+  if ((top ? above : below) < 140 && (top ? below : above) > (top ? above : below)) top = !top;
+  const room = Math.max(120, Math.min(top ? above : below, height - 24));
+  return top
+    ? { left, bottom: height - rect.top + margin, width: box, maxHeight: room, overflowY: "auto" }
+    : { left, top: rect.bottom + margin, width: box, maxHeight: room, overflowY: "auto" };
+}
+
+/** The target's live rectangle, kept current while the page scrolls or resizes. */
+function useElementRect(element: HTMLElement | null): DOMRect | null {
+  const [rect, setRect] = useState<DOMRect | null>(null);
+
+  useEffect(() => {
+    // Nothing to measure (no target, or one that has unmounted): drop the reading. A detached element
+    // reports an all-zero rectangle, which would otherwise place the card and the hole at the top-left.
+    if (element === null || !element.isConnected) {
+      const clear = () => setRect(null);
+      clear();
+      return;
+    }
+    let frame = 0;
+    const measure = () => {
+      if (!element.isConnected) {
+        setRect(null);
+        return;
+      }
+      const next = element.getBoundingClientRect();
+      setRect(next.width === 0 && next.height === 0 ? null : next);
+    };
+    const update = () => {
+      window.cancelAnimationFrame(frame);
+      frame = window.requestAnimationFrame(measure);
+    };
+    element.scrollIntoView({ block: "center", inline: "nearest" });
+    update();
+    window.addEventListener("resize", update);
+    window.addEventListener("scroll", update, true);
+    const observer = new ResizeObserver(update);
+    observer.observe(element);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      window.removeEventListener("resize", update);
+      window.removeEventListener("scroll", update, true);
+      observer.disconnect();
+    };
+  }, [element]);
+
+  return rect;
+}

@@ -87,6 +87,12 @@ export interface NdmspcCombinationEditorProps {
   onRunClose?: () => void;
   /** Called with the path to select — a picked configuration, a created step, or a parent after a delete. */
   onSelect: (path: string[]) => void;
+  /** The action a fresh level should describe (a tour's "open this tool's step"); "" when none. */
+  prefer?: string;
+  /** Whether a tour is opening a step: reveal the next form even before its **+** is pressed. */
+  focus?: boolean;
+  /** The values a tour opens the preferred step's form with (else the room's live defaults). */
+  preferParams?: Record<string, unknown>;
   className?: string;
 }
 
@@ -108,6 +114,9 @@ export default function NdmspcCombinationEditor({
   runOpen,
   onRunClose,
   onSelect,
+  prefer = "",
+  focus = false,
+  preferParams,
   className,
 }: NdmspcCombinationEditorProps) {
   const blocked = blockReason(readOnly, tools, toolsLoading, toolsError, toolsHint);
@@ -118,7 +127,17 @@ export default function NdmspcCombinationEditor({
   const [saved, setSaved] = useState<Record<number, StackDraft>>({});
   /** Whether the branch is showing the next action's form, revealed by a step's **+**. */
   const [adding, setAdding] = useState(false);
-  const elements = stackOf({ roots, path, tools, workspace, readOnly, showNext: adding, saved });
+  const elements = stackOf({
+    roots,
+    path,
+    tools,
+    workspace,
+    readOnly,
+    showNext: adding || focus,
+    saved,
+    ...(prefer === "" ? {} : { prefer }),
+    ...(preferParams === undefined ? {} : { preferParams }),
+  });
   // The element being worked on: the first one that describes a step that does not exist yet, else the
   // deepest. It is the one that starts open, so the stack reads as a summary with the live step in
   // front. Which elements are open is the pane's business rather than each element's, since collapsing
@@ -149,9 +168,13 @@ export default function NdmspcCombinationEditor({
   /** What is shown open: Auto's rule, or what was opened by hand. */
   const shown = auto ? new Set([current]) : open;
 
-  /** Opening anything by hand is taking the decision back, so Auto goes off with it — the checkbox
-   *  beside the controls then says who is deciding. */
+  /** Opening anything by hand is taking the decision back, so Auto goes off with it — unless the result
+   *  is exactly what Auto shows (only the step being worked on), in which case it takes over again. */
   const openByHand = (next: Set<number>) => {
+    if (sameOpen(next, new Set([current]))) {
+      setAuto(true);
+      return;
+    }
     setAuto(false);
     setOpen(next);
   };
@@ -316,6 +339,7 @@ export default function NdmspcCombinationEditor({
                   ? {}
                   : { onAdd: () => addNextAt(element.depth) })}
                 onRan={(nodeId) => setRan((previous) => new Set(previous).add(nodeId))}
+                anchor={element.nodeId === "" && element.draft !== true}
               />
             ))}
             {blocked.text !== "" ? <Notice {...blocked} /> : null}
@@ -358,6 +382,7 @@ function NdmspcElement({
   onAdvanced,
   onAdd,
   onRan,
+  anchor = false,
 }: {
   session: NdmspcRoomSession;
   element: StackElement;
@@ -379,6 +404,8 @@ function NdmspcElement({
   onAdd?: () => void;
   /** Called with the node id a run produced, once it succeeded. */
   onRan: (nodeId: string) => void;
+  /** Whether this element describes a step not created yet: the tutorial anchors Save & Run here. */
+  anchor?: boolean;
 }) {
   const [values, setValues] = useState<Record<string, unknown>>(() => element.values);
   const [confirming, setConfirming] = useState(false);
@@ -449,9 +476,16 @@ function NdmspcElement({
     // inspector's accordion did — a stack of steps rather than a row of boxes.
     <div>
       <div className="flex items-center gap-1.5">
-        <span className="shrink-0 text-[11px] font-bold tracking-tight text-muted-foreground uppercase">
+        {/* The step's own name opens and closes it, as the chevron at the row's end does. */}
+        <button
+          type="button"
+          onClick={onToggle}
+          title={open ? "Collapse" : "Expand"}
+          aria-expanded={open}
+          className="shrink-0 rounded text-[11px] font-bold tracking-tight text-muted-foreground uppercase transition-colors hover:text-foreground"
+        >
           {short}
-        </span>
+        </button>
         {element.draft === true ? (
           <span
             className="shrink-0 rounded-full bg-amber-500/10 px-1.5 py-0.5 text-[9px] tracking-wide text-amber-600 uppercase"
@@ -469,13 +503,13 @@ function NdmspcElement({
             className="min-w-0 flex-1 truncate text-[11px] text-muted-foreground"
             title={element.action}
           >
-            {picked === undefined ? "not created yet" : picked.label}
+            {picked === undefined ? "Step: not created yet" : `Step: ${picked.label}`}
           </span>
         ) : (
           <Select
             items={{
               ...(readOnly ? {} : { [NEW_STEP]: "New step" }),
-              ...Object.fromEntries(element.options.map((one) => [one.id, one.label])),
+              ...Object.fromEntries(element.options.map((one) => [one.id, `Step: ${one.label}`])),
             }}
             value={element.nodeId === "" ? NEW_STEP : element.nodeId}
             onValueChange={(next: string | null) => {
@@ -485,7 +519,10 @@ function NdmspcElement({
             }}
           >
             <SelectTrigger className="h-6 min-w-0 flex-1 rounded-sm border-none bg-muted/30 px-2 text-[10px]">
-              <SelectValue />
+              {/* Say it is a step, not the step's own attribute (the filename an `open` takes, say). */}
+              <SelectValue>
+                {element.nodeId === "" ? "New step" : `Step: ${picked?.label ?? element.nodeId}`}
+              </SelectValue>
             </SelectTrigger>
             <SelectContent>
               {readOnly ? null : (
@@ -494,7 +531,12 @@ function NdmspcElement({
                 </SelectItem>
               )}
               {element.options.map((one) => (
-                <SelectItem key={one.id} value={one.id} label={one.label} className="text-[10px]">
+                <SelectItem
+                  key={one.id}
+                  value={one.id}
+                  label={`Step: ${one.label}`}
+                  className="text-[10px]"
+                >
                   {one.label}
                   <span className="ml-1 font-mono text-muted-foreground">{one.id}</span>
                 </SelectItem>
@@ -569,7 +611,10 @@ function NdmspcElement({
       {/* The settings sit behind a faint left rule, indented — the legacy inspector's
           `pl-3 border-l ml-1 border-primary/10`, which is what makes a stack read as nested steps. */}
       {open ? (
-        <div className="ml-1 space-y-3 border-l border-primary/10 pb-2 pl-3">
+        <div
+          className="ml-1 space-y-3 border-l border-primary/10 pb-2 pl-3"
+          {...(anchor ? { "data-tour": "step-form" } : {})}
+        >
           {element.schema === undefined ? null : (
             <SchemaFields
               schema={element.schema}
@@ -597,6 +642,7 @@ function NdmspcElement({
                 disabled={busy || element.tool === undefined}
                 onClick={commit}
                 title={`Save and run ${element.action}`}
+                {...(anchor ? { "data-tour": "save-run" } : {})}
               >
                 {busy ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -629,6 +675,13 @@ function NdmspcElement({
  */
 function defaultsKey(schema: Record<string, unknown> | undefined): string {
   return JSON.stringify(defaultArguments(schema));
+}
+
+/** Whether two open-step sets hold the same levels. */
+function sameOpen(a: ReadonlySet<number>, b: ReadonlySet<number>): boolean {
+  if (a.size !== b.size) return false;
+  for (const depth of a) if (!b.has(depth)) return false;
+  return true;
 }
 
 /** The saved steps that are still ahead of `depth`: changing a level discards the ones saved under it. */

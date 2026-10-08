@@ -5,4 +5,9 @@
  * one. Framework-agnostic.
  */
 export { NdmspcMcpClient, NdmspcMcpError } from "./NdmspcMcpClient";
-export type { NdmspcMcpClientOptions, NdmspcMcpTool, NdmspcMcpToolResult } from "./types";
+export type {
+  NdmspcMcpClientOptions,
+  NdmspcMcpTool,
+  NdmspcMcpToolResult,
+  NdmspcTutorialStep,
+} from "./types";

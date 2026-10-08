@@ -26,6 +26,8 @@ export interface NdmspcGroupToolsProps extends NdmspcToolsBaseProps {
   onGroupChange?: (name: string) => void;
   /** Tool selected on first render, by full name (e.g. `ngnt_open`). */
   defaultTool?: string;
+  /** Called with a tool's full name when the user picks one (to start its guided tour, say). */
+  onSelectTool?: (name: string) => void;
 }
 
 export default function NdmspcGroupTools({
@@ -46,6 +48,7 @@ export default function NdmspcGroupTools({
   group,
   onGroupChange,
   defaultTool,
+  onSelectTool,
   className,
 }: NdmspcGroupToolsProps) {
   return (
@@ -72,6 +75,7 @@ export default function NdmspcGroupTools({
           group={group}
           onGroupChange={onGroupChange}
           defaultTool={defaultTool}
+          onSelectTool={onSelectTool}
           className={className}
         />
       )}

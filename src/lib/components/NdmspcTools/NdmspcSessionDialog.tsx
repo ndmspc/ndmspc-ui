@@ -64,7 +64,7 @@ export default function NdmspcSessionDialog({
         if (!next) onClose();
       }}
     >
-      <DialogContent>
+      <DialogContent data-tour="session-dialog">
         <DialogHeader>
           <DialogTitle>{mode === "new" ? `New ${group} session` : "Edit session"}</DialogTitle>
           <DialogDescription>
@@ -84,7 +84,7 @@ export default function NdmspcSessionDialog({
             onKeyDown={(event) => {
               if (event.key === "Enter") submit();
             }}
-            placeholder={mode === "new" ? `${group} 2` : "Session name"}
+            placeholder="Session name"
           />
           {/* The id it is identified by, next to the name people use: which session this is, said in a
               way that does not depend on what it happens to be called. */}

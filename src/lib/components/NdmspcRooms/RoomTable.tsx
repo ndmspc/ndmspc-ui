@@ -174,7 +174,12 @@ function RoomRow({
           {room.owner ? room.owner : "-"}
         </span>
       ) : null}
-      <RoomState room={room} now={now} justUsed={justUsed} />
+      <RoomState
+        room={room}
+        now={now}
+        justUsed={justUsed}
+        tour={selected ? "rooms-state" : undefined}
+      />
       <span
         className={cn(
           "tabular-nums",
@@ -243,10 +248,13 @@ function RoomState({
   room,
   now,
   justUsed = false,
+  tour,
 }: {
   room: NdmspcRoomInfo;
   now: number;
   justUsed?: boolean;
+  /** `data-tour` anchor for the tutorial, set on the selected row's cell so a step can point at it. */
+  tour?: string;
 }) {
   const state = roomState(room);
   // The death last acknowledged for this room, read through the store so the marker clears when it is
@@ -262,7 +270,10 @@ function RoomState({
     ? "You were just in this room; the cluster has not reported its pod yet"
     : state.hint;
   return (
-    <span className="inline-flex items-center gap-1">
+    <span
+      className="inline-flex items-center gap-1"
+      {...(tour === undefined ? {} : { "data-tour": tour })}
+    >
       <span
         className={cn("inline-flex items-center gap-1", stateClass(state.tone))}
         title={hint === "" ? undefined : hint}

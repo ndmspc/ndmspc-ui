@@ -100,6 +100,7 @@ export default function NdmspcTree({
         return (
           <div
             key={node.id}
+            data-tour={`tree-node:${node.id}`}
             className="flex items-center gap-0.5"
             style={{ paddingLeft: depth * 12 }}
           >
@@ -110,6 +111,7 @@ export default function NdmspcTree({
                 onClick={() => toggle(node)}
                 aria-expanded={isOpen}
                 aria-label={isOpen ? "Collapse" : "Expand"}
+                data-tour={`tree-expand:${node.id}`}
                 className="shrink-0 rounded p-0.5 text-muted-foreground transition-colors hover:text-foreground disabled:opacity-50"
               >
                 {isOpen ? (

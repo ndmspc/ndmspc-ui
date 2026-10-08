@@ -10,13 +10,14 @@
  * Works inside `NdmspcAuthProvider` (the bearer token is attached automatically)
  * or standalone against an anonymous router.
  */
-import { Download, Loader2, Plus, Server, ShieldCheck, Upload } from "lucide-react";
+import { Download, HelpCircle, Loader2, Plus, Server, ShieldCheck, Upload } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useDefaultLayout } from "react-resizable-panels";
 import type { LayoutStorage } from "react-resizable-panels";
 
 import { useNdmspcRooms } from "../../react/useNdmspcRooms";
 import { useOptionalNdmspcAuth } from "../../react/useOptionalNdmspcAuth";
+import { startRoomsTour } from "../../tour";
 import type {
   NdmspcRoomBackup,
   NdmspcRoomConfig,
@@ -419,7 +420,7 @@ export default function NdmspcRooms({
           </h1>
           {/* The panel hangs off the status button itself: what the view is talking to is explained
               where it says whether it is talking to anything. */}
-          <div className="relative">
+          <div className="relative" data-tour="rooms-connection">
             <ConnectionDot
               connected={rooms.connected}
               expanded={showRouter}
@@ -436,28 +437,17 @@ export default function NdmspcRooms({
               />
             ) : null}
           </div>
-          {/* There is no refresh button: the router pushes the list to this view over its websocket,
-              so what is worth showing here is which of the two is keeping it up to date - the pushed
-              list, or the polling that stands in while the socket is down. */}
-          <span
-            className={cn(
-              "inline-flex items-center gap-1 text-[11px]",
-              rooms.watching ? "text-emerald-600" : "text-muted-foreground",
-            )}
-            title={
-              rooms.watching
-                ? "The router pushes the room list over the websocket; there is nothing to refresh"
-                : "The websocket is down: the list is polled until it is back"
-            }
-          >
+          {/* The pushed list needs no badge to say so, and the button that opens the router panel
+              already says whether the view is talking to anything. What is worth saying, when it
+              applies, is that the socket is down and the list is falling back to polling. */}
+          {rooms.watching ? null : (
             <span
-              className={cn(
-                "h-1.5 w-1.5 rounded-full",
-                rooms.watching ? "bg-emerald-500" : "bg-muted-foreground/50",
-              )}
-            />
-            {rooms.watching ? "live" : rooms.connected ? "polling" : "offline"}
-          </span>
+              className="text-[11px] text-muted-foreground"
+              title="The websocket is down: the list is polled until it is back"
+            >
+              {rooms.connected ? "polling" : "offline"}
+            </span>
+          )}
           <span className="text-[11px] text-muted-foreground">{count} room(s)</span>
           {admin ? <AdminBadge owner={owner} /> : null}
           {owner !== "" && !admin ? (
@@ -467,9 +457,13 @@ export default function NdmspcRooms({
               yours: {owner}
             </span>
           ) : null}
-          {rooms.ttl > 0 ? (
-            <span className="text-[11px] text-muted-foreground">idle TTL {rooms.ttl}s</span>
-          ) : null}
+          {/* The rooms tour, on the bar of the view it teaches: creating a room and entering it. A
+              room's own tools have their own tours, listed in its Inspector. */}
+          <ToolbarButton
+            icon={<HelpCircle className="h-3.5 w-3.5" />}
+            label="Start the tour"
+            onClick={startRoomsTour}
+          />
           {rooms.busy ? (
             <span className="inline-flex items-center gap-1 text-[11px] text-amber-600">
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -488,6 +482,7 @@ export default function NdmspcRooms({
               icon={<Plus className="h-3.5 w-3.5" />}
               label="Create"
               disabled={rooms.busy}
+              tour="rooms-create"
               onClick={openCreate}
             />
             <ToolbarButton
@@ -690,11 +685,14 @@ function ToolbarButton({
   icon,
   label,
   disabled = false,
+  tour,
   onClick,
 }: {
   icon: ReactNode;
   label: string;
   disabled?: boolean;
+  /** `data-tour` anchor, so the tutorial can point at this control. */
+  tour?: string;
   onClick: () => void;
 }) {
   return (
@@ -706,6 +704,7 @@ function ToolbarButton({
       disabled={disabled}
       title={label}
       aria-label={label}
+      {...(tour === undefined ? {} : { "data-tour": tour })}
     >
       {icon}
       <span className="hidden sm:inline">{label}</span>

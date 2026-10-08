@@ -40,10 +40,19 @@ import {
   Trash2,
   Upload,
 } from "lucide-react";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import { toolNameOf } from "../../explorer/actions";
-import { messageOf } from "../../tools";
+import { groupTools, messageOf } from "../../tools";
+import {
+  clearTourContext,
+  countDraw,
+  getTourState,
+  openHelp,
+  setTourContext,
+  startToolTour,
+  subscribeTour,
+} from "../../tour";
 import { useNdmspcRoom } from "../../react/useNdmspcRoom";
 import { useOptionalNdmspcAuth } from "../../react/useOptionalNdmspcAuth";
 import { roomIdOf, roomRouterBaseOf } from "../../room";
@@ -325,6 +334,25 @@ export default function NdmspcRoom({
   const ownerEmail =
     auth?.profile?.email !== undefined && auth.profile.email !== owner ? auth.profile.email : "";
 
+  // Count the drawings the room sends (the generic `pad` envelope), so a tour step that named an object
+  // can move on to the pads the moment it is drawn rather than waiting for the user to press Next.
+  const drawHandler = useMemo<NdmspcMessageHandler>(
+    () => ({
+      name: "tour-count-draws",
+      observe: true,
+      match: (frame) => {
+        const payload: unknown = frame.payload;
+        return typeof payload === "object" && payload !== null && "pad" in payload;
+      },
+      handle: () => countDraw(),
+    }),
+    [],
+  );
+  const sessionHandlers = useMemo(
+    () => [...(handlers ?? []), drawHandler],
+    [handlers, drawHandler],
+  );
+
   const room$ = useNdmspcRoom({
     apiUrl: activeUrl,
     autoConnect: wantConnected,
@@ -335,7 +363,7 @@ export default function NdmspcRoom({
     token,
     bearerToken,
     getAuthHeaders: authHeaders,
-    handlers,
+    handlers: sessionHandlers,
   });
 
   const { connected, messages } = room$;
@@ -376,6 +404,46 @@ export default function NdmspcRoom({
     // so the same file in two sessions stays two.
     void room$.invoke("session", { method: "PATCH", new: true, group, name }).catch(() => {});
   };
+
+  // Publish what the tutorial needs to know about the open room: whether it is open, which one it is,
+  // the group in front of it, the tools it advertises, its live form defaults and the combination it
+  // has built. The Help panel reads this to build its tool reference, and a hands-on tour runs against
+  // it. Cleared when the room goes away.
+  const tourConnected = room$.connected;
+  const tourTools = room$.tools;
+  // The group the pane is showing: the room's own, or the first group the tools offer (the pane falls
+  // back to the first) — so a tour asking for a group the room already shows counts as satisfied.
+  const tourGroup = group !== "" ? group : (groupTools(tourTools)[0]?.name ?? "");
+  const tourWorkspaces = room$.workspaces;
+  const tourCombinations = room$.combinations;
+  const tourSession = room$.activeSession;
+  // A stable value (not a fresh array each render) so publishing it does not re-run the effect.
+  const tourSessionGroups = room$.sessions.map((one) => one.group).join(",");
+  useEffect(() => {
+    setTourContext({
+      connected: tourConnected,
+      roomId,
+      group: tourGroup,
+      tools: tourTools,
+      workspaces: tourWorkspaces,
+      combinations: tourCombinations,
+      session: tourSession,
+      sessionGroups: tourSessionGroups === "" ? [] : tourSessionGroups.split(","),
+    });
+  }, [
+    tourConnected,
+    roomId,
+    tourGroup,
+    tourTools,
+    tourWorkspaces,
+    tourCombinations,
+    tourSession,
+    tourSessionGroups,
+  ]);
+  useEffect(() => () => clearTourContext(), []);
+
+  // A tool tour asks the Explorer to open a tool's step; that request travels to the pane below.
+  const tourState = useSyncExternalStore(subscribeTour, getTourState, getTourState);
 
   // A live connection, or one being established: the toolbar shows `Disconnect`
   // and the URL field is locked, so it can only be changed once disconnected.
@@ -706,12 +774,19 @@ export default function NdmspcRoom({
               size="sm"
               onClick={disconnect}
               title="Disconnect"
+              data-tour="room-connect"
             >
               <Unplug className="h-3.5 w-3.5" />
               Disconnect
             </Button>
           ) : (
-            <Button type="button" size="sm" onClick={applyUrl} title="Connect">
+            <Button
+              type="button"
+              size="sm"
+              onClick={applyUrl}
+              title="Connect"
+              data-tour="room-connect"
+            >
               <Plug className="h-3.5 w-3.5" />
               Connect
             </Button>
@@ -1122,6 +1197,9 @@ export default function NdmspcRoom({
           session={room$.session}
           toolsView={toolsView}
           readOnly={readOnly}
+          onToolTour={startToolTour}
+          onHelp={openHelp}
+          focus={tourState.focus}
           {...(group === "" ? {} : { group })}
           onGroupChange={changeGroup}
           onSessionChange={changeSession}

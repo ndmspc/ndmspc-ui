@@ -10,13 +10,15 @@
  * while the tools panel is mounted on demand (it fetches its list when it appears).
  */
 import type { ReactNode } from "react";
-import { useEffect, useRef, useSyncExternalStore, useState } from "react";
+import { useEffect, useMemo, useSyncExternalStore, useState } from "react";
 
-import { ListChecks, Maximize2, Minimize2, Pencil, Trash2 } from "lucide-react";
+import { HelpCircle, ListChecks, Maximize2, Minimize2, Pencil, Trash2 } from "lucide-react";
 
 import type { NdmspcRoomSession } from "../../room/NdmspcRoomSession";
 import type { NdmspcToolsView } from "../../tools";
 import { groupTools } from "../../tools";
+import { actionOfTool, pathOfAction } from "../../tour";
+import type { NdmspcTourFocus } from "../../tour";
 import { cn } from "../../utils";
 import NdmspcExplorer from "../NdmspcExplorer";
 import CpuChip from "../NdmspcRoom/CpuChip";
@@ -57,6 +59,15 @@ export interface NdmspcRoomPaneProps {
   explorerLabel?: string;
   /** Opens the room's server info; the memory chip uses it to explain a reading that is not ok. */
   onOpenInfo?: () => void;
+  /** Called with a tool's full name when the user picks one, to start its guided tour. */
+  onToolTour?: (tool: string) => void;
+  /**
+   * Opens Help (the room walkthrough and the tool reference) — offered as a `?` beside the group, so
+   * what the room is looking at is where what it is looking at is explained.
+   */
+  onHelp?: () => void;
+  /** A step a tour asks the pane to open (its action and arguments), or null. */
+  focus?: NdmspcTourFocus | null;
   className?: string;
 }
 
@@ -76,12 +87,29 @@ export default function NdmspcRoomPane({
   toolsLabel = "Tools",
   explorerLabel = "Explorer",
   onOpenInfo,
+  onToolTour,
+  onHelp,
+  focus = null,
   className,
 }: NdmspcRoomPaneProps) {
-  const [view, setView] = useState<"tools" | "explorer">("explorer");
+  const [viewState, setView] = useState<"tools" | "explorer">("explorer");
   // The group is the room's (see `NdmspcRoom`); which groups exist is read from the session's tools, so
   // the choice can sit beside the view choice rather than inside one of the views.
   const state = useSyncExternalStore(session.subscribe, session.getState, session.getState);
+  // A tour asks the Explorer to open a step: the editor is told which action to describe and which node
+  // to attach it under (the action's prerequisite, when the room already has one).
+  const focusSpec = useMemo(() => {
+    if (focus === null || focus.action === "") return null;
+    const tool = state.tools.find((candidate) => actionOfTool(candidate) === focus.action);
+    const prereq = (tool?.dependsOn ?? [])[0];
+    return {
+      action: focus.action,
+      path: prereq === undefined ? [] : pathOfAction(state.combinations, prereq),
+      ...(focus.params === undefined ? {} : { params: focus.params }),
+    };
+  }, [focus, state.tools, state.combinations]);
+  // While a tour opens a step, the Explorer is the view — a step is configured and run there.
+  const view = focusSpec === null ? viewState : "explorer";
   const groups = groupTools(state.tools);
   // The group is the room's own choice; until one is made the first group is shown, so the picker and
   // the view always name the same thing and neither moves on its own.
@@ -125,21 +153,8 @@ export default function NdmspcRoomPane({
     return () => window.removeEventListener("keydown", onKey);
   }, [fullscreen]);
 
-  // A group is shown on the room's own session when it has one, and is only given a new one when it has
-  // none: a room left with "browser 1" is rejoined on it, not shadowed by a "browser 2". The room's list
-  // arrives in the join frame, so the decision waits for `sessionsKnown` — `sessions` is empty both
-  // before the room has said and when it holds none, and starting one on the former is what made the
-  // duplicate. Once per group while this view lives; the room keeps the session, so a client that joins
-  // later finds it already there.
-  const started = useRef<Set<string>>(new Set());
-  const ready = state.phase === "ready";
-  const sessionsKnown = state.sessionsKnown;
-  useEffect(() => {
-    if (!ready || !sessionsKnown || selected === "" || sessions.length > 0) return;
-    if (onSessionNew === undefined || started.current.has(selected)) return;
-    started.current.add(selected);
-    onSessionNew(selected, "");
-  }, [ready, sessionsKnown, selected, sessions.length, onSessionNew]);
+  // A group with no session is not given one on its own: the Explorer offers a **Create new session**
+  // button instead, so starting one is the user's (deliberate) act — the point of the session step.
 
   return (
     <div
@@ -153,7 +168,10 @@ export default function NdmspcRoomPane({
     >
       {/* The room's own view choice, as a select for now — where it belongs once the pane has a layout
           of its own is a decision for later. */}
-      <div className="flex shrink-0 items-center gap-2 border-b border-border px-2 py-1">
+      <div
+        className="flex shrink-0 items-center gap-2 border-b border-border px-2 py-1"
+        data-tour="room-view"
+      >
         <span className="text-[10px] tracking-wide text-muted-foreground uppercase">View</span>
         <Select
           items={{ tools: toolsLabel, explorer: explorerLabel }}
@@ -178,7 +196,7 @@ export default function NdmspcRoomPane({
         {/* Which pipeline the room is looking at, on the same footing as what it is looking at. With a
             single group there is nothing to choose, so the picker stays out of the way. */}
         {groups.length > 1 && onGroupChange !== undefined ? (
-          <>
+          <span className="inline-flex items-center gap-2" data-tour="room-group">
             <span className="text-[10px] tracking-wide text-muted-foreground uppercase">Group</span>
             <Select
               items={Object.fromEntries(groups.map((one) => [one.name, one.label]))}
@@ -203,22 +221,47 @@ export default function NdmspcRoomPane({
                 ))}
               </SelectContent>
             </Select>
-          </>
+          </span>
         ) : null}
-
         {/* Which session of that group the room is on: several can be live at once (several browsers,
             several analyses) and the room shares one, so this is told to the server and every client
             follows it. Always on the bar — with a single session there is nothing to choose, but the
             name is what says which session is in front of you. */}
         {onSessionChange !== undefined && selected !== "" ? (
-          <>
+          <span className="inline-flex items-center gap-2" data-tour="room-session">
             <span className="text-[10px] tracking-wide text-muted-foreground uppercase">
               Session
             </span>
-            {/* Nothing to pick yet: the session is being started for the room, and this is the name it
-                carries - the room names it, nobody has to. */}
+            {/* Help, right beside the session: it answers for the group and session in front of the
+                user — the tours those tools declare. */}
+            {onHelp === undefined ? null : (
+              <button
+                type="button"
+                onClick={onHelp}
+                title="Help — the tours this group's tools offer"
+                aria-label="Help"
+                className="rounded p-0.5 text-muted-foreground transition-colors hover:text-foreground"
+              >
+                <HelpCircle className="h-3.5 w-3.5" />
+              </button>
+            )}
+            {/* No session yet: the pane says so, and one is made from the Explorer's Create button. */}
             {sessions.length === 0 ? (
-              <span className="px-2 text-[10px] text-muted-foreground">{nextName}</span>
+              <span className="flex items-center gap-2">
+                <span className="px-2 text-[10px] text-muted-foreground">no session</span>
+                {onSessionNew === undefined ? null : (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => setNaming("new")}
+                    title={`Start a ${selected} session`}
+                    className="h-7 rounded-sm px-2 text-[10px]"
+                    data-tour="room-session-new"
+                  >
+                    + New
+                  </Button>
+                )}
+              </span>
             ) : (
               <>
                 <Select
@@ -305,7 +348,7 @@ export default function NdmspcRoomPane({
                 ) : null}
               </>
             )}
-          </>
+          </span>
         ) : null}
 
         {/* Another session of the shown group, once it has one: the room makes it, names it and everyone
@@ -318,6 +361,7 @@ export default function NdmspcRoomPane({
             onClick={() => setNaming("new")}
             title={`Start a new ${selected} session`}
             className="h-7 rounded-sm px-2 text-[10px]"
+            data-tour="room-session-new"
           >
             + New
           </Button>
@@ -387,7 +431,8 @@ export default function NdmspcRoomPane({
         <NdmspcSessionDialog
           mode="new"
           group={selected}
-          name={nextName}
+          // No session yet: no name to offer, so the user gives it one (the dialog requires it).
+          name={sessions.length === 0 ? "" : nextName}
           onClose={() => setNaming(null)}
           onSubmit={(name) => onSessionNew(selected, name)}
         />
@@ -400,9 +445,15 @@ export default function NdmspcRoomPane({
           title={toolsLabel}
           {...(group === undefined || group === "" ? {} : { group })}
           {...(onGroupChange === undefined ? {} : { onGroupChange })}
+          {...(onToolTour === undefined ? {} : { onSelectTool: onToolTour })}
         />
       ) : (
-        <NdmspcMcpTools apiUrl={apiUrl} session={session} title={toolsLabel} />
+        <NdmspcMcpTools
+          apiUrl={apiUrl}
+          session={session}
+          title={toolsLabel}
+          {...(onToolTour === undefined ? {} : { onSelectTool: onToolTour })}
+        />
       )}
 
       <div className={view === "explorer" ? "flex min-h-0 flex-1 flex-col" : "hidden"}>
@@ -410,6 +461,11 @@ export default function NdmspcRoomPane({
           session={session}
           title={explorerLabel}
           readOnly={readOnly}
+          focus={focusSpec}
+          {...(onSessionNew === undefined || selected === ""
+            ? {}
+            : { onCreateSession: () => setNaming("new") })}
+          {...(onToolTour === undefined ? {} : { onToolTour })}
           {...(selected === "" ? {} : { group: selected })}
           storageKey={storageKey}
           padsEmpty={padsEmpty}

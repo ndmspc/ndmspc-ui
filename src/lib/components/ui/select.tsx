@@ -40,7 +40,9 @@ function SelectValue({ className, ...props }: SelectPrimitive.Value.Props) {
 function SelectContent({ className, children, ...props }: SelectPrimitive.Popup.Props) {
   return (
     <SelectPrimitive.Portal>
-      <SelectPrimitive.Positioner sideOffset={4} className="z-50 outline-none">
+      {/* Above the app's floating layers *and* the tutorial's stage (z-[10005]), so a select the tour
+          points at stays visible when it is opened. */}
+      <SelectPrimitive.Positioner sideOffset={4} className="z-[10010] outline-none">
         <SelectPrimitive.Popup
           data-slot="select-content"
           className={cn(
