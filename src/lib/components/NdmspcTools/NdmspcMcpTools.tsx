@@ -18,6 +18,8 @@ import type { NdmspcToolsBaseProps } from "./ToolsSource";
 export interface NdmspcMcpToolsProps extends NdmspcToolsBaseProps {
   /** Tool selected on first render, by full name (e.g. `ngnt_open`). */
   defaultTool?: string;
+  /** Called with a tool's full name when the user picks one (to start its guided tour, say). */
+  onSelectTool?: (name: string) => void;
 }
 
 export default function NdmspcMcpTools({
@@ -34,6 +36,7 @@ export default function NdmspcMcpTools({
   title = "Tools",
   showRefresh,
   defaultTool,
+  onSelectTool,
   className,
 }: NdmspcMcpToolsProps) {
   return (
@@ -56,6 +59,7 @@ export default function NdmspcMcpTools({
           title={title}
           showRefresh={showRefresh ?? session === undefined}
           defaultTool={defaultTool}
+          onSelectTool={onSelectTool}
           className={className}
         />
       )}

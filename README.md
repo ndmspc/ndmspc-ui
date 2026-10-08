@@ -255,6 +255,65 @@ Consumers therefore need:
 `@/lib/components/ui`, `css` → `src/lib/index.css`, style `base-nova`), so
 `npx shadcn add <component>` adds Base UI primitives next to the existing ones.
 
+## Tutorial / Help
+
+The library ships an in-app tutorial, `NdmspcTour`, mounted once near the app
+root: a short **guided tour** that spotlights the real controls on a browser's
+first visit, and a **Help panel** (opened from a corner button) that replays the
+tour and carries a reference for **every tool the room offers**.
+
+The tour never blocks the app — the spotlight highlights and explains, and the
+user does the work (opening a dialog, filling it in, creating the room); the tour
+follows along. A step may wait for something the user opens (`await`), move on by
+itself once it appears (`advanceOn`), or run a tool (`run`).
+
+The tool reference is generated from the room's own `tools/list` — its titles,
+descriptions, HTTP methods, argument schemas and declared prerequisites — so a
+tool the UI has never heard of appears in full with no UI change. Nothing about
+any tool is written into the app.
+
+```tsx
+import { NdmspcTour } from "@ndmspc/ndmspc-ui";
+
+// Mount once, beside the boot splash / activity overlay / notifications:
+<NdmspcTour
+  showOn={["rooms"]} // offered only on the rooms view (the workflow it teaches)
+  availableViews={["room", "rooms", "tools"]} // steps of absent views are dropped
+  view={activeView}
+  onNavigate={(key) => setActiveView(key)} // lets a step switch to its own view
+/>;
+```
+
+A step is plain data (`{ id, title, body, target, view, when, run }`): `target` is a
+`data-tour` attribute on the control to spotlight, `view` the service it lives on,
+and `when(context)` gates it (the default steps show the room-list ones while no
+room is open and the in-room ones once one is). The store (`setTourContext`) is how
+a mounted room tells the tour what it advertises — its tools, live form defaults and
+combination — and `setTourRunner` gives the tour a way to invoke a tool.
+
+**Per-tool guided tour.** A tool declares its own tour on the server
+(`_meta["ndmspc.io/tutorial"]`): a **name**, a **description** of what it does, and the
+steps to walk. The Help → Tools reference lists every tool that declares one with a
+**Tour** button, and so does the Inspector when the shown group has no session yet —
+offered by the tour's own name and description rather than by the tool's name, so what
+you pick is what the tour does ("Browse hsimple.root file — Open the hsimple.root sample
+and draw a few of its objects"). The UI walks the steps as declared: it points at
+**Save & Run**
+(or at the object to click, or at the pads) and the user runs each one — nothing is run
+for them, and a step that names an object moves on when the object draws. Nothing about
+any tool is written in the UI — a new tool gets a tour the moment it declares one.
+
+The demo app wires it in `src/app/NdmspcAppSwitch.tsx`. Two environment
+variables (documented in `.env.example`):
+
+- `VITE_NDMSPC_TOUR_ENABLED` — offer the tutorial at all (default on);
+- `VITE_NDMSPC_TOUR_FORCE` — show the guided tour on every load, ignoring the
+  browser's "already seen" memory (for testing).
+
+First-access memory is per browser, under `localStorage`
+`ndmspc:tour:<version>:done`, so bumping the tour's `version` shows it again to
+everyone.
+
 ## Install dependencies
 
 ```bash

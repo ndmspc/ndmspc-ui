@@ -135,7 +135,7 @@ export function CreateRoomDialog({
         if (!next) onClose();
       }}
     >
-      <DialogContent>
+      <DialogContent data-tour="create-room">
         <DialogHeader>
           <DialogTitle>Create a room</DialogTitle>
           <DialogDescription>

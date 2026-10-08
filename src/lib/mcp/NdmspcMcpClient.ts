@@ -10,7 +10,13 @@
  */
 import { beginActivity } from "../activity";
 import { roomMcpUrl } from "../room/url";
-import type { NdmspcMcpClientOptions, NdmspcMcpTool, NdmspcMcpToolResult } from "./types";
+import type {
+  NdmspcMcpClientOptions,
+  NdmspcMcpTool,
+  NdmspcMcpToolResult,
+  NdmspcTutorial,
+  NdmspcTutorialStep,
+} from "./types";
 
 /** MCP protocol version advertised in the `initialize` handshake. */
 const PROTOCOL_VERSION = "2025-06-18";
@@ -201,6 +207,7 @@ function toTool(value: unknown): NdmspcMcpTool {
   const title = asString(tool["title"]);
   const dependsOn = dependsOnOf(tool["_meta"]);
   const runButton = runButtonOf(tool["_meta"]);
+  const tutorial = tutorialOf(tool["_meta"]);
   return {
     name: asString(tool["name"]),
     description: asString(tool["description"]),
@@ -208,7 +215,53 @@ function toTool(value: unknown): NdmspcMcpTool {
     ...(title === "" ? {} : { title }),
     ...(dependsOn.length === 0 ? {} : { dependsOn }),
     ...(runButton ? {} : { runButton: false }),
+    ...(tutorial === undefined ? {} : { tutorial }),
   };
+}
+
+/**
+ * The guided tour a tool declared under `_meta["ndmspc.io/tutorial"]`: what it is called, what it does,
+ * and its steps in order. A tool that declares none (or declares one with no steps) offers no tour.
+ *
+ * A room built before tours were named publishes its steps on their own, with no name or description to
+ * offer them by. That shape is read too, so such a room still offers its tours — listed by the tool's
+ * own name instead, until it runs a build that names them.
+ */
+function tutorialOf(meta: unknown): NdmspcTutorial | undefined {
+  if (!isRecord(meta)) return undefined;
+  const declared = meta["ndmspc.io/tutorial"];
+  const named = isRecord(declared) ? declared : {};
+  const steps = tutorialStepsOf(Array.isArray(declared) ? declared : named["steps"]);
+  if (steps.length === 0) return undefined;
+  return {
+    name: asString(named["name"]),
+    description: asString(named["description"]),
+    steps,
+  };
+}
+
+/** A tour's steps, in order, keeping only the ones that say what to do. */
+function tutorialStepsOf(value: unknown): NdmspcTutorialStep[] {
+  const steps: NdmspcTutorialStep[] = [];
+  for (const raw of asArray(value)) {
+    if (!isRecord(raw)) continue;
+    const action = asString(raw["action"]);
+    const show = asString(raw["show"]);
+    if (action === "" && show === "") continue;
+    const params = raw["params"];
+    const click = asString(raw["click"]);
+    const expand = asString(raw["expand"]);
+    const body = asString(raw["body"]);
+    steps.push({
+      ...(action === "" ? {} : { action }),
+      ...(isRecord(params) ? { params } : {}),
+      ...(click === "" ? {} : { click }),
+      ...(expand === "" ? {} : { expand }),
+      ...(show === "" ? {} : { show }),
+      ...(body === "" ? {} : { body }),
+    });
+  }
+  return steps;
 }
 
 /**

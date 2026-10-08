@@ -139,7 +139,12 @@ export {
 export type { NdmspcMemoryLevel, NdmspcMemoryReading, NdmspcMemoryThresholds } from "./room/memory";
 
 export { NdmspcMcpClient, NdmspcMcpError } from "./mcp";
-export type { NdmspcMcpClientOptions, NdmspcMcpTool, NdmspcMcpToolResult } from "./mcp";
+export type {
+  NdmspcMcpClientOptions,
+  NdmspcMcpTool,
+  NdmspcMcpToolResult,
+  NdmspcTutorialStep,
+} from "./mcp";
 export { useNdmspcRoom } from "./react";
 export type { NdmspcRoomApi, UseNdmspcRoomOptions } from "./react";
 export {
@@ -298,3 +303,48 @@ export type {
 } from "./activity";
 export { ndmspcToasts, notify } from "./notifications";
 export type { NdmspcNotice, NdmspcNoticeLevel } from "./notifications";
+
+// Tutorial: a first-access guided tour of the room workflow, plus a Help panel whose Tools tab is a
+// reference generated from the room's `tools/list` (no tool is written into the UI). Mount
+// `NdmspcTour` once near the app root, beside the boot splash and activity overlay. The steps, the
+// catalogue and the store live in `src/lib/tour`; a step names a view and a `data-tour` anchor, and
+// `onNavigate` switches to the step's view.
+export { NdmspcHelpPanel, NdmspcTour, NdmspcTourTrigger } from "./components/NdmspcTour";
+export type {
+  NdmspcHelpPanelProps,
+  NdmspcTourProps,
+  NdmspcTourTriggerProps,
+} from "./components/NdmspcTour";
+export {
+  actionOfTool,
+  backTour,
+  buildSteps,
+  clearTourContext,
+  closeHelp,
+  countDraw,
+  getTourState,
+  groupOfTool,
+  markTourSeen,
+  nextTour,
+  openHelp,
+  pathOfAction,
+  setTourContext,
+  startRoomsTour,
+  startToolTour,
+  startTour,
+  stopTour,
+  subscribeTour,
+  toolTourSteps,
+  tourCatalogue,
+  tourSeen,
+  tourSteps,
+} from "./tour";
+export type {
+  NdmspcTourContext,
+  NdmspcTourPlacement,
+  NdmspcTourState,
+  NdmspcTourStep,
+  NdmspcTourTool,
+  NdmspcTourToolField,
+  NdmspcTourToolGroup,
+} from "./tour";

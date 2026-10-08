@@ -41,6 +41,8 @@ export interface ToolsPaneProps {
   group?: string;
   /** Called with the chosen group's name, so a caller can carry it across its own views. */
   onGroupChange?: (name: string) => void;
+  /** Called with a tool's full name when the user picks it (not when a group picks its first). */
+  onSelectTool?: (name: string) => void;
   className?: string;
 }
 
@@ -54,6 +56,7 @@ export default function ToolsPane({
   groups,
   group,
   onGroupChange,
+  onSelectTool,
   className,
 }: ToolsPaneProps) {
   const [selected, setSelected] = useState(defaultTool ?? "");
@@ -98,6 +101,12 @@ export default function ToolsPane({
     setEditedArgs(null);
     setInvokeError("");
     setInvokeResult("");
+  };
+
+  /** A user picking a tool by hand: select it, and let the caller know (to start its guided tour). */
+  const chooseTool = (name: string) => {
+    selectTool(name);
+    onSelectTool?.(name);
   };
 
   const selectGroup = (name: string) => {
@@ -215,7 +224,7 @@ export default function ToolsPane({
                 depth={0}
                 selected={selected}
                 collapsed={collapsed}
-                onSelect={selectTool}
+                onSelect={chooseTool}
                 onToggle={toggleNode}
               />
             ))
@@ -225,7 +234,7 @@ export default function ToolsPane({
                 key={entry.tool.name}
                 type="button"
                 title={entry.tool.name}
-                onClick={() => selectTool(entry.tool.name)}
+                onClick={() => chooseTool(entry.tool.name)}
                 className={cn(
                   "block w-full rounded-md px-2 py-1.5 text-left text-xs transition-colors",
                   selected === entry.tool.name

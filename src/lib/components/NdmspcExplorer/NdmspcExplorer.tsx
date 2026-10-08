@@ -22,6 +22,7 @@ import type { ReactNode } from "react";
 import { groupOfAction, shownGroupOf } from "../../explorer/group";
 import type { NdmspcRoomSession } from "../../room/NdmspcRoomSession";
 import { groupTools } from "../../tools";
+import { tourLabelOf } from "../../tour";
 import { cn } from "../../utils";
 import NdmspcActionDialog from "../NdmspcDialog/NdmspcActionDialog";
 import NdmspcPadView from "../NdmspcPadView";
@@ -55,6 +56,15 @@ export interface NdmspcExplorerProps {
   /** What the pads pane says when it has nothing to show. */
   padsEmpty?: ReactNode;
   /**
+   * A step a tour asks the pane to open: the action to describe, the node to attach it under, and the
+   * arguments to fill its form with. The pane shows that step instead of the picked branch.
+   */
+  focus?: { action: string; path: string[]; params?: Record<string, unknown> } | null;
+  /** Starts a session for the shown group when it has none — the Inspector's "Create new session". */
+  onCreateSession?: () => void;
+  /** Starts a tool's tour; the no-session view lists the group's tools with a Tour each. */
+  onToolTour?: (tool: string) => void;
+  /**
    * Whether the run dialog is open, when the caller (the room bar) owns that. Without one the pane keeps
    * its own — the dialog is the same either way; this is only who holds the open state.
    */
@@ -71,6 +81,9 @@ export default function NdmspcExplorer({
   group,
   storageKey,
   padsEmpty,
+  focus = null,
+  onCreateSession,
+  onToolTour,
   runOpen,
   onRunClose,
   className,
@@ -129,7 +142,8 @@ export default function NdmspcExplorer({
         ? active
         : [shownSession];
   const picked = pickedBySession[shownSession] ?? null;
-  const path = picked ?? seed;
+  // A tour can ask for a specific step; while it does, that branch is what the pane shows.
+  const path = focus !== null ? focus.path : (picked ?? seed);
   // The room's open sessions for this group: every one is live, so the run dialog can read each as
   // "on server" rather than only the room's one active chain.
   const liveSessions = state.sessions
@@ -138,12 +152,56 @@ export default function NdmspcExplorer({
   const setPicked = (next: string[]) =>
     setPickedBySession((previous) => ({ ...previous, [shownSession]: next }));
 
-  const combinationPane = (
+  // No session for the shown group yet: say so, offer to make one, and offer the guided tours the group
+  // has — each listed by what it does (its own name and description) rather than by a tool's name, since
+  // a tour is a way in without a session.
+  const noSession = activeGroup !== "" && !state.sessions.some((one) => one.group === activeGroup);
+  const groupTours = scoped.filter((tool) => (tool.tutorial?.steps.length ?? 0) > 0);
+  const combinationPane = noSession ? (
+    <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-auto p-4">
+      <div className="flex items-center gap-2">
+        <p className="text-[11px] text-muted-foreground">No {activeGroup} session yet.</p>
+        <Button type="button" size="xs" onClick={() => onCreateSession?.()}>
+          Create new session
+        </Button>
+      </div>
+      {groupTours.length === 0 ? null : (
+        <div className="mt-1 flex flex-col gap-2">
+          {groupTours.map((tool) => (
+            <div key={tool.name} className="flex items-start gap-2 text-[11px]">
+              <div className="min-w-0">
+                <p className="truncate font-medium text-foreground">{tourLabelOf(tool)}</p>
+                {tool.tutorial?.description === undefined ||
+                tool.tutorial.description === "" ? null : (
+                  <p className="leading-4 text-muted-foreground">{tool.tutorial.description}</p>
+                )}
+              </div>
+              {onToolTour === undefined ? null : (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="xs"
+                  className="ml-auto shrink-0"
+                  title="It walks you through this, a step at a time"
+                  onClick={() => onToolTour(tool.name)}
+                >
+                  Start the tour
+                </Button>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  ) : (
     <NdmspcCombinationEditor
       session={session}
       title={title}
       tools={scoped}
       group={activeGroup}
+      prefer={focus?.action ?? ""}
+      {...(focus?.params === undefined ? {} : { preferParams: focus.params })}
+      focus={focus !== null}
       toolsLoading={state.toolsLoading}
       toolsError={state.toolsError}
       toolsHint={state.toolsHint}
@@ -163,7 +221,7 @@ export default function NdmspcExplorer({
   // The drawing the rest of the view is about: the same panel a room shows on its own, fed by the same
   // session, so a Run is visible where it was started.
   const padsPane = (
-    <div className="flex h-full min-h-0 flex-col">
+    <div className="flex h-full min-h-0 flex-col" data-tour="room-pads">
       {/* The pane's name and its focus button are the pads' *toolbar's* own leading, so there is one row
           rather than two. A narrow screen folds that toolbar away and shows the leading itself (see the
           pads view), and the empty view has no toolbar, so it leads with it too. */}

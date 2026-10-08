@@ -163,6 +163,7 @@ export default function RoomDetail({
               variant="outline"
               size="sm"
               disabled={noPods}
+              data-tour="rooms-enter"
               onClick={() =>
                 onEnter(apiUrl, {
                   id: room.room,
