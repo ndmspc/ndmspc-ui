@@ -10,6 +10,28 @@ import "./index.css";
 // effects) so bundlers cannot tree-shake them away — the WebXR runtime check
 // and crypto.randomUUID on insecure origins are needed by consumers too.
 export { AnalyticsConsent } from "./components/AnalyticsConsent";
+// App chrome: the top bar (brand + Help + account menu) that owns the app-level utilities. Mount it
+// once at the top of the shell; `NdmspcUserMenu` is the avatar dropdown it carries and can be used on
+// its own. The theme it wires in is a module-level store, read through `useNdmspcTheme`.
+export { NdmspcAppBar } from "./components/NdmspcAppBar";
+export type { NdmspcAppBarProps } from "./components/NdmspcAppBar";
+export { NdmspcUserMenu } from "./components/NdmspcUserMenu";
+export type { NdmspcUserMenuProps } from "./components/NdmspcUserMenu";
+// What the app remembers in the browser, and the way back from it: the settings dialog, and the two
+// helpers it is built on (the tour's memory, and the storage that holds it).
+export { NdmspcSettingsDialog } from "./components/NdmspcSettings";
+export type { NdmspcSettingsDialogProps } from "./components/NdmspcSettings";
+export { clearAppStorage, listAppStorageKeys } from "./settings/local";
+export {
+  getTheme,
+  getThemeState,
+  initTheme,
+  resolveTheme,
+  setTheme,
+  subscribeTheme,
+  useNdmspcTheme,
+} from "./theme";
+export type { NdmspcResolvedTheme, NdmspcTheme, NdmspcThemeState } from "./theme";
 export { NdmspcApp } from "./components/NdmspcApp";
 export type { NdmspcAppProps } from "./components/NdmspcApp";
 
@@ -324,12 +346,13 @@ export {
   countDraw,
   getTourState,
   groupOfTool,
+  helpTipSeen,
+  markHelpTipSeen,
   markTourSeen,
   nextTour,
   openHelp,
   pathOfAction,
   setTourContext,
-  startRoomsTour,
   startToolTour,
   startTour,
   stopTour,

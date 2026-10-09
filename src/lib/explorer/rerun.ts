@@ -8,54 +8,13 @@
  *
  * The live `active` path answers that: a step is stale once the branch stops agreeing with it, so the stale
  * steps are always a **suffix** — diverging siblings have disjoint subtrees, so a branch cannot rejoin a
- * live chain it left. The room's execution history (`state` GET → `inspector.history`/`properties`) is read
- * too, but only for **what the room holds** per action (`serverValues`); it is a snapshot and is not what
- * decides staleness. The rules live here, pure and apart from the dialog, the way `stack.ts` does for the
- * pane.
+ * live chain it left. `active` is the room's one chain, so a branch under another session simply has no live
+ * prefix. The rules live here, pure and apart from the dialog, the way `stack.ts` does for the pane.
  */
 import type { NdmspcCombinationNode } from "../room/types";
 import { splitToolName } from "../tools";
 import { toolNameOf } from "./actions";
 import type { StackDraft } from "./stack";
-
-/** The room's execution history, as a `state` GET reports it. */
-export interface RoomHistory {
-  /** The room's live steps' short action names, in order (`inspector.history`). */
-  history: string[];
-  /** The room's held entry per short action name (`inspector.properties`). */
-  properties: Record<string, Record<string, unknown>>;
-}
-
-/**
- * Parse a `state` GET reply into a {@link RoomHistory}, or null when it carries none.
- *
- * The call resolves with the handler's envelope (`{"result":…,"payload":…}`), whose `payload.inspector`
- * holds the history and the held properties. A reply without an inspector — or whose read failed — reads
- * as null, so the caller can tell "the room reported nothing" from "it could not be read".
- */
-export function roomHistoryOf(reply: unknown): RoomHistory | null {
-  const envelope = asRecord(reply);
-  if (envelope === null) return null;
-  const payload = asRecord(envelope["payload"]);
-  const inspector =
-    payload === null ? asRecord(envelope["inspector"]) : asRecord(payload["inspector"]);
-  if (inspector === null) return null;
-
-  const rawHistory = inspector["history"];
-  const rawProperties = inspector["properties"];
-  if (!Array.isArray(rawHistory) && !isRecord(rawProperties)) return null;
-
-  const history = Array.isArray(rawHistory)
-    ? rawHistory.filter((one): one is string => typeof one === "string")
-    : [];
-  const properties: Record<string, Record<string, unknown>> = {};
-  if (isRecord(rawProperties)) {
-    for (const [key, value] of Object.entries(rawProperties)) {
-      if (isRecord(value)) properties[key] = value;
-    }
-  }
-  return { history, properties };
-}
 
 /** One step of a branch, as the run dialog lists it. */
 export interface RerunStep {
@@ -65,23 +24,21 @@ export interface RerunStep {
   nodeId: string;
   /** The action's handler key (`ngnt/reshape`). */
   action: string;
-  /** The action's short name (`reshape`), which is how the room's history names it. */
+  /** The action's short name (`reshape`). */
   short: string;
   /** What the step reads as: the node's own label, or its action's short name. */
   label: string;
   /** The node's stored arguments — what a rerun sends. */
   params: Record<string, unknown>;
-  /** Whether it must (re)run: off the live chain, or the history disagrees at this position. */
+  /** Whether it must (re)run: off the branch's live prefix. */
   stale: boolean;
   /** Whether the room reports this step live at this position. */
   onServer: boolean;
-  /** The room's held entry for this action, when it reports one. */
-  serverValues?: Record<string, unknown>;
   /** Whether this step is only saved in the pane and the room does not have it yet. */
   draft?: boolean;
 }
 
-/** What a run dialog is about: the tree, the branch, the live chain, and the room's history. */
+/** What a run dialog is about: the tree, the branch, and the live chain. */
 export interface RerunInput {
   /** The tree's roots — the combinations the room holds. */
   roots: NdmspcCombinationNode[];
@@ -89,8 +46,6 @@ export interface RerunInput {
   path: string[];
   /** The live chain's node ids, as the room reports them (`combinations.active`). */
   active: string[];
-  /** The room's history, once read; absent while it is being read or when the read failed. */
-  history?: RoomHistory | null;
   /**
    * Whether the whole branch belongs to a **live session** — an open file the room holds. Its steps are
    * materialized for that session, so all of them read "on server" without having to be the room's one
@@ -122,7 +77,6 @@ export function rerunStepsOf({
   roots,
   path,
   active,
-  history,
   saved = {},
   live = false,
 }: RerunInput): RerunStep[] {
@@ -132,7 +86,6 @@ export function rerunStepsOf({
     const node = siblings.find((one) => one.id === path[depth]);
     if (node === undefined) break;
     const short = splitToolName(toolNameOf(node.action)).action;
-    const entry = history === undefined || history === null ? undefined : history.properties[short];
     // A saved edit to an existing step wins over the node's own arguments: the run uses what was saved.
     const savedHere = saved[depth];
     steps.push({
@@ -144,7 +97,6 @@ export function rerunStepsOf({
       params: savedHere === undefined ? { ...(node.params ?? {}) } : { ...savedHere.values },
       stale: false,
       onServer: false,
-      ...(entry === undefined ? {} : { serverValues: entry }),
     });
     siblings = node.children;
   }
@@ -168,7 +120,8 @@ export function rerunStepsOf({
 
   // A branch that belongs to a live session is live in full (its objects are materialized for that
   // session); otherwise the room's one active chain decides the live prefix, and everything from the first
-  // disagreement on is stale.
+  // disagreement on is stale. A chain that belongs to another session shares no position, so the whole
+  // branch reads stale.
   let keep = live ? steps.length : 0;
   if (!live) {
     while (keep < active.length && keep < steps.length) {
@@ -232,14 +185,12 @@ export interface RerunCombination {
   stale: boolean;
 }
 
-/** What the combination list is built from: the tree, the live chain, the room's history, and the pick. */
+/** What the combination list is built from: the tree, the live chain, and the pick. */
 export interface CombinationsInput {
   /** The tree's roots — one combination each. */
   roots: NdmspcCombinationNode[];
   /** The live chain's node ids, as the room reports them (`combinations.active`). */
   active: string[];
-  /** The room's history, once read. */
-  history?: RoomHistory | null;
   /**
    * The picked branch (ids, root first). Its combination is shown as that branch — what the pane is on —
    * rather than the room's live one, so picking a different branch shows that branch and its own steps.
@@ -250,6 +201,11 @@ export interface CombinationsInput {
    * live in full, so every open session reads "on server" rather than only the room's one active chain.
    */
   sessions?: string[];
+  /**
+   * The steps the user saved in the pane, by level — so a step that is configured but not yet created is
+   * listed too (and reads as needing a run).
+   */
+  saved?: Record<number, StackDraft>;
 }
 
 /**
@@ -263,15 +219,13 @@ export interface CombinationsInput {
 export function combinationsOf({
   roots,
   active,
-  history,
   pickedPath,
   sessions,
+  saved,
 }: CombinationsInput): RerunCombination[] {
   return roots.map((root) => {
-    const path =
-      pickedPath !== undefined && pickedPath.length > 0 && pickedPath[0] === root.id
-        ? pickedPath
-        : chainPath(root, active);
+    const picked = pickedPath !== undefined && pickedPath.length > 0 && pickedPath[0] === root.id;
+    const path = picked ? pickedPath : chainPath(root, active);
     // The room's open sessions are live: a combination that is one of them reads "on server" in full —
     // unless it is the room's active one, which is diffed against `active` so a picked-off branch shows.
     const live =
@@ -279,7 +233,15 @@ export function combinationsOf({
       sessions.includes(root.id) &&
       root.params?.["pending"] !== true &&
       (active.length === 0 || active[0] !== root.id);
-    const steps = rerunStepsOf({ roots, path, active, history, live });
+    const steps = rerunStepsOf({
+      roots,
+      path,
+      active,
+      live,
+      // The saved steps belong to the picked branch: they are the pane's own configuration, so they are
+      // attached to the picked combination only, never spread onto another root.
+      ...(picked && saved !== undefined ? { saved } : {}),
+    });
     return {
       rootId: root.id,
       label: root.label !== "" ? root.label : splitToolName(toolNameOf(root.action)).action,
@@ -312,14 +274,4 @@ function chainPath(root: NdmspcCombinationNode, active: string[]): string[] {
     siblings = child.children;
   }
   return path;
-}
-
-/** True for a plain object (not null, not an array). */
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-/** The value as a plain object, or null when it is not one. */
-function asRecord(value: unknown): Record<string, unknown> | null {
-  return isRecord(value) ? value : null;
 }

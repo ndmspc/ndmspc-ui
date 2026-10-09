@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import type { NdmspcCombinationNode } from "../room/types";
-import type { RerunStep, RoomHistory } from "./rerun";
-import { combinationsOf, preselected, rerunStepsOf, roomHistoryOf, toggleStep } from "./rerun";
+import type { RerunStep } from "./rerun";
+import { combinationsOf, preselected, rerunStepsOf, toggleStep } from "./rerun";
 
 function node(
   id: string,
@@ -21,11 +21,6 @@ const branch = node("i1", "ngnt/open", "a.root", { file: "a.root" }, [
   ]),
 ]);
 const PATH = ["i1", "i3", "i5"];
-/** The same branch, live: the room's reported chain names the same nodes in the same places. */
-const LIVE: RoomHistory = {
-  history: ["open", "reshape", "map"],
-  properties: { open: { file: "a.root" }, reshape: { binningName: "x" } },
-};
 
 /** A step, for the selection rules that do not need the tree. */
 function step(depth: number, stale: boolean): RerunStep {
@@ -41,38 +36,9 @@ function step(depth: number, stale: boolean): RerunStep {
   };
 }
 
-describe("roomHistoryOf", () => {
-  it("reads the inspector's history and properties out of a state reply", () => {
-    const reply = {
-      result: "success",
-      payload: {
-        inspector: { history: ["open", "reshape"], properties: { open: { file: "a.root" } } },
-      },
-    };
-
-    expect(roomHistoryOf(reply)).toEqual({
-      history: ["open", "reshape"],
-      properties: { open: { file: "a.root" } },
-    });
-  });
-
-  it("keeps a history with no properties, and drops non-string entries", () => {
-    const reply = { payload: { inspector: { history: ["open", 7, "reshape"] } } };
-
-    expect(roomHistoryOf(reply)).toEqual({ history: ["open", "reshape"], properties: {} });
-  });
-
-  it("reads nothing from a reply without an inspector, or a malformed one", () => {
-    expect(roomHistoryOf(null)).toBeNull();
-    expect(roomHistoryOf("nope")).toBeNull();
-    expect(roomHistoryOf({ payload: {} })).toBeNull();
-    expect(roomHistoryOf({ payload: { inspector: "x" } })).toBeNull();
-  });
-});
-
 describe("rerunStepsOf", () => {
   it("marks nothing stale when the branch is the live chain", () => {
-    const steps = rerunStepsOf({ roots: [branch], path: PATH, active: PATH, history: LIVE });
+    const steps = rerunStepsOf({ roots: [branch], path: PATH, active: PATH });
 
     expect(steps.map((one) => one.action)).toEqual(["ngnt/open", "ngnt/reshape", "ngnt/map"]);
     expect(steps.every((one) => !one.stale)).toBe(true);
@@ -81,34 +47,16 @@ describe("rerunStepsOf", () => {
   });
 
   it("marks the whole suffix stale from the first step the live chain disagrees on", () => {
-    const steps = rerunStepsOf({
-      roots: [branch],
-      path: PATH,
-      active: ["i1", "i9", "i10"],
-      history: null,
-    });
+    const steps = rerunStepsOf({ roots: [branch], path: PATH, active: ["i1", "i9", "i10"] });
 
     expect(steps.map((one) => one.stale)).toEqual([false, true, true]);
     expect(steps[0].onServer).toBe(true);
     expect(steps[2].onServer).toBe(false);
   });
 
-  it("marks steps stale by the live chain, not by the room's history snapshot", () => {
-    const steps = rerunStepsOf({
-      roots: [branch],
-      path: PATH,
-      active: PATH,
-      history: { history: ["open", "reshape"], properties: {} },
-    });
-
-    // `active` names every step, so they are live even though the history (a snapshot) stops early: only
-    // the live chain decides staleness, so a step in the branch you are on is not flagged by the history.
-    expect(steps.map((one) => one.stale)).toEqual([false, false, false]);
-  });
-
   it("treats a foreign or empty active chain as nothing live", () => {
     for (const active of [[], ["j1", "j2", "j3"]]) {
-      const steps = rerunStepsOf({ roots: [branch], path: PATH, active, history: null });
+      const steps = rerunStepsOf({ roots: [branch], path: PATH, active });
       expect(steps.every((one) => one.stale)).toBe(true);
       expect(steps.every((one) => !one.onServer)).toBe(true);
     }
@@ -120,14 +68,6 @@ describe("rerunStepsOf", () => {
     expect(steps).toHaveLength(1);
     expect(steps[0].nodeId).toBe("i1");
     expect(steps[0].stale).toBe(false);
-  });
-
-  it("carries the room's held entry per live step", () => {
-    const steps = rerunStepsOf({ roots: [branch], path: PATH, active: PATH, history: LIVE });
-
-    expect(steps[0].serverValues).toEqual({ file: "a.root" });
-    expect(steps[1].serverValues).toEqual({ binningName: "x" });
-    expect(steps[2].serverValues).toBeUndefined();
   });
 
   it("appends the steps saved past the last node, always stale and not on the server", () => {
@@ -191,11 +131,7 @@ describe("combinationsOf", () => {
       node("j2", "ngnt/reshape", "y", { binningName: "y" }),
     ]);
 
-    const combos = combinationsOf({
-      roots: [branch, other],
-      active: PATH,
-      history: LIVE,
-    });
+    const combos = combinationsOf({ roots: [branch, other], active: PATH });
 
     expect(combos.map((one) => one.rootId)).toEqual(["i1", "j1"]);
     expect(combos[0].label).toBe("a.root");
@@ -224,7 +160,6 @@ describe("combinationsOf", () => {
     const combos = combinationsOf({
       roots: [twoMaps],
       active: ["i1", "i3", "i5"],
-      history: { history: ["open", "reshape", "map"], properties: {} },
       pickedPath: ["i1", "i3", "i6"],
     });
 
@@ -240,7 +175,6 @@ describe("combinationsOf", () => {
     const combos = combinationsOf({
       roots: [branch, other],
       active: ["i1", "i3"], // the room is on the first session
-      history: { history: ["open", "reshape"], properties: {} },
       pickedPath: ["i1", "i3", "i5"],
       sessions: ["i1", "j1"], // both files are open
     });
@@ -249,5 +183,23 @@ describe("combinationsOf", () => {
     expect(combos[0].steps.map((one) => one.onServer)).toEqual([true, true, false]);
     // The other session is open too, so its whole chain reads on server.
     expect(combos[1].steps.map((one) => one.onServer)).toEqual([true, true]);
+  });
+
+  it("lists a step configured but not created yet, from the pane's saved steps", () => {
+    const combos = combinationsOf({
+      roots: [branch],
+      active: PATH,
+      pickedPath: PATH,
+      saved: { 3: { action: "ngnt/spectra", values: { axis: "pt" } } },
+    });
+
+    // The saved step past the branch's last node is listed, and it needs a run.
+    expect(combos[0].steps.map((one) => [one.depth, one.action, one.draft === true])).toEqual([
+      [0, "ngnt/open", false],
+      [1, "ngnt/reshape", false],
+      [2, "ngnt/map", false],
+      [3, "ngnt/spectra", true],
+    ]);
+    expect(combos[0].stale).toBe(true);
   });
 });

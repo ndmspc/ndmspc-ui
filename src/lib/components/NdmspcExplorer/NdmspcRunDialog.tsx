@@ -6,18 +6,20 @@
  * step, a combination, or several combinations can be brought live. **Execute** runs the checked steps, in
  * order, combination by combination.
  *
- * Opened from the combination pane's own toolbar. It reads the room's execution history on open and again
- * whenever the live chain moves, so "on server" means the room's now, not when it opened.
+ * Opened from the combination pane's own toolbar. Which steps are live follows the room's live chain
+ * (`combinations.active`), which is pushed over the websocket, so "on server" always means the room's now
+ * without a second read.
  */
 import { Check, ChevronDown, ChevronRight, Circle, Loader2, Play, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 
 import { createdPathOf, failureOf, toolNameOf } from "../../explorer/actions";
-import type { RoomHistory, RerunCombination, RerunStep } from "../../explorer/rerun";
-import { combinationsOf, roomHistoryOf } from "../../explorer/rerun";
+import type { RerunCombination, RerunStep } from "../../explorer/rerun";
+import { combinationsOf } from "../../explorer/rerun";
+import type { StackDraft } from "../../explorer/stack";
 import type { NdmspcRoomSession } from "../../room/NdmspcRoomSession";
 import type { NdmspcCombinationNode } from "../../room/types";
-import { messageOf } from "../../tools";
+import { controlToolName, messageOf } from "../../tools";
 import { cn } from "../../utils";
 import NdmspcCombinationTree from "../NdmspcCombinationTree";
 import JsonTree from "../NdmspcRoom/JsonTree";
@@ -53,6 +55,11 @@ export interface NdmspcRunDialogProps {
    * branch shows its own steps and their on-server flags — and it is the one whose steps are checked.
    */
   pickedPath?: string[];
+  /**
+   * The steps saved in the pane but not created on the room yet, by level — listed after the branch's own
+   * steps as drafts that need a run, so the dialog knows what the pane has configured forward.
+   */
+  saved?: Record<number, StackDraft>;
   /** Called with the path a run resolved to (or a node picked in the tree), so the pane lands on it. */
   onSelect: (path: string[]) => void;
   /** Called to close the dialog. */
@@ -69,50 +76,17 @@ export default function NdmspcRunDialog({
   sessionIds,
   selectedId,
   pickedPath,
+  saved,
   onSelect,
   onClose,
   className,
 }: NdmspcRunDialogProps) {
-  /** The room's history; null while reading, when it reports none, or when the read failed. */
-  const [history, setHistory] = useState<RoomHistory | null>(null);
-  const [reading, setReading] = useState(true);
-  const [readError, setReadError] = useState("");
-
-  // Read the room's execution history. The read is re-done whenever the live chain moves: the dialog stays
-  // open while a run rebuilds steps, and a snapshot taken before it would disagree with `active` and leave
-  // steps looking stale after they had in fact run. The key is the chain's ids, so a re-render does not
-  // re-read.
-  const activeKey = active.join(",");
-  useEffect(() => {
-    let live = true;
-    void (async () => {
-      let reply: unknown;
-      let failure = "";
-      try {
-        reply = await session.invoke("state", { method: "GET" });
-      } catch (reason: unknown) {
-        failure = messageOf(reason);
-      }
-      if (!live) return;
-      if (failure !== "") {
-        setReadError(failure);
-      } else {
-        setReadError("");
-        setHistory(roomHistoryOf(reply));
-      }
-      setReading(false);
-    })();
-    return () => {
-      live = false;
-    };
-  }, [session, activeKey]);
-
   const all = combinationsOf({
     roots,
     active,
-    history,
     ...(pickedPath === undefined ? {} : { pickedPath }),
     ...(sessionIds === undefined ? {} : { sessions: sessionIds }),
+    ...(saved === undefined ? {} : { saved }),
   });
   // The runner is about the session/branch the pane is on: only that combination is listed, not every
   // session the room holds. It scopes by the picked branch's root (what the inspector is showing) so the
@@ -127,7 +101,12 @@ export default function NdmspcRunDialog({
    * are re-published, so every websocket client follows — and this dialog closes on it.
    */
   const enterCombination = (rootId: string) => {
-    void session.invoke("session", { method: "PATCH", session: rootId }).catch(() => {});
+    void session
+      .invoke(controlToolName(session.getState().tools, "session"), {
+        method: "PATCH",
+        session: rootId,
+      })
+      .catch(() => {});
     onClose();
   };
 
@@ -267,13 +246,6 @@ export default function NdmspcRunDialog({
             The room&apos;s combinations and their steps. Steps that are not live are checked;
             Execute runs the checked ones in order.
           </p>
-          {reading ? (
-            <p className="text-[11px] text-muted-foreground">Reading the room…</p>
-          ) : readError === "" ? null : (
-            <p className="text-[11px] text-destructive">
-              The room&apos;s state could not be read — the list is based on the live chain only.
-            </p>
-          )}
         </DialogHeader>
 
         <ResizablePanelGroup className="min-h-0 flex-1">
@@ -509,12 +481,6 @@ function StepRow({
             <p className="text-[10px] tracking-wide text-muted-foreground uppercase">Arguments</p>
             <JsonTree value={step.params} />
           </div>
-          {step.serverValues === undefined ? null : (
-            <div>
-              <p className="text-[10px] tracking-wide text-muted-foreground uppercase">On server</p>
-              <JsonTree value={step.serverValues} />
-            </div>
-          )}
           {response === undefined ? null : (
             <div>
               <p className="text-[10px] tracking-wide text-muted-foreground uppercase">Response</p>

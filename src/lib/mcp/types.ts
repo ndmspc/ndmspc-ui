@@ -28,10 +28,40 @@ export interface NdmspcMcpTool {
    */
   runButton?: boolean;
   /**
+   * Whether a person is offered this tool at all; `false` for a tool that is only ever called on the
+   * room's behalf — the drawing action a click runs, a helper another action dispatches
+   * (`_meta["ndmspc.io/explorer"]: false`). Such a tool still works and is still callable; it is
+   * simply left out of the tools a person browses. Absent means offered, which is what most tools are.
+   */
+  explorer?: boolean;
+  /**
    * A guided tour the tool declares (`_meta["ndmspc.io/tutorial"]`): what it is, in the tool's own
    * words, and the steps to walk. Absent means the tool offers no tour.
    */
   tutorial?: NdmspcTutorial;
+  /**
+   * The tool's handler key (`_meta["ndmspc.io/action"]`, e.g. `ndmspc/ngnt/open`). The MCP name flattens
+   * the key's `/` to `_`, which cannot be undone for a key with a subgroup, so a client that needs the
+   * key back — to name a step in the combination tree, to match a `dependsOn` — reads it here.
+   */
+  action?: string;
+  /**
+   * The group the tool belongs to (`_meta["ndmspc.io/group"]`): everything before the key's last `/`
+   * (`ndmspc/ngnt`). It is what a session and a combination tree are keyed by, and it cannot be recovered
+   * from the MCP name when a group's own name contains an `_`.
+   */
+  group?: string;
+  /**
+   * What that group is called where a user reads it (`_meta["ndmspc.io/groupLabel"]`, e.g.
+   * `"NGNT explorer"`); absent (or empty) says the group's own name reads fine.
+   */
+  groupLabel?: string;
+  /**
+   * The role of a platform **control** tool (`_meta["ndmspc.io/control"]`: `session`, `group`, `state`,
+   * `heartbeat`, `health`). A client finds "the tool that opens a session" by role rather than by a name
+   * it would have to know. Absent for every ordinary tool.
+   */
+  control?: string;
 }
 
 /**

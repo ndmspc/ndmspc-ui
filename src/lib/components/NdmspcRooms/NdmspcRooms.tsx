@@ -10,19 +10,27 @@
  * Works inside `NdmspcAuthProvider` (the bearer token is attached automatically)
  * or standalone against an anonymous router.
  */
-import { Download, HelpCircle, Loader2, Plus, Server, ShieldCheck, Upload } from "lucide-react";
+import {
+  Download,
+  Loader2,
+  Plus,
+  RotateCw,
+  Server,
+  ShieldCheck,
+  Trash2,
+  Upload,
+  X,
+} from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useDefaultLayout } from "react-resizable-panels";
 import type { LayoutStorage } from "react-resizable-panels";
 
 import { useNdmspcRooms } from "../../react/useNdmspcRooms";
 import { useOptionalNdmspcAuth } from "../../react/useOptionalNdmspcAuth";
-import { startRoomsTour } from "../../tour";
 import type {
   NdmspcRoomBackup,
   NdmspcRoomConfig,
   NdmspcRoomEntry,
-  NdmspcRoomImportResult,
   NdmspcRoomInfo,
   NdmspcRoomRestoreResult,
   NdmspcRoomViewer,
@@ -34,7 +42,6 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../ui/
 import {
   ConfirmCloseDialog,
   CreateRoomDialog,
-  ImportRoomDialog,
   RestoreRoomsDialog,
   UpdateRoomDialog,
 } from "./dialogs";
@@ -51,6 +58,11 @@ export interface NdmspcRoomsProps {
   baseUrl?: string;
   /** Seconds between automatic refreshes (`0` = manual only). Defaults to `5`. */
   refreshSeconds?: number;
+  /**
+   * How many room versions the update dialog lists before its menu scrolls. Defaults to ten: a
+   * deployment adds a tag per deploy, so the list grows without anyone deciding it should.
+   */
+  versionRows?: number;
   /** Supplies the `Authorization` header; defaults to the auth context. */
   getAuthHeaders?: () => Record<string, string>;
   /**
@@ -86,11 +98,19 @@ export interface NdmspcRoomsProps {
   className?: string;
 }
 
-type DialogKind = "none" | "create" | "delete" | "restore" | "import" | "update";
+type DialogKind = "none" | "create" | "edit" | "delete" | "restore" | "import" | "update";
+
+/** How long the rings spread out of Create on an empty list before settling down: a couple of slow ones,
+ *  then quiet. */
+const WAVE_MS = 3000;
+
+/** The beat between the view finding itself empty and the rings starting, so they land after it. */
+const WAVE_DELAY_MS = 1000;
 
 export default function NdmspcRooms({
   baseUrl = "",
   refreshSeconds,
+  versionRows,
   getAuthHeaders,
   admins,
   currentUser,
@@ -157,6 +177,14 @@ export default function NdmspcRooms({
    * shows.
    */
   const [selectedRoom, setSelectedRoom] = useState("");
+  /**
+   * The rooms ticked in the table, by id: the rows a delete-several would take. Held by id for the same
+   * reason the selection is - a list that reorders under an index would tick the wrong room - and
+   * filtered against the list as it is now, so a room that has gone drops out of the count by itself.
+   */
+  const [checked, setChecked] = useState<readonly string[]>([]);
+  /** The rooms a delete was confirmed for, while the dialog asks: one from the pane, or the ticked rows. */
+  const [deleteTargets, setDeleteTargets] = useState<readonly string[]>([]);
   const [dialog, setDialog] = useState<DialogKind>("none");
   /** The backup document a restore was asked for: what the review dialog shows before it runs. */
   const [restoreDocument, setRestoreDocument] = useState<NdmspcRoomBackup | null>(null);
@@ -164,10 +192,6 @@ export default function NdmspcRooms({
   const [restoreResult, setRestoreResult] = useState<NdmspcRoomRestoreResult | null>(null);
   /** Whether the restore has been started, so a stale error is not shown as its outcome. */
   const [restoreStarted, setRestoreStarted] = useState(false);
-  /** What the router answered for the import, once it has; `null` until then. */
-  const [importResult, setImportResult] = useState<NdmspcRoomImportResult | null>(null);
-  /** Whether the import has been started, so a stale error is not shown as its outcome. */
-  const [importStarted, setImportStarted] = useState(false);
   /** Whether the router's own panel (cluster capacity) is open; it reads the cluster while it is. */
   const [showRouter, setShowRouter] = useState(false);
   const [notice, setNotice] = useState("");
@@ -185,6 +209,37 @@ export default function NdmspcRooms({
   const shownRooms = usedRooms(rooms.rooms, rooms.justUsed, now);
 
   const count = shownRooms.length;
+
+  // What a delete-several would act on: the ticks that are still rooms. One that has gone - deleted here,
+  // swept by the router, or taken by somebody else - is not counted, and not offered for deletion again.
+  const checkedRooms = useMemo(
+    () => checked.filter((id) => shownRooms.some((room) => room.room === id)),
+    [checked, shownRooms],
+  );
+  const toggleRoom = (room: string, on: boolean) =>
+    setChecked((previous) => (on ? [...previous, room] : previous.filter((one) => one !== room)));
+  const toggleAll = (on: boolean) => setChecked(on ? shownRooms.map((room) => room.room) : []);
+
+  /**
+   * The rings on Create: a beat after the view finds itself empty, then a few seconds of them, then
+   * quiet. The beat matters — a ring that fires the instant the view paints reads as a glitch rather
+   * than an invitation — and once they have had their turn they stay off, so deleting the last room
+   * does not set them going again.
+   */
+  const [wavesReady, setWavesReady] = useState(false);
+  const [wavesDone, setWavesDone] = useState(false);
+  const nothingToShow = count === 0 && rooms.connected && dialog === "none";
+  const showWaves = nothingToShow && wavesReady && !wavesDone;
+  useEffect(() => {
+    if (!nothingToShow || wavesReady) return;
+    const timer = window.setTimeout(() => setWavesReady(true), WAVE_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [nothingToShow, wavesReady]);
+  useEffect(() => {
+    if (!showWaves) return;
+    const timer = window.setTimeout(() => setWavesDone(true), WAVE_MS);
+    return () => window.clearTimeout(timer);
+  }, [showWaves]);
   // Which row that is: the room the selection names, or the first one when it names none (a fresh
   // view) or names a room the list no longer holds (one that was closed or swept).
   const index =
@@ -196,17 +251,19 @@ export default function NdmspcRooms({
         );
   const current: NdmspcRoomInfo | null = index >= 0 ? shownRooms[index] : null;
 
-  // The selected room's session - what a backup would store for it - is read with the list, so the
-  // pane shows it as soon as a room is selected and keeps up with the room afterwards, rather than
-  // waiting for someone to press refresh. `lastUpdated` is the list's own heartbeat, and `readSession`
-  // is stable, so this runs once per refresh and per selection change.
+  // The selected room's session - what a backup would store for it - is read when the selection
+  // changes (and on the way in), not on every refresh: the read is a `room/backup`, which the router
+  // answers by reading every room's session, so tying it to the interval would spend the router on the
+  // pane. The Refresh control reads it again by hand.
   const shownRoom = current?.room ?? "";
   const readSession = rooms.readSession;
-  const lastUpdated = rooms.lastUpdated;
+  const watchRoom = rooms.watchRoom;
   useEffect(() => {
-    if (shownRoom === "") return;
-    void readSession(shownRoom);
-  }, [readSession, shownRoom, lastUpdated]);
+    // Read it now, and watch it while it is the selected room: the read is what the pane shows at once,
+    // and the watch is what keeps it current afterwards (the router pushes `room/<id>`).
+    watchRoom(shownRoom);
+    if (shownRoom !== "") void readSession(shownRoom);
+  }, [readSession, watchRoom, shownRoom]);
 
   // Coming back to this view - the app returning from a room somebody was in - reads the list again.
   // What is on screen was read before the room was used, and the router may not have reported its pod
@@ -247,17 +304,30 @@ export default function NdmspcRooms({
     });
   };
 
-  const remove = () => {
-    if (current === null) return;
-    setDialog("none");
+  /** Asks to delete these rooms: the confirmation names them, and `remove` does the rest. */
+  const askDelete = (targets: readonly string[]) => {
     setNotice("");
-    void rooms.close(current.room);
+    setDeleteTargets(targets);
+    setDialog("delete");
   };
 
-  const showStatus = () => {
-    if (current === null) return;
+  /**
+   * Deletes what the dialog asked about. They go one at a time (the service does that), and whatever
+   * would not go is said in the footer rather than swallowed: a batch that half-succeeded is not a
+   * failure, but it is not silence either.
+   */
+  const remove = () => {
+    const targets = deleteTargets;
+    setDialog("none");
     setNotice("");
-    void rooms.status(current.room);
+    void rooms.closeMany(targets).then((report) => {
+      setChecked([]);
+      if (report.failed.length > 0) {
+        setNotice(
+          `Could not delete ${report.failed.map((one) => `${one.room} (${one.error})`).join(", ")}`,
+        );
+      }
+    });
   };
 
   /**
@@ -340,17 +410,6 @@ export default function NdmspcRooms({
     });
   };
 
-  /**
-   * Puts the configuration the dialog is showing into the selected room, keeping the outcome for the
-   * dialog to report. All or nothing: the router deletes the room, so what comes back is that
-   * configuration and nothing of what the room was holding.
-   */
-  const confirmImport = (config: NdmspcRoomConfig, profile: string) => {
-    if (current === null) return;
-    setImportStarted(true);
-    void rooms.importRoom(current.room, config, profile).then(setImportResult);
-  };
-
   const message = notice !== "" ? notice : rooms.error !== "" ? rooms.error : rooms.message;
 
   // Defined once and placed by the branch below: side by side they are two panels of the split, and
@@ -364,6 +423,9 @@ export default function NdmspcRooms({
       ttl={rooms.ttl}
       currentTag={rooms.currentTag ?? ""}
       showOwner={showOwner}
+      checked={checkedRooms}
+      onCheck={toggleRoom}
+      onCheckAll={toggleAll}
       onSelect={(next) => {
         setNotice("");
         setSelectedRoom(shownRooms[next]?.room ?? "");
@@ -380,14 +442,14 @@ export default function NdmspcRooms({
       ttl={rooms.ttl}
       busy={rooms.busy}
       showOwner={showOwner}
-      onStatus={showStatus}
-      onDelete={() => setDialog("delete")}
+      onDelete={() => {
+        if (current === null) return;
+        askDelete([current.room]);
+      }}
       onExport={exportRoom}
-      onImport={() => {
+      onEdit={() => {
         setNotice("");
-        setImportResult(null);
-        setImportStarted(false);
-        setDialog("import");
+        setDialog("edit");
       }}
       onUpdate={() => {
         setNotice("");
@@ -437,17 +499,13 @@ export default function NdmspcRooms({
               />
             ) : null}
           </div>
-          {/* The pushed list needs no badge to say so, and the button that opens the router panel
-              already says whether the view is talking to anything. What is worth saying, when it
-              applies, is that the socket is down and the list is falling back to polling. */}
-          {rooms.watching ? null : (
-            <span
-              className="text-[11px] text-muted-foreground"
-              title="The websocket is down: the list is polled until it is back"
-            >
-              {rooms.connected ? "polling" : "offline"}
-            </span>
-          )}
+          {/* How the list keeps up: the router's push, the interval, or only the Refresh control. */}
+          <span
+            className="text-[11px] text-muted-foreground"
+            title="Pushed by the router while live; otherwise refreshed on its own - faster while a room is being created - or only when refreshed by hand"
+          >
+            {listStateLabel(rooms.connected, rooms.watching, rooms.refreshIntervalSeconds)}
+          </span>
           <span className="text-[11px] text-muted-foreground">{count} room(s)</span>
           {admin ? <AdminBadge owner={owner} /> : null}
           {owner !== "" && !admin ? (
@@ -457,13 +515,32 @@ export default function NdmspcRooms({
               yours: {owner}
             </span>
           ) : null}
-          {/* The rooms tour, on the bar of the view it teaches: creating a room and entering it. A
-              room's own tools have their own tours, listed in its Inspector. */}
-          <ToolbarButton
-            icon={<HelpCircle className="h-3.5 w-3.5" />}
-            label="Start the tour"
-            onClick={startRoomsTour}
-          />
+          {/* The two things a first-time visitor wants are offered by the app's own toolbar - the help
+              that proposes this view's tour, and the header above this list. So the bar carries the room
+              a person makes next, and nothing that would say the same thing twice. It keeps the bar's own
+              colour — the rings below are what catch the eye, and only for the first few seconds after the
+              view finds itself empty. */}
+          <span className="relative inline-flex">
+            {showWaves ? (
+              <>
+                <span
+                  aria-hidden
+                  className="pointer-events-none absolute inset-0 rounded-lg bg-primary/30 motion-safe:animate-ping [animation-duration:3.5s]"
+                />
+                <span
+                  aria-hidden
+                  className="pointer-events-none absolute inset-0 rounded-lg bg-primary/20 motion-safe:animate-ping [animation-delay:1.4s] [animation-duration:3.5s]"
+                />
+              </>
+            ) : null}
+            <ToolbarButton
+              icon={<Plus className="h-3.5 w-3.5" />}
+              label="Create"
+              disabled={rooms.busy}
+              tour="rooms-create"
+              onClick={openCreate}
+            />
+          </span>
           {rooms.busy ? (
             <span className="inline-flex items-center gap-1 text-[11px] text-amber-600">
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -478,13 +555,40 @@ export default function NdmspcRooms({
           )}
 
           <div className="ml-auto flex items-center gap-1.5">
+            {/* Reads the list now, and the selected room's session with it - the session is otherwise
+                read only when the selection changes (see above). */}
             <ToolbarButton
-              icon={<Plus className="h-3.5 w-3.5" />}
-              label="Create"
+              icon={<RotateCw className="h-3.5 w-3.5" />}
+              label="Refresh"
               disabled={rooms.busy}
-              tour="rooms-create"
-              onClick={openCreate}
+              onClick={() => {
+                void rooms.refresh();
+                if (shownRoom !== "") void rooms.readSession(shownRoom);
+              }}
             />
+            {/* What the table's ticks are for. They appear only while something is ticked, so the bar
+                says nothing about deleting when there is nothing to delete. */}
+            {checkedRooms.length === 0 ? null : (
+              <>
+                <ToolbarButton
+                  icon={<Trash2 className="h-3.5 w-3.5" />}
+                  label={
+                    checkedRooms.length === 1
+                      ? "Delete room"
+                      : `Delete ${checkedRooms.length} rooms`
+                  }
+                  variant="destructive"
+                  disabled={rooms.busy}
+                  onClick={() => askDelete(checkedRooms)}
+                />
+                <ToolbarButton
+                  icon={<X className="h-3.5 w-3.5" />}
+                  label="Clear"
+                  disabled={rooms.busy}
+                  onClick={() => setChecked([])}
+                />
+              </>
+            )}
             <ToolbarButton
               icon={<Upload className="h-3.5 w-3.5" />}
               label="Restore"
@@ -556,14 +660,33 @@ export default function NdmspcRooms({
             busyLabel={rooms.busyLabel}
             profiles={rooms.profiles}
             defaultProfile={rooms.defaultProfile}
-            onCreate={create}
+            onSubmit={create}
             onClose={() => setDialog("none")}
           />
         ) : null}
-        {dialog === "delete" && current !== null ? (
-          <ConfirmCloseDialog
+        {/* Editing a room that exists: the same dialog with its id fixed and its size preselected. What
+            it saves is what a create does — `create` applies the size to the room itself, and imports a
+            config into it — so a size change rolls the room onto a new revision and it comes back with
+            its session. */}
+        {dialog === "edit" && current !== null ? (
+          <CreateRoomDialog
             room={current.room}
-            preparing={current.preparing}
+            busy={rooms.busy}
+            busyLabel={rooms.busyLabel}
+            profiles={rooms.profiles}
+            defaultProfile={current.profile}
+            onSubmit={create}
+            onClose={() => setDialog("none")}
+          />
+        ) : null}
+        {dialog === "delete" && deleteTargets.length > 0 ? (
+          <ConfirmCloseDialog
+            rooms={deleteTargets}
+            // A room still being created is the one whose deletion has a consequence worth saying: the
+            // router cancels that creation with it.
+            preparing={deleteTargets.some(
+              (id) => shownRooms.find((room) => room.room === id)?.preparing === true,
+            )}
             busy={rooms.busy}
             busyLabel={rooms.busyLabel}
             onConfirm={remove}
@@ -582,18 +705,6 @@ export default function NdmspcRooms({
             onClose={() => setDialog("none")}
           />
         ) : null}
-        {dialog === "import" && current !== null ? (
-          <ImportRoomDialog
-            room={current.room}
-            profiles={rooms.profiles}
-            busy={rooms.busy}
-            busyLabel={rooms.busyLabel}
-            result={importResult}
-            error={importStarted && importResult === null ? rooms.error : ""}
-            onImport={confirmImport}
-            onClose={() => setDialog("none")}
-          />
-        ) : null}
         {dialog === "update" && current !== null ? (
           <UpdateRoomDialog
             room={current.room}
@@ -602,6 +713,7 @@ export default function NdmspcRooms({
             tags={rooms.imageTags ?? []}
             currentDeploymentTag={rooms.currentTag}
             busy={rooms.busy}
+            {...(versionRows === undefined ? {} : { versionRows })}
             busyLabel={rooms.busyLabel}
             getVersions={getVersions}
             onUpgrade={updateImage}
@@ -686,6 +798,7 @@ function ToolbarButton({
   label,
   disabled = false,
   tour,
+  variant = "outline",
   onClick,
 }: {
   icon: ReactNode;
@@ -693,12 +806,14 @@ function ToolbarButton({
   disabled?: boolean;
   /** `data-tour` anchor, so the tutorial can point at this control. */
   tour?: string;
+  /** `destructive` for one that removes something, so it does not look like the rest of the bar. */
+  variant?: "outline" | "destructive";
   onClick: () => void;
 }) {
   return (
     <Button
       type="button"
-      variant="outline"
+      variant={variant}
       size="sm"
       onClick={onClick}
       disabled={disabled}
@@ -710,6 +825,13 @@ function ToolbarButton({
       <span className="hidden sm:inline">{label}</span>
     </Button>
   );
+}
+
+/** One word for how the list keeps up: the router's push, the interval, or only the Refresh control. */
+function listStateLabel(connected: boolean, watching: boolean, refreshSeconds: number): string {
+  if (!connected) return "offline";
+  if (watching) return "live";
+  return refreshSeconds > 0 ? "polling" : "manual";
 }
 
 /**

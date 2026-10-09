@@ -9,11 +9,17 @@
  * `NdmspcViewport` is the presentational grid this is built on; a caller that wants the source
  * itself (`show`, `setLayout`, its own dispatch) uses `useNdmspcViewport` directly.
  */
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import type { ReactNode } from "react";
 
 import { SlidersHorizontal } from "lucide-react";
 
+import {
+  getCombinationState,
+  padLayoutOf,
+  setPadLayout,
+  subscribeCombinationState,
+} from "../../explorer/state";
 import type { NdmspcRoomSession } from "../../room";
 import { cn } from "../../utils";
 import { sessionDispatcher, useNdmspcViewport } from "../../viewport";
@@ -94,12 +100,29 @@ export default function NdmspcPadView({
   empty,
   className,
 }: NdmspcPadViewProps) {
+  // The grid belongs to the room's working state when this view is in a room (so the **Save state** button
+  // carries it and a reload brings it back), and to a plain browser key when it is not (a demo pane with no
+  // session to key it by). One source or the other, never both: the room's state wins while it is bound.
+  const combination = useSyncExternalStore(
+    subscribeCombinationState,
+    getCombinationState,
+    getCombinationState,
+  );
+  const bound = combination.room !== "";
+  const scope = { group: group ?? "", session: sessionId ?? "" };
+  const storedGrid = (): NdmspcPadLayoutPatch =>
+    bound ? padLayoutOf(scope) : rememberedGrid(storageKey);
+  const keepGrid = (next: NdmspcPadLayout): void => {
+    if (bound) setPadLayout(scope, gridPatchOf(next));
+    else rememberGrid(storageKey, next);
+  };
+
   // Seeded once: a caller passing an inline `layout` or `objects` must not rebuild the source (and
   // lose the pads) on every render. A remembered grid — what the viewer last shaped — comes last,
   // since it is the more recent word on the subject.
   const [seed] = useState<NdmspcPadLayout>(() => ({
     ...(layout ?? padOf(objects)),
-    ...rememberedGrid(storageKey),
+    ...storedGrid(),
   }));
   /** Whether there is anything to put back, i.e. whether this view was given pads to start from. */
   const hasDefaults = layout !== undefined || (objects !== undefined && objects.length > 0);
@@ -140,18 +163,21 @@ export default function NdmspcPadView({
   // Only the arrangement is touched; the pads themselves are the viewport's (restored per group).
   const source = viewport.source;
   useEffect(() => {
-    source.setLayout({
-      pads: source.getState().layout.pads,
-      ...baseGrid,
-      ...rememberedGrid(storageKey),
-    });
-  }, [source, storageKey, baseGrid]);
+    // The grid for this scope: the room's working state when it is bound, else the browser key. Read
+    // inline so the dependencies below are exactly what this effect reads.
+    const grid = bound
+      ? padLayoutOf({ group: group ?? "", session: sessionId ?? "" })
+      : rememberedGrid(storageKey);
+    source.setLayout({ pads: source.getState().layout.pads, ...baseGrid, ...grid });
+    // Re-applied when the scope changes (a different group/session) or the room's state binds, so a
+    // restored grid lands even though the source was first built before the room's state was loaded.
+  }, [source, storageKey, baseGrid, bound, group, sessionId]);
 
   /** Merge a grid change in, and remember it for next time. */
   const change = (patch: NdmspcPadLayoutPatch) => {
     const next = { ...viewport.layout, ...patch };
     viewport.source.setLayout(next);
-    rememberGrid(storageKey, next);
+    keepGrid(next);
   };
 
   // The pads it started from are the component's own business, so a viewer can always put them back:
@@ -159,7 +185,7 @@ export default function NdmspcPadView({
   // following a stream) gets no such button.
   const loadDefaults = () => {
     viewport.source.setLayout(seed);
-    rememberGrid(storageKey, seed);
+    keepGrid(seed);
   };
   // Outlined, not a muted ghost: on the empty state this is the only control on screen, and a
   // borderless grey word there does not read as one.

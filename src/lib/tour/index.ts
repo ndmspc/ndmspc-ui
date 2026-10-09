@@ -7,7 +7,7 @@
  */
 export { tourCatalogue } from "./catalogue";
 export { buildSteps, tourSteps } from "./steps";
-export { markTourSeen, tourSeen } from "./seen";
+export { forgetTour, helpTipSeen, markHelpTipSeen, markTourSeen, tourSeen } from "./seen";
 export { actionOfTool, groupOfTool, pathOfAction, toolTourSteps, tourLabelOf } from "./tools";
 export {
   backTour,
@@ -21,7 +21,6 @@ export {
   setTourContext,
   setTourFocus,
   setTourIndex,
-  startRoomsTour,
   startToolTour,
   startTour,
   stopTour,

@@ -9,12 +9,55 @@
  */
 import type { NdmspcMcpTool } from "../mcp";
 import type { NdmspcRoomSession } from "../room/NdmspcRoomSession";
+import type { NdmspcCombinationNode } from "../room/types";
 import { splitToolName } from "../tools";
 import type { NdmspcRenderAction } from "../viewport/types";
 
 /** The tool name of a handler key (`ngnt/map` → `ngnt_map`). */
 export function toolNameOf(handlerKey: string): string {
   return handlerKey.replace(/\//g, "_");
+}
+
+/**
+ * A tool's action as a handler key (`ngnt_reshape` → `ngnt/reshape`).
+ *
+ * The room's own published key (`_meta["ndmspc.io/action"]`) is used when it is there, since the MCP name
+ * flattens a key with a subgroup in a way that cannot be undone (`ndmspc_ngnt_open`); otherwise it is read
+ * back out of the name.
+ */
+export function actionOfTool(tool: NdmspcMcpTool): string {
+  if (tool.action !== undefined && tool.action !== "") return tool.action;
+  const { group, action } = splitToolName(tool.name);
+  return group === "" ? action : `${group}/${action}`;
+}
+
+/**
+ * The branch a tour's focus opens: `sessionPath` up to the node whose action is the focused tool's
+ * prerequisite, or `[]` when the tool starts a combination.
+ *
+ * The focus names an action, not a node: the pane puts the fresh form where that action may be added
+ * (below its prerequisite, or at the top). A prerequisite that has not run leaves the path empty, so the
+ * form appears where the pipeline starts rather than pointing at another session's node.
+ */
+export function focusBranchOf(
+  action: string,
+  sessionPath: string[],
+  roots: NdmspcCombinationNode[],
+  tools: NdmspcMcpTool[],
+): string[] {
+  const tool = tools.find((candidate) => actionOfTool(candidate) === action);
+  const parent = (tool?.dependsOn ?? [])[0];
+  if (parent === undefined) return [];
+  const out: string[] = [];
+  let siblings = roots;
+  for (const id of sessionPath) {
+    const node = siblings.find((one) => one.id === id);
+    if (node === undefined) break;
+    out.push(id);
+    if (node.action === parent) return out;
+    siblings = node.children;
+  }
+  return out;
 }
 
 /**

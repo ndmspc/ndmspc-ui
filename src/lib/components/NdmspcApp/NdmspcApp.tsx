@@ -33,6 +33,11 @@ export interface NdmspcAppProps {
   /** Seconds between automatic room-list refreshes (`0` = manual only). */
   roomsRefreshSeconds?: number;
   /**
+   * How many room versions the update dialog lists before its menu scrolls. Defaults to the rooms
+   * view's own ten; set it to decide that for the deployment instead of rebuilding the page.
+   */
+  roomsVersionRows?: number;
+  /**
    * Identities that may see every room, not only their own (emails or user names), spelled the way
    * the router's own `NDMSPC_ROOM_ADMINS` spells them. This decides what the view *shows* - the
    * owner column, whether it is looking at its own rooms - while the router is what enforces it.
@@ -65,6 +70,11 @@ export interface NdmspcAppProps {
    * `VITE_NDMSPC_ROOM_TOOLS_VIEW`.
    */
   roomToolsView?: NdmspcToolsView;
+  /**
+   * Show the signed-in user in the app's own header (rendered by `NdmspcLogin`). Defaults to `true`.
+   * Set `false` when the host renders its own toolbar, so the user appears in one place rather than two.
+   */
+  showUserInfo?: boolean;
 }
 
 export default function NdmspcApp({
@@ -72,11 +82,13 @@ export default function NdmspcApp({
   authService,
   roomsBaseUrl,
   roomsRefreshSeconds,
+  roomsVersionRows,
   roomsAdmins,
   roomsUser,
   roomsEnabled = true,
   roomApiUrl,
   roomToolsView,
+  showUserInfo = true,
 }: NdmspcAppProps) {
   // Entering a room from the list swaps the root for the single-room view, pointed
   // at that room's `/api` URL; "Back" clears it. `null` = showing the room list.
@@ -99,20 +111,21 @@ export default function NdmspcApp({
       <NdmspcRooms
         baseUrl={roomsBaseUrl}
         refreshSeconds={roomsRefreshSeconds}
+        {...(roomsVersionRows === undefined ? {} : { versionRows: roomsVersionRows })}
         admins={roomsAdmins}
         currentUser={roomsUser}
         onEnterRoom={(apiUrl, room) => setEntered({ apiUrl, room })}
-        title="NDMSPC Rooms"
+        title="Rooms"
       />
     ) : (
-      <NdmspcRoom apiUrl={roomApiUrl} toolsView={roomToolsView} title="NDMSPC Room" />
+      <NdmspcRoom apiUrl={roomApiUrl} toolsView={roomToolsView} title="Room" />
     );
 
   if (!auth && !authService) return content;
 
   return (
     <NdmspcAuthProvider config={auth} service={authService}>
-      <NdmspcLogin>{content}</NdmspcLogin>
+      <NdmspcLogin showUserInfo={showUserInfo}>{content}</NdmspcLogin>
     </NdmspcAuthProvider>
   );
 }

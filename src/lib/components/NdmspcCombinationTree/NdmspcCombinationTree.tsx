@@ -12,6 +12,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { NdmspcRoomSession } from "../../room/NdmspcRoomSession";
 import type { NdmspcCombinationNode } from "../../room/types";
 import { groupOfAction } from "../../explorer/group";
+import { controlToolName } from "../../tools";
 import { cn } from "../../utils";
 import { Button } from "../ui/button";
 
@@ -97,7 +98,9 @@ export default function NdmspcCombinationTree({
     sessions.find((one) => one.id === rootId)?.label ?? fallback;
   const switchSession = (id: string) => {
     if (id === "" || id === state.activeSession) return;
-    void session.invoke("session", { method: "PATCH", session: id }).catch(() => {});
+    void session
+      .invoke(controlToolName(state.tools, "session"), { method: "PATCH", session: id })
+      .catch(() => {});
   };
 
   const toggle = (id: string) => {

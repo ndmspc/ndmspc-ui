@@ -10,6 +10,7 @@
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 
 import { NdmspcRoomService } from "../rooms/NdmspcRoomService";
+import type { NdmspcRoomDeleteReport } from "../rooms/NdmspcRoomService";
 import type {
   NdmspcRoomBackup,
   NdmspcRoomConfig,
@@ -58,8 +59,15 @@ export interface NdmspcRoomsApi extends NdmspcRoomStateSnapshot {
   refreshCapacity: () => Promise<void>;
   /** Reads one room's session - what a backup would store for it - into the snapshot. */
   readSession: (room: string) => Promise<void>;
+  /**
+   * Says which room the view is showing, so the router pushes that room's session (topic `room/<id>`).
+   * An empty room watches the list alone.
+   */
+  watchRoom: (room: string) => void;
   status: (room: string) => Promise<void>;
   close: (room: string) => Promise<void>;
+  /** Deletes several rooms one at a time; what went and what would not comes back in the report. */
+  closeMany: (rooms: readonly string[]) => Promise<NdmspcRoomDeleteReport>;
   backup: () => Promise<NdmspcRoomBackup | null>;
   /** Ensures and replays the rooms of a backup document; `replace` deletes the existing ones first. */
   restore: (
@@ -126,8 +134,10 @@ export function useNdmspcRooms(options: NdmspcRoomServiceOptions): NdmspcRoomsAp
     versions: service.versions,
     refreshCapacity: service.refreshCapacity,
     readSession: service.readSession,
+    watchRoom: service.watchRoom,
     status: service.status,
     close: service.close,
+    closeMany: service.closeMany,
     backup: service.backup,
     restore: service.restore,
     exportRoom: service.exportRoom,

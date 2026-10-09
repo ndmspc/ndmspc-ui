@@ -4,13 +4,16 @@
  * The Explorer's working pane: the combination as a **stack of elements**, one per level — the file,
  * the reshapes under it, the maps under those. Each element carries its own arguments and, beside them,
  * the configurations that already exist at that level, so a step that has been used before is picked
- * rather than typed again. Picking a configuration loads its arguments into the element; a level with
- * nothing to pick starts from the server's live defaults.
+ * rather than typed again.
  *
- * Modelled on the legacy `app_old` Inspector (`components/forms/SidebarForm.tsx`), which showed a
- * combination the same way — one collapsible section per step, the pipeline legible at a glance — but
- * driven here by the room's own tree and schemas. The rules for what a level offers live in
- * `explorer/stack.ts`, away from this file, because they are the part worth testing.
+ * The working state (the picked branch, the steps saved but not created, the tour's focus, whether the
+ * next form is revealed) lives in the shared **combination state** (`explorer/state.ts`), keyed by this
+ * pane's scope — the group and the session. So the pane, the Combinations dialog and the tour all read
+ * one source, and switching session/group cannot leave one pane's work on another. The Explorer mounts
+ * this with a `key` of its scope, so local state (typing, disclosure) is discarded on a scope change.
+ *
+ * The rules for what a level offers live in `explorer/stack.ts`, away from this file, because they are
+ * the part worth testing.
  */
 import {
   ChevronDown,
@@ -19,22 +22,33 @@ import {
   ChevronsUpDown,
   Loader2,
   Play,
-  Plus,
   SlidersHorizontal,
   Trash2,
 } from "lucide-react";
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 
 import {
-  childTools,
   createdPathOf,
   dispatchFieldAction,
   failureOf,
+  focusBranchOf,
   toolNameOf,
 } from "../../explorer/actions";
 import SchemaFields from "../../explorer/schemaFields";
-import type { StackDraft, StackElement } from "../../explorer/stack";
+import type { StackElement } from "../../explorer/stack";
 import { carriedDrafts, stackOf } from "../../explorer/stack";
+import type { NdmspcCombinationScope } from "../../explorer/state";
+import {
+  advance,
+  focusApplies,
+  getCombinationState,
+  newStep,
+  pick,
+  resolvePath,
+  saveDraft,
+  sessionWorkOf,
+  subscribeCombinationState,
+} from "../../explorer/state";
 import type { NdmspcMcpTool } from "../../mcp";
 import type { NdmspcRoomSession } from "../../room/NdmspcRoomSession";
 import type { NdmspcCombinationNode, NdmspcWorkspace } from "../../room/types";
@@ -56,7 +70,7 @@ export interface NdmspcCombinationEditorProps {
   title?: string;
   /** The tools of the group being shown: what may follow what, and what a step's fields are. */
   tools: NdmspcMcpTool[];
-  /** The group being shown, so the browser below lists the same one. */
+  /** The group being shown — part of this pane's scope. */
   group?: string;
   /** Whether a tool listing is in flight (the room's tools arrive after it connects). */
   toolsLoading: boolean;
@@ -70,11 +84,9 @@ export interface NdmspcCombinationEditorProps {
   readOnly: boolean;
   /** The combination tree's roots — the configurations the room holds. */
   roots: NdmspcCombinationNode[];
-  /** The picked node ids, root first: the branch the stack walks. */
-  path: string[];
   /** The room's live chain (`combinations.active`), to tell a live step from one needing a rerun. */
   active?: string[];
-  /** The session the pane is on (its root's id): the run dialog lists only that session's combination. */
+  /** The session the pane is on (its root's id) — part of this pane's scope, and the run dialog's scope. */
   sessionId?: string;
   /** The room's live sessions (their root ids), so the run dialog reads each open session as "on server". */
   sessionIds?: string[];
@@ -85,14 +97,11 @@ export interface NdmspcCombinationEditorProps {
   runOpen?: boolean;
   /** Called when the run dialog asks to close. */
   onRunClose?: () => void;
-  /** Called with the path to select — a picked configuration, a created step, or a parent after a delete. */
-  onSelect: (path: string[]) => void;
-  /** The action a fresh level should describe (a tour's "open this tool's step"); "" when none. */
-  prefer?: string;
-  /** Whether a tour is opening a step: reveal the next form even before its **+** is pressed. */
-  focus?: boolean;
-  /** The values a tour opens the preferred step's form with (else the room's live defaults). */
-  preferParams?: Record<string, unknown>;
+  /**
+   * Called with a session id when the **root** picker picks another session — the root step is the
+   * session, so picking one switches the room to it (shared, every client follows).
+   */
+  onSessionChange?: (id: string) => void;
   className?: string;
 }
 
@@ -107,41 +116,40 @@ export default function NdmspcCombinationEditor({
   workspace,
   readOnly,
   roots,
-  path,
   active = [],
   sessionId,
   sessionIds,
   runOpen,
   onRunClose,
-  onSelect,
-  prefer = "",
-  focus = false,
-  preferParams,
+  onSessionChange,
   className,
 }: NdmspcCombinationEditorProps) {
   const blocked = blockReason(readOnly, tools, toolsLoading, toolsError, toolsHint);
-  /**
-   * The steps the user saved in the pane, by level: the configuration being built forward. A save holds
-   * the step's arguments on the client rather than running it — the header Run then creates the chain.
-   */
-  const [saved, setSaved] = useState<Record<number, StackDraft>>({});
-  /** Whether the branch is showing the next action's form, revealed by a step's **+**. */
-  const [adding, setAdding] = useState(false);
+  /** This pane's scope: the group and the session. Everything it reads and writes is keyed by it. */
+  const scope: NdmspcCombinationScope = { group: group ?? "", session: sessionId ?? "" };
+  const store = useSyncExternalStore(
+    subscribeCombinationState,
+    getCombinationState,
+    getCombinationState,
+  );
+  const work = sessionWorkOf(store, scope);
+  // The branch as stored, trimmed to the nodes that exist, then the tour's branch when a step is focused.
+  // The tree walked is the whole group's: the root level's picker lists every session, because the root
+  // step *is* the session — the first row is which one the room is on.
+  const pickPath = resolvePath(scope.session, work.pick, roots, active);
+  const focus = focusApplies(store.focus, scope) ? store.focus : null;
+  const path = focus === null ? pickPath : focusBranchOf(focus.action, pickPath, roots, tools);
   const elements = stackOf({
     roots,
     path,
     tools,
     workspace,
     readOnly,
-    showNext: adding || focus,
-    saved,
-    ...(prefer === "" ? {} : { prefer }),
-    ...(preferParams === undefined ? {} : { preferParams }),
+    showNext: work.reveal || focus !== null,
+    saved: work.drafts,
+    ...(focus === null ? {} : { prefer: focus.action }),
+    ...(focus === null || focus.params === undefined ? {} : { preferParams: focus.params }),
   });
-  // The element being worked on: the first one that describes a step that does not exist yet, else the
-  // deepest. It is the one that starts open, so the stack reads as a summary with the live step in
-  // front. Which elements are open is the pane's business rather than each element's, since collapsing
-  // them all is one action about all of them.
   /** The nodes a run has produced while this pane was up, so a session it just started counts as run. */
   const [ran, setRan] = useState<Set<string>>(() => new Set());
   // A session that has been started but has not run its first step is working on that first step: its
@@ -192,25 +200,22 @@ export default function NdmspcCombinationEditor({
     setAuto(on);
   };
 
-  /** Looking at a step (or picking one): the next action's form is not what was asked for, so it goes. */
+  /**
+   * Looking at a step, or picking one. A **root** pick is picking the session — the root step is the
+   * session — so the room is switched to it rather than the branch merely recorded; anything below is a
+   * configuration at that level, which the store holds for this session.
+   */
   const select = (next: string[]) => {
-    setAdding(false);
-    setSaved({});
-    onSelect(next);
+    if (next.length === 1 && next[0] !== scope.session && onSessionChange !== undefined) {
+      onSessionChange(next[0] ?? "");
+      return;
+    }
+    pick(scope, next);
   };
 
   /** Asking for a step that does not exist at this level: show its create form there. */
   const newStepAt = (depth: number) => {
-    setAdding(true);
-    setSaved((current) => withoutSavedFrom(current, depth));
-    onSelect(path.slice(0, depth));
-  };
-
-  /** Asking for the next step under this one: keep the branch and show the form below it. */
-  const addNextAt = (depth: number) => {
-    setAdding(true);
-    setSaved((current) => withoutSavedFrom(current, depth + 1));
-    onSelect(path.slice(0, depth + 1));
+    newStep(scope, path, depth);
   };
 
   /**
@@ -218,25 +223,15 @@ export default function NdmspcCombinationEditor({
    * does not lose it: the step stays saved (and shown as such) until it succeeds or the pane moves on.
    */
   const saveStep = (depth: number, action: string, values: Record<string, unknown>) => {
-    setSaved((current) => ({ ...current, [depth]: { action, values } }));
+    saveDraft(scope, depth, action, values);
   };
 
   /**
    * A step that ran: the branch grew, so the pane moves on — and a run that replaced a node carries the
-   * chain that hung below it along, so the tail is not lost (see {@link carriedFrom}).
+   * chain that hung below it along, so the tail is not lost (see `carriedDrafts`).
    */
-  const advance = (next: string[]) => {
-    const created = next.length - 1;
-    setSaved((current) => {
-      const kept: Record<number, StackDraft> = {};
-      for (const [key, value] of Object.entries(current)) {
-        const depth = Number(key);
-        if (depth > created) kept[depth] = value;
-      }
-      return { ...kept, ...carriedDrafts(roots, path, next) };
-    });
-    setAdding(true);
-    onSelect(next);
+  const advanced = (next: string[]) => {
+    advance(scope, next, carriedDrafts(roots, path, next));
   };
 
   const anyOpen = elements.some((one) => shown.has(one.depth));
@@ -312,32 +307,31 @@ export default function NdmspcCombinationEditor({
           <div className="space-y-1">
             {stack.map((element) => (
               <NdmspcElement
-                // The fields are reseeded when the step being described changes, so a pick lands; the
-                // level is part of the key too, so a level keeps its own values as the stack grows; and
-                // the server's defaults are part of it, so a form mounts empty and is reseeded when the
-                // step it follows publishes them (the room sends them a moment after the run's reply,
-                // which is what fills `map` once `reshape` has run).
-                key={`${element.depth}:${element.action}:${element.nodeId}:${defaultsKey(element.schema)}`}
+                // A step that exists is identified by the node it is; its form must not be thrown away when
+                // the room refreshes that node's values, or typing would be lost. A *fresh* level (nothing
+                // created there yet) is identified by what it was seeded with instead: re-seeding it — a tour
+                // moving to another step, or the same step opened again — starts a clean form rather than
+                // keeping what was typed into the previous one. That is what makes the tour's own file (its
+                // first `open`, say) survive a second run of the tour.
+                key={`${element.depth}:${element.action}:${element.nodeId}${
+                  element.nodeId === "" ? `:${JSON.stringify(element.values)}` : ""
+                }`}
                 session={session}
                 element={element}
                 path={path}
+                firstStep={element.options.length === 0}
                 open={shown.has(element.depth)}
                 onToggle={() => toggle(element.depth)}
                 readOnly={readOnly}
                 onSelect={select}
                 onNewStep={() => newStepAt(element.depth)}
-                onAdvanced={advance}
+                onAdvanced={advanced}
                 {...(readOnly
                   ? {}
                   : {
                       onSave: (values: Record<string, unknown>) =>
                         saveStep(element.depth, element.action, values),
                     })}
-                {...(readOnly ||
-                (element.nodeId === "" && element.draft !== true) ||
-                childTools(tools, element.action).length === 0
-                  ? {}
-                  : { onAdd: () => addNextAt(element.depth) })}
                 onRan={(nodeId) => setRan((previous) => new Set(previous).add(nodeId))}
                 anchor={element.nodeId === "" && element.draft !== true}
               />
@@ -360,6 +354,7 @@ export default function NdmspcCombinationEditor({
           {...(sessionIds === undefined || sessionIds.length === 0 ? {} : { sessionIds })}
           {...(path.length === 0 ? {} : { selectedId: path[path.length - 1] })}
           {...(path.length === 0 ? {} : { pickedPath: path })}
+          {...(Object.keys(work.drafts).length === 0 ? {} : { saved: work.drafts })}
           onSelect={select}
           onClose={closeRun}
         />
@@ -373,6 +368,7 @@ function NdmspcElement({
   session,
   element,
   path,
+  firstStep,
   open,
   onToggle,
   readOnly,
@@ -380,7 +376,6 @@ function NdmspcElement({
   onNewStep,
   onSave,
   onAdvanced,
-  onAdd,
   onRan,
   anchor = false,
 }: {
@@ -394,23 +389,36 @@ function NdmspcElement({
   onToggle: () => void;
   readOnly: boolean;
   onSelect: (path: string[]) => void;
-  /** Called when the picker's "New step" is chosen: describe a step not created at this level. */
+  /** Called when the picker's "New step" (or "New session", at the first level) is chosen. */
   onNewStep: () => void;
   /** Called with the fields' values before a run: hold the configuration so a refusal does not lose it. */
   onSave?: (values: Record<string, unknown>) => void;
   /** Called with the path a successful run produced, so the pane can move on to the next step. */
   onAdvanced: (path: string[]) => void;
-  /** Called when **+** is pressed: reveal the next action's form below this step. */
-  onAdd?: () => void;
   /** Called with the node id a run produced, once it succeeded. */
   onRan: (nodeId: string) => void;
   /** Whether this element describes a step not created yet: the tutorial anchors Save & Run here. */
   anchor?: boolean;
+  /** Whether this element's level holds no configuration yet: the *first* step there, which the sample seeds. */
+  firstStep: boolean;
 }) {
-  const [values, setValues] = useState<Record<string, unknown>>(() => element.values);
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  /**
+   * What the user has put in the fields, by name — and nothing else. What the form shows, and what
+   * **Save & Run** sends, is *derived* from this over the tool's own defaults and the step's arguments, most
+   * specific last. So an answer arriving a moment after a run fills the fields it knows, leaves what the user
+   * typed alone, and the button always sends what is on screen.
+   *
+   * The tool's defaults are the sample it declares (`file` for `open`), and they seed only the **first** step
+   * of that action in the room: a second combination starts empty rather than on the file the last one used.
+   */
+  const [typed, setTyped] = useState<Record<string, unknown>>({});
+  const seed = firstStep ? defaultArguments(element.schema) : {};
+  const values = { ...seed, ...element.values, ...typed };
+  const setValues = (next: Record<string, unknown>) =>
+    setTyped((current) => ({ ...current, ...next }));
 
   // Where this step hangs: everything picked above it (the roots for the first element).
   const parentPath = path.slice(0, element.depth);
@@ -418,6 +426,16 @@ function NdmspcElement({
   const picked = element.options.find((one) => one.id === element.nodeId);
   const short =
     element.tool === undefined ? element.action : splitToolName(element.tool.name).action;
+  // At the first level the step **is** the session (its root): its list is the room's sessions and its
+  // "new" starts another session. Below, the list is the step's own configurations and the "new" is a step.
+  const atRoot = element.depth === 0;
+  const newLabel = atRoot ? "New session" : "New step";
+  const stepLabel = (one: { label: string }) => (atRoot ? one.label : `Step: ${one.label}`);
+  // Deleting the first level deletes the **session** (its root is the session), so it says so.
+  const deleteTitle = atRoot
+    ? "Delete this session and everything in it"
+    : "Delete this step and everything under it";
+  const deleteLabel = atRoot ? "Delete this session" : "Delete this step";
 
   // **Save & Run**: hold the configuration, then create/refresh the step. Identical arguments are the
   // same instance (the server refreshes it), changed ones are a new instance and come back as a sibling —
@@ -475,41 +493,48 @@ function NdmspcElement({
     // No card around a step: the faint left rule under it is what carries the structure, as the legacy
     // inspector's accordion did — a stack of steps rather than a row of boxes.
     <div>
-      <div className="flex items-center gap-1.5">
-        {/* The step's own name opens and closes it, as the chevron at the row's end does. */}
-        <button
-          type="button"
-          onClick={onToggle}
-          title={open ? "Collapse" : "Expand"}
-          aria-expanded={open}
-          className="shrink-0 rounded text-[11px] font-bold tracking-tight text-muted-foreground uppercase transition-colors hover:text-foreground"
-        >
-          {short}
-        </button>
-        {element.draft === true ? (
-          <span
-            className="shrink-0 rounded-full bg-amber-500/10 px-1.5 py-0.5 text-[9px] tracking-wide text-amber-600 uppercase"
-            title="Saved here, not created on the room yet"
+      {/* The tour talks about a step before it talks about what is inside it. The step as a whole, its
+          identifier and its name are anchored on **the step the tour has in focus** - so the tour can
+          frame the step a run produced, not only the session's first. The row (`own-step`) stays on the
+          first step of the tree: that is where a user takes over. */}
+      {/* The tour frames a opened step as a whole (`step-block`); at the first level, before anything is
+          being opened, the row *is* the session, so the session surface's own target sits here. */}
+      <div
+        {...(anchor
+          ? { "data-tour": "step-block" }
+          : atRoot
+            ? { "data-tour": "room-session" }
+            : {})}
+      >
+        <div className="flex items-center gap-1.5" data-tour="own-step">
+          {/* The step's own name opens and closes it, as the chevron at the row's end does. */}
+          <button
+            type="button"
+            onClick={onToggle}
+            title={open ? "Collapse" : "Expand"}
+            aria-expanded={open}
+            {...(anchor ? { "data-tour": "step-name" } : {})}
+            className="shrink-0 rounded text-[11px] font-bold tracking-tight text-muted-foreground uppercase transition-colors hover:text-foreground"
           >
-            saved
-          </span>
-        ) : null}
-        {/* The configurations at this level *are* this step's name, so the picker sits where the name
-            would be rather than being repeated down in the settings. Picking one selects that node, which
-            is what re-scopes the element under it; "New step" puts this level back to describing
-            something not created yet. */}
-        {element.options.length === 0 ? (
-          <span
-            className="min-w-0 flex-1 truncate text-[11px] text-muted-foreground"
-            title={element.action}
-          >
-            {picked === undefined ? "Step: not created yet" : `Step: ${picked.label}`}
-          </span>
-        ) : (
+            {short}
+          </button>
+          {element.draft === true ? (
+            <span
+              className="shrink-0 rounded-full bg-amber-500/10 px-1.5 py-0.5 text-[9px] tracking-wide text-amber-600 uppercase"
+              title="Saved here, not created on the room yet"
+            >
+              saved
+            </span>
+          ) : null}
+          {/* The configurations that exist at this level *are* this step's name, so the picker sits where
+            the name would be: picking one selects that node (re-scoping the element under it), and **New
+            step** puts the level back to a step not created yet — there is no separate add button. The
+            first level's list is the room's **sessions** (its own root *is* the session), so its "new"
+            reads **New session**. */}
           <Select
             items={{
-              ...(readOnly ? {} : { [NEW_STEP]: "New step" }),
-              ...Object.fromEntries(element.options.map((one) => [one.id, `Step: ${one.label}`])),
+              ...(readOnly ? {} : { [NEW_STEP]: newLabel }),
+              ...Object.fromEntries(element.options.map((one) => [one.id, stepLabel(one)])),
             }}
             value={element.nodeId === "" ? NEW_STEP : element.nodeId}
             onValueChange={(next: string | null) => {
@@ -518,23 +543,36 @@ function NdmspcElement({
               else onSelect([...parentPath, next]);
             }}
           >
-            <SelectTrigger className="h-6 min-w-0 flex-1 rounded-sm border-none bg-muted/30 px-2 text-[10px]">
-              {/* Say it is a step, not the step's own attribute (the filename an `open` takes, say). */}
+            <SelectTrigger
+              // The step's own identifier, and — at the first level — the session picker the tour points at
+              // once a session exists. One target at a time: a fresh root is the identifier, a picked one
+              // the session picker.
+              {...(anchor
+                ? { "data-tour": "step-identifier" }
+                : atRoot
+                  ? { "data-tour": "session-picker" }
+                  : {})}
+              className="h-6 min-w-0 flex-1 rounded-sm border-none bg-muted/30 px-2 text-[10px]"
+            >
               <SelectValue>
-                {element.nodeId === "" ? "New step" : `Step: ${picked?.label ?? element.nodeId}`}
+                {element.nodeId === ""
+                  ? newLabel
+                  : atRoot
+                    ? (picked?.label ?? element.nodeId)
+                    : `Step: ${picked?.label ?? element.nodeId}`}
               </SelectValue>
             </SelectTrigger>
             <SelectContent>
               {readOnly ? null : (
-                <SelectItem value={NEW_STEP} label="New step" className="text-[10px]">
-                  New step
+                <SelectItem value={NEW_STEP} label={newLabel} className="text-[10px]">
+                  {newLabel}
                 </SelectItem>
               )}
               {element.options.map((one) => (
                 <SelectItem
                   key={one.id}
                   value={one.id}
-                  label={`Step: ${one.label}`}
+                  label={stepLabel(one)}
                   className="text-[10px]"
                 >
                   {one.label}
@@ -543,97 +581,94 @@ function NdmspcElement({
               ))}
             </SelectContent>
           </Select>
-        )}
-        {/* **+** reveals the next step's form without running anything; **Save & Run** (in the settings
-            below) holds this step's configuration and runs it. */}
-        {onAdd === undefined ? null : (
-          <Button
-            type="button"
-            size="icon-sm"
-            variant="ghost"
-            onClick={onAdd}
-            title="Add the next step"
-            aria-label="Add the next step"
-          >
-            <Plus className="h-3.5 w-3.5" />
-          </Button>
-        )}
-        {readOnly || here === undefined ? null : confirming ? (
-          <>
+          {readOnly || here === undefined ? null : confirming ? (
+            <>
+              <Button
+                type="button"
+                size="sm"
+                variant="destructive"
+                className="h-6 px-2 text-[10px]"
+                disabled={busy}
+                onClick={remove}
+                title={deleteTitle}
+              >
+                {busy ? (
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                ) : (
+                  <Trash2 className="h-3 w-3" />
+                )}
+                Delete
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                className="h-6 px-2 text-[10px]"
+                disabled={busy}
+                onClick={() => setConfirming(false)}
+              >
+                Cancel
+              </Button>
+            </>
+          ) : (
             <Button
               type="button"
-              size="sm"
-              variant="destructive"
-              className="h-6 px-2 text-[10px]"
-              disabled={busy}
-              onClick={remove}
-              title="Delete this step and everything under it"
-            >
-              {busy ? <Loader2 className="h-3 w-3 animate-spin" /> : <Trash2 className="h-3 w-3" />}
-              Delete
-            </Button>
-            <Button
-              type="button"
-              size="sm"
+              size="icon-sm"
               variant="ghost"
-              className="h-6 px-2 text-[10px]"
-              disabled={busy}
-              onClick={() => setConfirming(false)}
+              onClick={() => setConfirming(true)}
+              title={deleteTitle}
+              aria-label={deleteLabel}
             >
-              Cancel
+              <Trash2 className="h-3.5 w-3.5" />
             </Button>
-          </>
-        ) : (
-          <Button
-            type="button"
-            size="icon-sm"
-            variant="ghost"
-            onClick={() => setConfirming(true)}
-            title="Delete this step and everything under it"
-            aria-label="Delete this step"
-          >
-            <Trash2 className="h-3.5 w-3.5" />
-          </Button>
-        )}
-        {/* The chevron ends the row, as the legacy inspector's trigger did: left to right, the row reads
+          )}
+          {/* The chevron ends the row, as the legacy inspector's trigger did: left to right, the row reads
             what the step is, what may be done to it, and whether it is open. */}
-        <button
-          type="button"
-          onClick={onToggle}
-          title={open ? "Collapse" : "Expand"}
-          aria-expanded={open}
-          className="shrink-0 rounded p-0.5 text-muted-foreground transition-colors hover:text-foreground"
-        >
-          {open ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
-        </button>
+          <button
+            type="button"
+            onClick={onToggle}
+            title={open ? "Collapse" : "Expand"}
+            aria-expanded={open}
+            className="shrink-0 rounded p-0.5 text-muted-foreground transition-colors hover:text-foreground"
+          >
+            {open ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
+          </button>
+        </div>
+
+        {/* The settings sit behind a faint left rule, indented — the legacy inspector's
+          `pl-3 border-l ml-1 border-primary/10`, which is what makes a stack read as nested steps. */}
+        {open ? (
+          <div
+            className="ml-1 space-y-3 border-l border-primary/10 pb-3 pl-3"
+            {...(anchor ? { "data-tour": "step-form" } : {})}
+          >
+            {element.schema === undefined ? null : (
+              <SchemaFields
+                schema={element.schema}
+                values={values}
+                onChange={setValues}
+                disabled={busy}
+                onAction={(action) => {
+                  // Say why when the room refuses a click - a folder that will not expand, an object that
+                  // will not draw - on the step's own error line. Without it a refused click looks like a
+                  // dead control, and the reason is only in the message log.
+                  void dispatchFieldAction(session, action, parentPath)
+                    .then((payload: unknown) => setError(failureOf(payload)))
+                    .catch((reason: unknown) => setError(messageOf(reason)));
+                }}
+              />
+            )}
+          </div>
+        ) : null}
       </div>
 
-      {/* The settings sit behind a faint left rule, indented — the legacy inspector's
-          `pl-3 border-l ml-1 border-primary/10`, which is what makes a stack read as nested steps. */}
+      {/* What a step *does* sits under the same rule but outside the step the tour frames (`step-block`
+          above): a click meant for the tour's card must not be able to land on Save & Run while a tour is
+          still explaining the step. */}
       {open ? (
-        <div
-          className="ml-1 space-y-3 border-l border-primary/10 pb-2 pl-3"
-          {...(anchor ? { "data-tour": "step-form" } : {})}
-        >
-          {element.schema === undefined ? null : (
-            <SchemaFields
-              schema={element.schema}
-              values={values}
-              onChange={setValues}
-              disabled={busy}
-              onAction={(action) => {
-                // Say why when the room refuses a click - a folder that will not expand, an object that
-                // will not draw - on the step's own error line. Without it a refused click looks like a
-                // dead control, and the reason is only in the message log.
-                void dispatchFieldAction(session, action, parentPath)
-                  .then((payload: unknown) => setError(failureOf(payload)))
-                  .catch((reason: unknown) => setError(messageOf(reason)));
-              }}
-            />
-          )}
-
+        <div className="ml-1 space-y-3 border-l border-primary/10 pb-2 pl-3">
           {/* A step that works through its own form has nothing to run: its tool says so, and the button
-              and its note stay out (a click in the form is what does the work). */}
+            and its note stay out (a click in the form is what does the work). */}
           <div className="flex flex-wrap items-center gap-2">
             {element.tool?.runButton === false ? null : (
               <Button
@@ -668,32 +703,11 @@ function NdmspcElement({
   );
 }
 
-/**
- * A form's identity: it is remounted when the room's defaults for it change, so a form that was opened
- * before the room's answer arrived still starts from the live values. Typing does not change this key —
- * only the room's defaults do.
- */
-function defaultsKey(schema: Record<string, unknown> | undefined): string {
-  return JSON.stringify(defaultArguments(schema));
-}
-
 /** Whether two open-step sets hold the same levels. */
 function sameOpen(a: ReadonlySet<number>, b: ReadonlySet<number>): boolean {
   if (a.size !== b.size) return false;
   for (const depth of a) if (!b.has(depth)) return false;
   return true;
-}
-
-/** The saved steps that are still ahead of `depth`: changing a level discards the ones saved under it. */
-function withoutSavedFrom(
-  current: Record<number, StackDraft>,
-  depth: number,
-): Record<number, StackDraft> {
-  const next: Record<number, StackDraft> = {};
-  for (const [key, value] of Object.entries(current)) {
-    if (Number(key) < depth) next[Number(key)] = value;
-  }
-  return next;
 }
 
 /** One line saying why the pane has nothing to offer. */

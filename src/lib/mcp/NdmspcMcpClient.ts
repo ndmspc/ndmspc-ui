@@ -207,7 +207,14 @@ function toTool(value: unknown): NdmspcMcpTool {
   const title = asString(tool["title"]);
   const dependsOn = dependsOnOf(tool["_meta"]);
   const runButton = runButtonOf(tool["_meta"]);
+  const explorer = explorerOf(tool["_meta"]);
   const tutorial = tutorialOf(tool["_meta"]);
+  // What the tool says about itself beyond its name: its key, its group, what that group is called, and
+  // the role of a platform control tool. Any of them absent means the room did not publish it.
+  const action = metaString(tool["_meta"], "ndmspc.io/action");
+  const group = metaString(tool["_meta"], "ndmspc.io/group");
+  const groupLabel = metaString(tool["_meta"], "ndmspc.io/groupLabel");
+  const control = metaString(tool["_meta"], "ndmspc.io/control");
   return {
     name: asString(tool["name"]),
     description: asString(tool["description"]),
@@ -215,8 +222,19 @@ function toTool(value: unknown): NdmspcMcpTool {
     ...(title === "" ? {} : { title }),
     ...(dependsOn.length === 0 ? {} : { dependsOn }),
     ...(runButton ? {} : { runButton: false }),
+    ...(explorer ? {} : { explorer: false }),
     ...(tutorial === undefined ? {} : { tutorial }),
+    ...(action === "" ? {} : { action }),
+    ...(group === "" ? {} : { group }),
+    ...(groupLabel === "" ? {} : { groupLabel }),
+    ...(control === "" ? {} : { control }),
   };
+}
+
+/** A string a tool published under one of the `ndmspc.io/*` `_meta` keys ("" when it published none). */
+function metaString(meta: unknown, key: string): string {
+  if (!isRecord(meta)) return "";
+  return asString(meta[key]);
 }
 
 /**
@@ -271,6 +289,16 @@ function tutorialStepsOf(value: unknown): NdmspcTutorialStep[] {
 function runButtonOf(meta: unknown): boolean {
   if (!isRecord(meta)) return true;
   return meta["ndmspc.io/run"] !== false;
+}
+
+/**
+ * Whether a person is offered a tool. A tool that is only ever called on the room's behalf says so under
+ * `_meta["ndmspc.io/explorer"]`; every other tool is offered, so the flag is only ever published as
+ * `false`.
+ */
+function explorerOf(meta: unknown): boolean {
+  if (!isRecord(meta)) return true;
+  return meta["ndmspc.io/explorer"] !== false;
 }
 
 /** The prerequisites a tool published under `_meta["ndmspc.io/dependsOn"]`. */

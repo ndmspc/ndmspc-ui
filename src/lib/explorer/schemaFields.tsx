@@ -183,7 +183,9 @@ function SchemaField({
   const table = isTable(property);
 
   return (
-    <div className="mb-2 space-y-1">
+    // The field carries its own name as a tour anchor, so a tour can talk about an argument by name
+    // ("put any file name here") without knowing anything about the widget it happens to be.
+    <div className="mb-2 space-y-1" data-tour={`field:${name}`}>
       <Label htmlFor={id} className={LABEL_CLASS} title={hint}>
         {/* The key is the argument a tool takes; `title` is what a form calls it. */}
         {typeof property["title"] === "string" ? (property["title"] as string) : name}

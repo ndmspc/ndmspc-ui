@@ -9,8 +9,11 @@
  *   are exactly those lists.
  * - **Pads** — what the analysis draws, wired to the same session, so a Run lands in sight.
  *
- * Running a step and looking at the result used to be two different views; this is the loop in one.
- * Panes are drag-resizable, and the sizes are not persisted (a reload starts from the defaults).
+ * The Explorer's job here is only to decide **which group and which session** are shown (both the room's
+ * own, pushed by the server) and to hand those to the pane. Everything the pane is *doing* — the picked
+ * branch, the steps saved forward, the tour's focus — lives in the shared combination state, keyed by
+ * that scope, so the pane, the Combinations dialog and the tour cannot disagree. The pane is mounted with
+ * a `key` of its scope, so changing group or session remounts it and no local state is carried over.
  *
  * Ported in spirit from the legacy `app_old` Inspector + workspace rail, reworked around the server's
  * combination tree.
@@ -45,8 +48,6 @@ export interface NdmspcExplorerProps {
    * room knows this (its access level); the session alone cannot tell.
    */
   readOnly?: boolean;
-  /** Where the pads pane remembers its grid; see `NdmspcPadView`. */
-  storageKey?: string;
   /**
    * The tool group to show, held by the caller (a room holds one across its views, and the picker sits
    * in the pane above this one). The Explorer keeps its own when this is unset, so it stays usable on
@@ -55,13 +56,8 @@ export interface NdmspcExplorerProps {
   group?: string;
   /** What the pads pane says when it has nothing to show. */
   padsEmpty?: ReactNode;
-  /**
-   * A step a tour asks the pane to open: the action to describe, the node to attach it under, and the
-   * arguments to fill its form with. The pane shows that step instead of the picked branch.
-   */
-  focus?: { action: string; path: string[]; params?: Record<string, unknown> } | null;
-  /** Starts a session for the shown group when it has none — the Inspector's "Create new session". */
-  onCreateSession?: () => void;
+  /** Called with a session id to switch the room to it (shared — every client follows). */
+  onSessionChange?: (id: string) => void;
   /** Starts a tool's tour; the no-session view lists the group's tools with a Tour each. */
   onToolTour?: (tool: string) => void;
   /**
@@ -79,10 +75,8 @@ export default function NdmspcExplorer({
   title = "Combination",
   readOnly = false,
   group,
-  storageKey,
   padsEmpty,
-  focus = null,
-  onCreateSession,
+  onSessionChange,
   onToolTour,
   runOpen,
   onRunClose,
@@ -103,13 +97,6 @@ export default function NdmspcExplorer({
     media.addEventListener("change", onChange);
     return () => media.removeEventListener("change", onChange);
   }, []);
-  /**
-   * What the user picked in each session. Kept per session so a session's pick is that session's
-   * business: switching sessions shows the other session's own step rather than the one that was
-   * selected before - and a session that has just been started has nothing picked, so the Inspector
-   * lands on its first step.
-   */
-  const [pickedBySession, setPickedBySession] = useState<Record<string, string[]>>({});
 
   // Actions are grouped the way the tools view groups them, and one group is shown at a time: the
   // caller's choice, else the first group the room declares. One rule, in the helper, so the pane's
@@ -125,48 +112,65 @@ export default function NdmspcExplorer({
     (one) => groupOfAction(one.action) === activeGroup,
   );
   // The session the pane shows: the room's active session while it belongs to this group, else the
-  // group's first root. Its defaults are its own - two sessions of one tool publish the same short
-  // key (`open`), so reading the group's would open one on the other's file.
+  // group's first root. One session per group is shown at a time, and which one is the room's own choice
+  // (shared across clients), so the pane follows it rather than keeping a pick of its own.
   const active = state.combinations?.active ?? [];
   const shownSession =
     state.sessions.find((one) => one.id === state.activeSession && one.group === activeGroup)?.id ??
     roots[0]?.id ??
     "";
-  // Until something is picked, the pane describes the **shown session's** work: its own live chain when the
-  // room is on it (so a client that joins sees the step it is at), else its root — which is what makes
-  // switching sessions move the pane to that session's file instead of leaving the other one's.
-  const seed =
-    shownSession === ""
-      ? []
-      : active.length > 0 && active[0] === shownSession
-        ? active
-        : [shownSession];
-  const picked = pickedBySession[shownSession] ?? null;
-  // A tour can ask for a specific step; while it does, that branch is what the pane shows.
-  const path = focus !== null ? focus.path : (picked ?? seed);
+  // The live defaults a step's form starts from. The session's own schema is the one that belongs to it
+  // (two sessions of a tool publish the same short key), so it wins; a session that has not run yet has
+  // none, and the group's is the room's current default for it. Never a third key — and never the `""`
+  // key, which a frame that names no group or session lands under: reading it hands one tool's last
+  // action to another (the browser's file appearing as the default for an `ngnt` open).
+  const workspace =
+    (shownSession === "" ? undefined : state.workspaces[shownSession]) ??
+    (activeGroup === "" ? undefined : state.workspaces[activeGroup]) ??
+    null;
   // The room's open sessions for this group: every one is live, so the run dialog can read each as
   // "on server" rather than only the room's one active chain.
   const liveSessions = state.sessions
     .filter((one) => one.group === activeGroup)
     .map((one) => one.id);
-  const setPicked = (next: string[]) =>
-    setPickedBySession((previous) => ({ ...previous, [shownSession]: next }));
+  /** The scope the pane is mounted for: a change here remounts it, so no local state is carried over. */
+  const scopeKey = `${activeGroup}:${shownSession}`;
 
-  // No session for the shown group yet: say so, offer to make one, and offer the guided tours the group
-  // has — each listed by what it does (its own name and description) rather than by a tool's name, since
-  // a tour is a way in without a session.
+  // With no session for the shown group yet, the pane says so in its Session element and offers the
+  // group's guided tours below — each listed by what it does (its own name and description) rather than
+  // by a tool's name, since a tour is a way in without a session.
   const noSession = activeGroup !== "" && !state.sessions.some((one) => one.group === activeGroup);
   const groupTours = scoped.filter((tool) => (tool.tutorial?.steps.length ?? 0) > 0);
-  const combinationPane = noSession ? (
-    <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-auto p-4">
-      <div className="flex items-center gap-2">
-        <p className="text-[11px] text-muted-foreground">No {activeGroup} session yet.</p>
-        <Button type="button" size="xs" onClick={() => onCreateSession?.()}>
-          Create new session
-        </Button>
-      </div>
-      {groupTours.length === 0 ? null : (
-        <div className="mt-1 flex flex-col gap-2">
+  // The combination pane reads as one combination whose **first level is the session itself**: the root
+  // step's picker is the room's sessions and its Delete closes one. With no session yet the pane shows the
+  // fresh root form — filling it in and running it is how a session starts. Nothing here names a tool, so
+  // the browser and `ngnt` read the same way.
+  const combinationPane = (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <NdmspcCombinationEditor
+        // The pane's scope is its identity: a different group or session is a different pane, so React
+        // remounts it and nothing typed into the old one can leak into the new one.
+        key={scopeKey}
+        session={session}
+        title={title}
+        tools={scoped}
+        group={activeGroup}
+        toolsLoading={state.toolsLoading}
+        toolsError={state.toolsError}
+        toolsHint={state.toolsHint}
+        workspace={workspace}
+        readOnly={readOnly}
+        roots={roots}
+        active={active}
+        {...(shownSession === "" ? {} : { sessionId: shownSession })}
+        {...(liveSessions.length === 0 ? {} : { sessionIds: liveSessions })}
+        {...(onSessionChange === undefined ? {} : { onSessionChange })}
+        {...(runOpen === undefined ? {} : { runOpen })}
+        {...(onRunClose === undefined ? {} : { onRunClose })}
+      />
+      {/* A group with no session yet still offers its guided tours, under the form that starts one. */}
+      {noSession && groupTours.length > 0 ? (
+        <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-auto border-t border-border p-4">
           {groupTours.map((tool) => (
             <div key={tool.name} className="flex items-start gap-2 text-[11px]">
               <div className="min-w-0">
@@ -191,31 +195,8 @@ export default function NdmspcExplorer({
             </div>
           ))}
         </div>
-      )}
+      ) : null}
     </div>
-  ) : (
-    <NdmspcCombinationEditor
-      session={session}
-      title={title}
-      tools={scoped}
-      group={activeGroup}
-      prefer={focus?.action ?? ""}
-      {...(focus?.params === undefined ? {} : { preferParams: focus.params })}
-      focus={focus !== null}
-      toolsLoading={state.toolsLoading}
-      toolsError={state.toolsError}
-      toolsHint={state.toolsHint}
-      workspace={state.workspaces[shownSession] ?? state.workspaces[activeGroup] ?? null}
-      readOnly={readOnly}
-      roots={roots}
-      path={path}
-      active={active}
-      {...(shownSession === "" ? {} : { sessionId: shownSession })}
-      {...(liveSessions.length === 0 ? {} : { sessionIds: liveSessions })}
-      {...(runOpen === undefined ? {} : { runOpen })}
-      {...(onRunClose === undefined ? {} : { onRunClose })}
-      onSelect={setPicked}
-    />
   );
 
   // The drawing the rest of the view is about: the same panel a room shows on its own, fed by the same
@@ -250,13 +231,6 @@ export default function NdmspcExplorer({
         group={activeGroup}
         {...(shownSession === "" ? {} : { sessionId: shownSession })}
         {...(narrow ? { vertical: true } : {})}
-        // The grid is remembered per session too, so one session's arrangement is not handed to another
-        // (two browsers each keep their own rows, columns and pad in hand).
-        {...(storageKey === undefined
-          ? {}
-          : {
-              storageKey: `${storageKey}.${activeGroup}${shownSession === "" ? "" : `.${shownSession}`}`,
-            })}
         empty={padsEmpty}
         className="min-h-0 flex-1"
       />

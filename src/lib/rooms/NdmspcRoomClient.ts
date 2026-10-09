@@ -108,7 +108,7 @@ export class NdmspcRoomClient {
 
   /** Lists the rooms the router is tracking, with the idle TTL. */
   async list(): Promise<NdmspcRoomList> {
-    return this.roomList(await this.callTool("room_list", { method: "GET" }));
+    return this.roomList(await this.callTool("ndmspc_room_list", { method: "GET" }));
   }
 
   /**
@@ -147,7 +147,7 @@ export class NdmspcRoomClient {
     room: string,
     options: { wait?: boolean; profile?: string } = {},
   ): Promise<NdmspcRoomOpen> {
-    const payload = await this.callTool("room_open", {
+    const payload = await this.callTool("ndmspc_room_open", {
       method: "POST",
       room,
       wait: options.wait ?? false,
@@ -175,7 +175,7 @@ export class NdmspcRoomClient {
     room: string,
     options: { tag?: string; image?: string; force?: boolean; wait?: boolean } = {},
   ): Promise<NdmspcRoomUpgrade> {
-    const payload = await this.callTool("room_upgrade", {
+    const payload = await this.callTool("ndmspc_room_upgrade", {
       method: "POST",
       room,
       // A full image names the version exactly; send it instead of the tag when given.
@@ -197,7 +197,7 @@ export class NdmspcRoomClient {
    * what decides whether the next room can start.
    */
   async capacity(): Promise<NdmspcRoomCapacity> {
-    const payload = await this.callTool("room_capacity", { method: "GET" });
+    const payload = await this.callTool("ndmspc_room_capacity", { method: "GET" });
     return toCapacity(payload);
   }
 
@@ -210,7 +210,7 @@ export class NdmspcRoomClient {
    * room out of it: what the pane shows is literally what a backup would write.
    */
   async session(room: string): Promise<unknown | null> {
-    const payload = await this.callTool("room_backup", { method: "GET" });
+    const payload = await this.callTool("ndmspc_room_backup", { method: "GET" });
     for (const entry of asArray(payload["rooms"])) {
       const record = asRecord(entry);
       if (asString(record["room"]) !== room) continue;
@@ -222,13 +222,13 @@ export class NdmspcRoomClient {
 
   /** Reports a room's state, revision and creation phase. */
   async status(room: string): Promise<NdmspcRoomStatus> {
-    const payload = await this.callTool("room_status", { method: "GET", room });
+    const payload = await this.callTool("ndmspc_room_status", { method: "GET", room });
     return toRoomStatus(payload, room);
   }
 
   /** Deletes a room's HTTPRoute and Knative Service. */
   async close(room: string): Promise<NdmspcRoomClose> {
-    const payload = await this.callTool("room_close", { method: "DELETE", room });
+    const payload = await this.callTool("ndmspc_room_close", { method: "DELETE", room });
     return { room: asString(payload["room"]) || room, name: asString(payload["name"]) };
   }
 
@@ -240,7 +240,7 @@ export class NdmspcRoomClient {
    * what you hand to somebody else, see {@link config}.
    */
   async backup(options: { room?: string } = {}): Promise<NdmspcRoomBackup> {
-    const payload = await this.callTool("room_backup", {
+    const payload = await this.callTool("ndmspc_room_backup", {
       method: "GET",
       ...(options.room === undefined || options.room === "" ? {} : { room: options.room }),
     });
@@ -255,7 +255,7 @@ export class NdmspcRoomClient {
    * somebody else, and what {@link importRoom} takes.
    */
   async config(room: string): Promise<NdmspcRoomConfig> {
-    const payload = await this.callTool("room_config", { method: "GET", room });
+    const payload = await this.callTool("ndmspc_room_config", { method: "GET", room });
     return toConfig(payload);
   }
 
@@ -270,7 +270,7 @@ export class NdmspcRoomClient {
     document: NdmspcRoomBackup | Record<string, unknown>,
     options: { replace?: boolean } = {},
   ): Promise<NdmspcRoomRestoreResult> {
-    const payload = await this.callTool("room_restore", {
+    const payload = await this.callTool("ndmspc_room_restore", {
       method: "POST",
       document,
       // Only sent when asked for: the router is additive unless a caller says otherwise.
@@ -296,7 +296,7 @@ export class NdmspcRoomClient {
     config: NdmspcRoomConfig | NdmspcRoomBackup | Record<string, unknown>,
     profile?: string,
   ): Promise<NdmspcRoomImportResult> {
-    const payload = await this.callTool("room_import", {
+    const payload = await this.callTool("ndmspc_room_import", {
       method: "POST",
       room,
       config,
