@@ -7,11 +7,18 @@
  *
  * Must be rendered inside `NdmspcAuthProvider`.
  */
-import { Loader2, LogIn, ShieldCheck, UserRound } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
+import { Loader2, LogIn, ShieldCheck } from "lucide-react";
 
 import { useNdmspcAuth } from "../../react/useNdmspcAuth";
 import { cn } from "../../utils";
+import {
+  displayNameOf,
+  expiryTone,
+  expiryToneClass,
+  formatDuration,
+  meaningfulRoles,
+} from "./profile";
+import { Ticker, UserAvatar } from "./userParts";
 
 export interface NdmspcUserInfoProps {
   className?: string;
@@ -73,8 +80,8 @@ export default function NdmspcUserInfo({
 
   const signingOut = status === "signing-out";
   if ((status === "authenticated" || signingOut) && profile) {
-    const roles = (profile.roles ?? []).filter(isMeaningfulRole);
-    const displayName = profile.name ?? profile.username ?? profile.id;
+    const roles = meaningfulRoles(profile);
+    const displayName = displayNameOf(profile);
     const providerLabel =
       options.find((option) => option.providerId === providerId)?.label ?? providerId;
     const expiryTimeLabel =
@@ -84,17 +91,7 @@ export default function NdmspcUserInfo({
 
     return (
       <div className={containerClass}>
-        {profile.avatarUrl ? (
-          <img
-            src={profile.avatarUrl}
-            alt={displayName}
-            className="h-9 w-9 rounded-full object-cover"
-          />
-        ) : (
-          <span className="flex h-9 w-9 items-center justify-center rounded-full bg-muted text-muted-foreground">
-            <UserRound className="h-4 w-4" />
-          </span>
-        )}
+        <UserAvatar profile={profile} className="h-9 w-9" />
 
         <div className="flex flex-col">
           <span className="flex items-center gap-2 font-medium leading-tight">
@@ -115,26 +112,14 @@ export default function NdmspcUserInfo({
           <Ticker>
             {(now) => {
               const remainingMs = tokenExpiresAt !== null ? tokenExpiresAt - now : null;
-              const tokenExpired = remainingMs !== null && remainingMs <= 0;
-              const tokenExpiringSoon =
-                remainingMs !== null && !tokenExpired && remainingMs < EXPIRY_WARNING_MS;
               const sessionRemainingMs = sessionExpiresAt !== null ? sessionExpiresAt - now : null;
               const sessionExpired = sessionRemainingMs !== null && sessionRemainingMs <= 0;
 
               return (
                 <>
                   {showTokenExpiry && remainingMs !== null && expiryTimeLabel !== null ? (
-                    <span
-                      className={cn(
-                        "text-[11px]",
-                        tokenExpired
-                          ? "text-destructive"
-                          : tokenExpiringSoon
-                            ? "text-amber-600"
-                            : "text-muted-foreground",
-                      )}
-                    >
-                      {tokenExpired
+                    <span className={cn("text-[11px]", expiryToneClass(expiryTone(remainingMs)))}>
+                      {expiryTone(remainingMs) === "expired"
                         ? `Token expired at ${expiryTimeLabel}`
                         : `Token expires in ${formatDuration(remainingMs)} (at ${expiryTimeLabel})`}
                     </span>
@@ -223,45 +208,4 @@ export default function NdmspcUserInfo({
       ) : null}
     </div>
   );
-}
-
-/** Remaining lifetime below this turns the token-expiry line orange. */
-const EXPIRY_WARNING_MS = 10 * 60 * 1000;
-
-/** Keycloak built-in realm roles that are never worth showing as badges. */
-const BUILT_IN_ROLES = new Set(["offline_access", "uma_authorization"]);
-
-/** Drops the built-in roles (`default-roles-<realm>`, `offline_access`, …). */
-function isMeaningfulRole(role: string): boolean {
-  return !BUILT_IN_ROLES.has(role) && !role.startsWith("default-roles-");
-}
-
-/** Compact remaining lifetime, e.g. `1h 05m 03s`, `4m 12s` or `9s`. */
-function formatDuration(durationMs: number): string {
-  const totalSeconds = Math.max(0, Math.floor(durationMs / 1000));
-  const hours = Math.floor(totalSeconds / 3600);
-  const minutes = Math.floor((totalSeconds % 3600) / 60);
-  const seconds = totalSeconds % 60;
-  const pad = (value: number) => String(value).padStart(2, "0");
-  if (hours > 0) return `${hours}h ${pad(minutes)}m ${pad(seconds)}s`;
-  if (minutes > 0) return `${minutes}m ${pad(seconds)}s`;
-  return `${seconds}s`;
-}
-
-/**
- * Re-renders its children once a second with the current time, so the countdowns
- * stay accurate while only this subtree re-renders — the profile around it
- * (avatar, roles, …) is left alone. It is mounted only while the profile is
- * shown, so no timer runs for an anonymous user.
- */
-function Ticker({ children }: { children: (now: number) => ReactNode }) {
-  const [now, setNow] = useState(() => Date.now());
-
-  useEffect(() => {
-    // setState from a timer callback, not synchronously in the effect.
-    const timer = setInterval(() => setNow(Date.now()), 1_000);
-    return () => clearInterval(timer);
-  }, []);
-
-  return <>{children(now)}</>;
 }

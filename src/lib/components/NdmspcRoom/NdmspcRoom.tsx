@@ -40,19 +40,11 @@ import {
   Trash2,
   Upload,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
-import { toolNameOf } from "../../explorer/actions";
-import { groupTools, messageOf } from "../../tools";
-import {
-  clearTourContext,
-  countDraw,
-  getTourState,
-  openHelp,
-  setTourContext,
-  startToolTour,
-  subscribeTour,
-} from "../../tour";
+import { bindCombinationState } from "../../explorer/state";
+import { controlToolName, groupTools, messageOf } from "../../tools";
+import { clearTourContext, countDraw, openHelp, setTourContext, startToolTour } from "../../tour";
 import { useNdmspcRoom } from "../../react/useNdmspcRoom";
 import { useOptionalNdmspcAuth } from "../../react/useOptionalNdmspcAuth";
 import { roomIdOf, roomRouterBaseOf } from "../../room";
@@ -379,32 +371,18 @@ export default function NdmspcRoom({
     setStoredGroup(name);
     writeStored(groupKey, name);
     // Tell the room, so the others follow rather than staying on the group they had.
-    void room$.invoke("group", { method: "PATCH", group: name }).catch(() => {});
+    void room$
+      .invoke(controlToolName(room$.tools, "group"), { method: "PATCH", group: name })
+      .catch(() => {});
   };
   const changeSession = (id: string) => {
     // The server holds it, so every client - including one that joins later - follows the same
     // session, and the combination tree's active path moves with it (the `session` action broadcasts
     // both).
-    void room$.invoke("session", { method: "PATCH", session: id }).catch(() => {});
+    void room$
+      .invoke(controlToolName(room$.tools, "session"), { method: "PATCH", session: id })
+      .catch(() => {});
   };
-  const renameSession = (id: string, name: string) => {
-    // The name is the room's too, so everyone reads the same one. It is only what the session is
-    // called - its file, objects, defaults and pads are untouched, and it survives a re-open.
-    void room$.invoke("session", { method: "PATCH", session: id, name }).catch(() => {});
-  };
-  const deleteSession = (id: string, action: string) => {
-    // Deleting a session is deleting its first step: the tool's own DELETE closes what the session holds
-    // - its file, its objects - and the room drops the node, exactly as deleting that step from the tree
-    // does. One way for a session to go away, and the room follows (the broadcast carries the sessions).
-    void room$.invoke(toolNameOf(action), { method: "DELETE", path: [id] }).catch(() => {});
-  };
-  const newSession = (group: string, name: string) => {
-    // A fresh session for that group: the room starts it - its first step ready with the tool's own
-    // defaults - and names it, and it becomes the session everyone is on. Its first step then fills it,
-    // so the same file in two sessions stays two.
-    void room$.invoke("session", { method: "PATCH", new: true, group, name }).catch(() => {});
-  };
-
   // Publish what the tutorial needs to know about the open room: whether it is open, which one it is,
   // the group in front of it, the tools it advertises, its live form defaults and the combination it
   // has built. The Help panel reads this to build its tool reference, and a hands-on tour runs against
@@ -442,8 +420,12 @@ export default function NdmspcRoom({
   ]);
   useEffect(() => () => clearTourContext(), []);
 
-  // A tool tour asks the Explorer to open a tool's step; that request travels to the pane below.
-  const tourState = useSyncExternalStore(subscribeTour, getTourState, getTourState);
+  // Bind the Analysis working state to this room: the first time a room is seen its saved state is loaded,
+  // and a change of room resets it to that room's own — so one room's picks and drafts are never read under
+  // another, and a focus a tour left is dropped with it.
+  useEffect(() => {
+    bindCombinationState(roomId);
+  }, [roomId]);
 
   // A live connection, or one being established: the toolbar shows `Disconnect`
   // and the URL field is locked, so it can only be changed once disconnected.
@@ -1199,15 +1181,10 @@ export default function NdmspcRoom({
           readOnly={readOnly}
           onToolTour={startToolTour}
           onHelp={openHelp}
-          focus={tourState.focus}
           {...(group === "" ? {} : { group })}
           onGroupChange={changeGroup}
           onSessionChange={changeSession}
-          onSessionRename={renameSession}
-          onSessionNew={newSession}
-          onSessionDelete={deleteSession}
           onOpenInfo={() => setPanel("info")}
-          storageKey={roomId === "" ? undefined : `ndmspc.pads.${roomId}`}
           padsEmpty={
             <div className="flex flex-col items-center gap-1">
               <span>Nothing drawn yet.</span>

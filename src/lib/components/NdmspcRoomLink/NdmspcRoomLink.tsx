@@ -78,6 +78,11 @@ export interface NdmspcRoomLinkProps {
   toolsView?: NdmspcToolsView;
   /** Heading for the entered room. Defaults to the room id. */
   title?: string;
+  /**
+   * Show the signed-in user in the gate's own header (via `NdmspcLogin`). Defaults to `true`. Set
+   * `false` when the host renders its own toolbar, so the user appears in one place rather than two.
+   */
+  showUserInfo?: boolean;
   className?: string;
 }
 
@@ -193,6 +198,7 @@ export default function NdmspcRoomLink({
   authService,
   toolsView,
   title,
+  showUserInfo = true,
   className,
 }: NdmspcRoomLinkProps) {
   // Read once: a provider redirect reloads the page, and the stashed link is what
@@ -300,7 +306,11 @@ export default function NdmspcRoomLink({
 
   return (
     <NdmspcAuthProvider config={auth} service={authService}>
-      <NdmspcLogin autoLogin autoLoginKey={`${link.room}:${link.token}`}>
+      <NdmspcLogin
+        autoLogin
+        autoLoginKey={`${link.room}:${link.token}`}
+        showUserInfo={showUserInfo}
+      >
         {content}
       </NdmspcLogin>
     </NdmspcAuthProvider>

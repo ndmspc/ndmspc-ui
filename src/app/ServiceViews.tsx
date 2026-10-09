@@ -62,9 +62,11 @@ export function RoomsView() {
       authService={AUTH_SERVICE}
       roomsBaseUrl={env("VITE_NDMSPC_ROOM_URL")}
       roomsRefreshSeconds={numberFromEnv(env("VITE_NDMSPC_ROOM_REFRESH_SECONDS"))}
+      roomsVersionRows={numberFromEnv(env("VITE_NDMSPC_ROOM_VERSIONS"))}
       roomsAdmins={listFromEnv(env("VITE_NDMSPC_ROOM_ADMINS"))}
       roomsUser={env("VITE_NDMSPC_ANONYMOUS_USER")}
       roomToolsView={ROOM_TOOLS_VIEW}
+      showUserInfo={false}
     />
   );
 }
@@ -80,7 +82,7 @@ export function RoomView() {
       apiUrl={ROOM_API_URL}
       autoConnect={false}
       toolsView={ROOM_TOOLS_VIEW}
-      title="NDMSPC Room"
+      title="Room"
     />
   );
   // A build with no sign-in method has nothing to gate with: signing in is asked for only when there
@@ -89,7 +91,7 @@ export function RoomView() {
   if (AUTH_SERVICE === undefined) return room;
   return (
     <NdmspcAuthProvider service={AUTH_SERVICE}>
-      <NdmspcLogin>{room}</NdmspcLogin>
+      <NdmspcLogin showUserInfo={false}>{room}</NdmspcLogin>
     </NdmspcAuthProvider>
   );
 }
@@ -457,7 +459,6 @@ export function BrowserView() {
         session={session}
         group="browser"
         title="Browser"
-        storageKey="ndmspc.pads.browser"
         padsEmpty="Open a ROOT file to draw from it."
       />
     </div>
@@ -482,7 +483,7 @@ export function ToolsView({ service }: { service: NdmspcService }) {
   if (AUTH_SERVICE === undefined) return tools;
   return (
     <NdmspcAuthProvider service={AUTH_SERVICE}>
-      <NdmspcLogin>{tools}</NdmspcLogin>
+      <NdmspcLogin showUserInfo={false}>{tools}</NdmspcLogin>
     </NdmspcAuthProvider>
   );
 }

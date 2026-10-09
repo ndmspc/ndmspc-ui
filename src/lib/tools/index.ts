@@ -6,6 +6,8 @@
  * Framework-agnostic.
  */
 export { UNGROUPED_LABEL, groupTools, splitToolName } from "./grouping";
+export { controlToolName } from "./control";
+export type { NdmspcControlRole } from "./control";
 export { NdmspcMcpToolsStore } from "./NdmspcMcpToolsStore";
 export type { NdmspcMcpToolsSnapshot, NdmspcMcpToolsStoreOptions } from "./NdmspcMcpToolsStore";
 export { defaultArguments, formatToolResult, messageOf } from "./schema";

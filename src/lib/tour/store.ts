@@ -5,12 +5,13 @@
  * tour and publish what the tour needs, and the component
  * (`components/NdmspcTour`) renders it — without either importing the other.
  *
- * It holds: whether a step-by-step tour is running and where it is, the little
- * context steps are filtered by (published by the mounted room), and the step the
- * Explorer is asked to open (a tool's declared tutorial carries one per step).
+ * It holds: whether a step-by-step tour is running and where it is, the little context steps are
+ * filtered by (published by the mounted room), and the step the Explorer is asked to open (a tool's
+ * declared tutorial carries one per step). The Explorer itself reads that step from the combination
+ * state (`explorer/state.ts`), where it is published with the group and session it belongs to; this is
+ * the tour's own record of the same step.
  */
-import { buildSteps } from "./steps";
-import { groupOfTool, toolTourSteps } from "./tools";
+import { groupOfTool, groupOfToolInfo, toolTourSteps } from "./tools";
 import type { NdmspcTourContext, NdmspcTourFocus, NdmspcTourStep } from "./types";
 
 /** What the tutorial renders. */
@@ -25,7 +26,7 @@ export interface NdmspcTourState {
   group: string;
   /** What the app has told the tour about itself. */
   context: NdmspcTourContext;
-  /** The step the Explorer is asked to open, or null. */
+  /** The step the Explorer is asked to open (a tool's `focus`), or null. */
   focus: NdmspcTourFocus | null;
   /** How many drawings have arrived (a tool drew into the pads); a step may advance on one. */
   draws: number;
@@ -85,22 +86,19 @@ export function startTour(steps: NdmspcTourStep[], group = ""): void {
   commit({ running: true, index: 0, steps, group, focus: null });
 }
 
-/**
- * Starts the room workflow tour — the walkthrough of creating a room and entering it. Offered from the
- * rooms toolbar, which is the one place it belongs: it teaches the room the user is about to make.
- */
-export function startRoomsTour(): void {
-  startTour(buildSteps(state.context));
-}
-
 /** Starts the tour a tool declares. A no-op when the tool declares none. */
 export function startToolTour(tool: string): void {
+  // Which group the tool is in, as a **session** counts it: the group the room published (`ndmspc/ngnt`),
+  // not the name's own spelling — the two differ once a key has a namespace, and a session is keyed by
+  // the former.
+  const info = state.context.tools.find((one) => one.name === tool);
+  const group = info === undefined ? groupOfTool(tool) : groupOfToolInfo(info);
   // The session lead-in is only for a group with no session of its own: the room's *active* session may
   // belong to another group, so ask about this tool's group.
-  const hasSession = state.context.sessionGroups.includes(groupOfTool(tool));
+  const hasSession = state.context.sessionGroups.includes(group);
   const steps = toolTourSteps(state.context.tools, tool, hasSession);
   if (steps.length === 0) return;
-  commit({ running: true, index: 0, steps, group: groupOfTool(tool), focus: null });
+  commit({ running: true, index: 0, steps, group, focus: null });
 }
 
 /** Ends the guided tour. */

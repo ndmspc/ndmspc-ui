@@ -37,6 +37,8 @@ import {
   tourSeen,
 } from "../../tour";
 import type { NdmspcTourStep } from "../../tour";
+import { setFocus } from "../../explorer/state";
+import { useOptionalNdmspcAuth } from "../../react/useOptionalNdmspcAuth";
 import NdmspcHelpPanel from "./NdmspcHelpPanel";
 import NdmspcTourSpotlight from "./NdmspcTourSpotlight";
 
@@ -81,10 +83,17 @@ export default function NdmspcTour({
   // The Help panel's open state lives in the store, so a room's own Help/Tour button can open it too.
   const helpOpen = state.helpOpen;
 
+  // With authentication configured, what the rooms view shows first is the sign-in card, not a room:
+  // the tour waits for the sign-in rather than opening over a login screen. Without an auth provider,
+  // or with one that is unconfigured, there is nothing in the way.
+  const auth = useOptionalNdmspcAuth();
+  const pastSignIn =
+    auth === null || auth.status === "unconfigured" || auth.status === "authenticated";
+
   // Only offered where it belongs (the rooms workflow, say).
-  const active = enabled && (showOn === undefined || showOn.includes(view));
+  const active = enabled && pastSignIn && (showOn === undefined || showOn.includes(view));
   // Where the first-access workflow tour may open by itself: `autoShowOn`, else where it is offered.
-  const autoOn = enabled && (autoShowOn ?? showOn)?.includes(view) !== false;
+  const autoOn = enabled && pastSignIn && (autoShowOn ?? showOn)?.includes(view) !== false;
 
   // The workflow steps this build can run, for the guided tour and the replay.
   const steps = useMemo(
@@ -123,12 +132,19 @@ export default function NdmspcTour({
   const current: NdmspcTourStep | undefined = state.steps[index];
   const stepCount = state.steps.length;
 
-  // Tell the Explorer which step to open: the current step's `focus` (a tool's tutorial carries one
-  // per step). Null for a step that opens nothing, so the pane goes back to the user's own branch.
+  // Open the current step in the Explorer: record it on the tour (`setTourFocus`), and publish it to the
+  // combination state with the group and session it belongs to, so the pane opens it only while that scope
+  // is the one shown — a step can never seed a form in another session. Null for a step that opens
+  // nothing, so the pane returns to the user's own branch.
   const currentFocus = current?.focus ?? null;
+  const focusGroup = state.context.group;
+  const focusSession = state.context.session;
   useEffect(() => {
     setTourFocus(currentFocus);
-  }, [currentFocus]);
+    setFocus(
+      currentFocus === null ? null : { group: focusGroup, session: focusSession, ...currentFocus },
+    );
+  }, [currentFocus, focusGroup, focusSession]);
 
   // A step that named an object advances as soon as the drawing it asked for lands in the pads — the
   // click draws, so the tour follows to the result rather than waiting for Next. On the last step the
@@ -268,6 +284,13 @@ export default function NdmspcTour({
 
   const canToolTour = state.context.connected;
 
+  /** Starts the room workflow tour, from the panel: the rooms view's own subject. */
+  const startWorkflow = () => {
+    closeHelp();
+    autoOpened.current = true;
+    startTour(steps);
+  };
+
   const startTool = (tool: string) => {
     closeHelp();
     startToolTour(tool);
@@ -281,6 +304,7 @@ export default function NdmspcTour({
       <NdmspcHelpPanel
         open={helpOpen}
         onOpenChange={(next: boolean) => (next ? openHelp() : closeHelp())}
+        onStartTour={startWorkflow}
         {...(canToolTour ? { onToolTour: startTool } : {})}
       />
       {state.running && current !== undefined ? (

@@ -5,7 +5,8 @@
  * the creation phases a room goes through while the router prepares it.
  */
 import { AlertTriangle, Loader2 } from "lucide-react";
-import { useSyncExternalStore } from "react";
+import { useRef, useState, useSyncExternalStore } from "react";
+import type { PointerEvent, ReactNode } from "react";
 
 import {
   acknowledgedSignature,
@@ -46,6 +47,12 @@ export interface RoomTableProps {
    * where its tag is shown (the Update action in the detail pane is what acts on it).
    */
   currentTag?: string;
+  /** The rooms whose box is ticked, by id: the rows a delete-several would take. */
+  checked?: readonly string[];
+  /** Ticks one room, or clears it. */
+  onCheck?: (room: string, on: boolean) => void;
+  /** Ticks every room listed, or clears them all. */
+  onCheckAll?: (on: boolean) => void;
 }
 
 export default function RoomTable({
@@ -57,8 +64,37 @@ export default function RoomTable({
   justUsedRoom = "",
   ttl = 0,
   currentTag = "",
+  checked = [],
+  onCheck,
+  onCheckAll,
 }: RoomTableProps) {
-  const columns = columnTemplate(showOwner);
+  // How wide each column is, once somebody has dragged its edge. A column nobody has touched keeps its
+  // share of the width instead (see `columnTemplate`), so the table still fills the pane.
+  const [widths, setWidths] = useState<ColumnWidths>({});
+  const held = useRef<{ key: ColumnKey; startX: number; startWidth: number } | null>(null);
+
+  const resize: ColumnResize = {
+    // The drag is relative to what is on screen, whatever track the column was given.
+    start: (key) => (event) => {
+      const width = event.currentTarget.parentElement?.getBoundingClientRect().width ?? MIN_COLUMN;
+      held.current = { key, startX: event.clientX, startWidth: width };
+      event.currentTarget.setPointerCapture(event.pointerId);
+      event.preventDefault();
+    },
+    move: (event) => {
+      const drag = held.current;
+      if (drag === null) return;
+      const wanted = Math.round(drag.startWidth + event.clientX - drag.startX);
+      setWidths((previous) => ({ ...previous, [drag.key]: Math.max(MIN_COLUMN, wanted) }));
+    },
+    end: (event) => {
+      held.current = null;
+      if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+        event.currentTarget.releasePointerCapture(event.pointerId);
+      }
+    },
+  };
+
   return (
     <div className="flex h-full min-h-0 w-full flex-col">
       {/* Both axes scroll in one container, so the header travels sideways with the rows and stays
@@ -66,24 +102,73 @@ export default function RoomTable({
           to fit the list, or the rows would be clipped instead of scrolled. */}
       <div className="min-h-0 w-full flex-1 overflow-auto">
         <div className="flex min-h-full w-full flex-col">
-          <div
-            className={cn(
-              "sticky top-0 z-10 grid gap-2 border-b border-border bg-background px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground",
-              columns,
-            )}
-          >
-            <span>Room</span>
-            {showOwner ? <span>Owner</span> : null}
-            <span>State</span>
-            <span>Pods</span>
-            <span title="The pod profile the room was created at">Profile</span>
-            <span title="The image tag the room runs">Image</span>
-            <span title="The most the room's containers may use: their limits">Resources max</span>
-            {/* When the idle sweep takes a room is what a user acts on; how long ago the router was last
-                asked about it is the tooltip. */}
-            <span title="When the idle sweep takes the room, unless it is asked about again or it is in use (a room with a running pod is never swept)">
-              Expires
-            </span>
+          <div className="sticky top-0 z-10 border-b border-border bg-background text-[11px] font-semibold tracking-wide text-muted-foreground uppercase">
+            {/* The tick-box is drawn beside the grid rather than in it: it is not a column of a room,
+                and the header and the rows must keep sharing one template (see columnTemplate). */}
+            <div className="flex items-center gap-2 px-3 py-1.5">
+              <span className="flex w-3.5 shrink-0 items-center">
+                <input
+                  type="checkbox"
+                  // A real checkbox, so a click, the keyboard and a screen reader all work; which of
+                  // three states it is in (none, some, all) is not something the attribute can say.
+                  className="h-3.5 w-3.5 accent-primary"
+                  checked={checked.length > 0 && checked.length === rooms.length}
+                  ref={(box) => {
+                    if (box !== null)
+                      box.indeterminate = checked.length > 0 && checked.length < rooms.length;
+                  }}
+                  disabled={rooms.length === 0}
+                  onChange={(event) => onCheckAll?.(event.target.checked)}
+                  aria-label="Select every room"
+                  title="Select every room"
+                />
+              </span>
+              <div
+                className="grid flex-1 items-center gap-2"
+                style={{ gridTemplateColumns: columnTemplate(widths, showOwner) }}
+              >
+                <HeaderCell column="room" resize={resize}>
+                  Room
+                </HeaderCell>
+                {showOwner ? (
+                  <HeaderCell column="owner" resize={resize}>
+                    Owner
+                  </HeaderCell>
+                ) : null}
+                <HeaderCell column="state" resize={resize}>
+                  State
+                </HeaderCell>
+                <HeaderCell column="pods" resize={resize}>
+                  Pods
+                </HeaderCell>
+                <HeaderCell
+                  column="profile"
+                  resize={resize}
+                  hint="The pod profile the room was created at"
+                >
+                  Profile
+                </HeaderCell>
+                <HeaderCell column="version" resize={resize} hint="The image tag the room runs">
+                  Version
+                </HeaderCell>
+                <HeaderCell
+                  column="resources"
+                  resize={resize}
+                  hint="The most the room's containers may use: their limits"
+                >
+                  Resources max
+                </HeaderCell>
+                {/* The cell reads either way — how long the room has been in use, or how long until it is
+                    swept — so the header has to cover both, and the tooltip says which is which. */}
+                <HeaderCell
+                  column="expires"
+                  resize={resize}
+                  hint="How long the room has been in use, or how long until the idle sweep takes it. A room with a running pod, or one still being created, is never swept."
+                >
+                  Lifetime
+                </HeaderCell>
+              </div>
+            </div>
           </div>
           <div className="min-h-0 flex-1">
             {rooms.length === 0 ? (
@@ -98,9 +183,12 @@ export default function RoomTable({
                   now={now}
                   ttl={ttl}
                   currentTag={currentTag}
+                  widths={widths}
                   selected={index === selected}
                   showOwner={showOwner}
                   justUsed={room.room !== "" && room.room === justUsedRoom}
+                  checked={room.room !== "" && checked.includes(room.room)}
+                  onCheck={onCheck}
                   onClick={() => onSelect(index)}
                 />
               ))
@@ -112,23 +200,113 @@ export default function RoomTable({
   );
 }
 
+/** The columns a room row shows, by key. What order they are drawn in is fixed (the header and the
+ *  rows agree); how *wide* each one is, the user decides by dragging its edge. */
+type ColumnKey =
+  | "room"
+  | "owner"
+  | "state"
+  | "pods"
+  | "profile"
+  | "version"
+  | "resources"
+  | "expires";
+
+/** How wide each column is when nobody has resized it. */
+type ColumnWidths = Partial<Record<ColumnKey, number>>;
+
+/** The narrowest a column may be dragged: below this the header word itself no longer fits. */
+const MIN_COLUMN = 56;
+
 /**
- * The grid the header and every row share: one track per column, in the order
- * they render — room, [owner], state, pods, profile, image, resources, seen. Kept in one
- * place because a track that only one of the two knows about shifts every cell
- * after it.
- *
- * Every track carries a minimum as well as its share. A cell that truncates has
- * no min-content width, so plain `fr` tracks shrink away to nothing on a narrow
- * screen and the columns become unreadable; the minimums hold each one open, and
- * the table scrolls sideways once they no longer fit instead of crushing the
- * text. Owner and state are short words, so their floors stay small; the expires
- * one is the longest cell ("deleted in 1h 5m"), so it gets the widest.
+ * The track each column takes by default: a share, and a floor under it. A cell that truncates has no
+ * min-content width, so plain `fr` tracks shrink away to nothing on a narrow screen and the columns
+ * become unreadable; the floors hold each one open, and the table scrolls sideways once they no longer
+ * fit instead of crushing the text. Owner and state are short words, so their floors stay small; the
+ * expires one is the longest cell ("deleted in 1h 5m"), so it gets the widest.
  */
-function columnTemplate(showOwner: boolean): string {
-  return showOwner
-    ? "grid-cols-[minmax(7rem,1.5fr)_minmax(4.5rem,0.8fr)_minmax(4.5rem,0.8fr)_minmax(3rem,0.4fr)_minmax(4.5rem,0.6fr)_minmax(4.5rem,0.7fr)_minmax(6rem,1fr)_minmax(8rem,1fr)]"
-    : "grid-cols-[minmax(7rem,1.7fr)_minmax(4.5rem,0.9fr)_minmax(3rem,0.4fr)_minmax(4.5rem,0.6fr)_minmax(4.5rem,0.7fr)_minmax(6rem,1fr)_minmax(8rem,1fr)]";
+const DEFAULT_TRACKS: Record<ColumnKey, string> = {
+  room: "minmax(7rem,1.7fr)",
+  owner: "minmax(4.5rem,0.8fr)",
+  state: "minmax(4.5rem,0.9fr)",
+  pods: "minmax(3rem,0.4fr)",
+  profile: "minmax(4.5rem,0.6fr)",
+  version: "minmax(4.5rem,0.7fr)",
+  resources: "minmax(6rem,1fr)",
+  expires: "minmax(8rem,1fr)",
+};
+
+/** The columns drawn, in the order the header and the rows both render them. */
+const COLUMN_ORDER: readonly ColumnKey[] = [
+  "room",
+  "owner",
+  "state",
+  "pods",
+  "profile",
+  "version",
+  "resources",
+  "expires",
+];
+
+/**
+ * The grid the header and every row share. Kept in one place because a track that only one of the two
+ * knows about shifts every cell after it.
+ *
+ * A column the user has resized becomes that many pixels (with the floor still under it), and the
+ * columns they have not keep their share — so the table still fills its width and the resized ones
+ * hold the size they were given.
+ */
+function columnTemplate(widths: ColumnWidths, showOwner: boolean): string {
+  return COLUMN_ORDER.filter((key) => key !== "owner" || showOwner)
+    .map((key) => {
+      const width = widths[key];
+      return width === undefined
+        ? DEFAULT_TRACKS[key]
+        : `minmax(${MIN_COLUMN}px, ${Math.max(MIN_COLUMN, width)}px)`;
+    })
+    .join(" ");
+}
+
+/**
+ * The drag that resizes a column: where it started, and how far it has moved since. One object for the
+ * whole table, so only one column can be under the pointer at a time.
+ */
+interface ColumnResize {
+  start: (key: ColumnKey) => (event: PointerEvent<HTMLSpanElement>) => void;
+  move: (event: PointerEvent<HTMLSpanElement>) => void;
+  end: (event: PointerEvent<HTMLSpanElement>) => void;
+}
+
+/**
+ * A header cell, and the grip on its right edge that sets the column's width. The grip is a span: it is
+ * a pointer gesture rather than a control, so it is not in the tab order.
+ */
+function HeaderCell({
+  column,
+  resize,
+  hint,
+  children,
+}: {
+  column: ColumnKey;
+  resize: ColumnResize;
+  /** What the word needs explaining with, when it needs any. */
+  hint?: string;
+  children: ReactNode;
+}) {
+  return (
+    <span className="relative flex min-w-0 items-center" title={hint}>
+      <span className="truncate">{children}</span>
+      <span
+        aria-hidden
+        // `touch-none` so a touch drag resizes the column instead of scrolling the list under it.
+        className="absolute top-0 -right-1 h-full w-2 cursor-col-resize touch-none select-none"
+        onPointerDown={resize.start(column)}
+        onPointerMove={resize.move}
+        onPointerUp={resize.end}
+        onPointerCancel={resize.end}
+      />
+    </span>
+  );
 }
 
 function RoomRow({
@@ -136,18 +314,25 @@ function RoomRow({
   now,
   ttl,
   currentTag,
+  widths,
   selected,
   showOwner,
   justUsed = false,
+  checked = false,
+  onCheck,
   onClick,
 }: {
   room: NdmspcRoomInfo;
   now: number;
   ttl: number;
   currentTag: string;
+  widths: ColumnWidths;
   selected: boolean;
   showOwner: boolean;
   justUsed?: boolean;
+  /** Whether this row's box is ticked (a delete-several would take it). */
+  checked?: boolean;
+  onCheck?: (room: string, on: boolean) => void;
   onClick: () => void;
 }) {
   // For a room still being created, "seen" is how long its creation has run.
@@ -157,81 +342,98 @@ function RoomRow({
   const dueUpdate = imageTag !== "" && currentTag !== "" && imageTag !== currentTag;
 
   return (
-    <button
-      type="button"
-      onClick={onClick}
+    // The row is the box beside the room's own button, not one control: a checkbox inside a button is
+    // not a control a browser can be asked to draw, and the two do different things anyway - the box
+    // picks a room to delete, the row shows it in the pane.
+    <div
       className={cn(
-        "grid w-full items-center gap-2 px-3 py-1.5 text-left text-xs transition-colors",
-        columnTemplate(showOwner),
+        "flex items-center gap-2 px-3 py-1.5 text-xs transition-colors",
         selected ? "bg-accent text-accent-foreground" : "hover:bg-muted/60",
       )}
     >
-      <span className="truncate font-medium text-foreground">{room.room}</span>
-      {showOwner ? (
-        // A room created before ownership existed, or by nobody identifiable, has none: "-" says
-        // that rather than leaving the cell looking truncated.
-        <span className="truncate text-muted-foreground" title={room.owner ?? ""}>
-          {room.owner ? room.owner : "-"}
+      <span className="flex w-3.5 shrink-0 items-center">
+        <input
+          type="checkbox"
+          className="h-3.5 w-3.5 accent-primary"
+          checked={checked}
+          onChange={(event) => onCheck?.(room.room, event.target.checked)}
+          aria-label={`Select ${room.room}`}
+          title={`Select ${room.room}`}
+        />
+      </span>
+      <button
+        type="button"
+        onClick={onClick}
+        className="grid flex-1 items-center gap-2 text-left"
+        style={{ gridTemplateColumns: columnTemplate(widths, showOwner) }}
+      >
+        <span className="truncate font-medium text-foreground">{room.room}</span>
+        {showOwner ? (
+          // A room created before ownership existed, or by nobody identifiable, has none: "-" says
+          // that rather than leaving the cell looking truncated.
+          <span className="truncate text-muted-foreground" title={room.owner ?? ""}>
+            {room.owner ? room.owner : "-"}
+          </span>
+        ) : null}
+        <RoomState
+          room={room}
+          now={now}
+          justUsed={justUsed}
+          tour={selected ? "rooms-state" : undefined}
+        />
+        <span
+          className={cn(
+            "tabular-nums",
+            room.preparing || room.replicas === 0 ? "text-muted-foreground" : "text-foreground",
+          )}
+        >
+          {room.preparing ? "–" : room.replicas}
         </span>
-      ) : null}
-      <RoomState
-        room={room}
-        now={now}
-        justUsed={justUsed}
-        tour={selected ? "rooms-state" : undefined}
-      />
-      <span
-        className={cn(
-          "tabular-nums",
-          room.preparing || room.replicas === 0 ? "text-muted-foreground" : "text-foreground",
-        )}
-      >
-        {room.preparing ? "–" : room.replicas}
-      </span>
-      {/* The size the room was created at. A deployment that offers no profiles says nothing rather
+        {/* The size the room was created at. A deployment that offers no profiles says nothing rather
           than leaving the cell looking truncated, and the column stays for the one that does. */}
-      <span
-        className="truncate text-muted-foreground"
-        title={
-          room.profile !== undefined && room.profile !== "" ? resourcesTitle(room.resources) : ""
-        }
-      >
-        {room.profile !== undefined && room.profile !== "" ? room.profile : "–"}
-      </span>
-      {/* The tag the room runs. The router reports the image and its tag on its own, so this
+        <span
+          className="truncate text-muted-foreground"
+          title={
+            room.profile !== undefined && room.profile !== "" ? resourcesTitle(room.resources) : ""
+          }
+        >
+          {room.profile !== undefined && room.profile !== "" ? room.profile : "–"}
+        </span>
+        {/* The tag the room runs. The router reports the image and its tag on its own, so this
           column shows the tag and the detail pane shows the whole reference. A room off the
           deployment's current tag is marked here, where its tag is, as the one worth updating. */}
-      <span
-        className={cn(
-          "truncate",
-          dueUpdate ? "font-medium text-amber-600" : "text-muted-foreground",
-        )}
-        title={
-          dueUpdate
-            ? `${room.image ?? imageTag} — the deployment is on ${currentTag}: Update rolls this room onto it`
-            : room.image !== undefined && room.image !== ""
-              ? room.image
-              : ""
-        }
-      >
-        {imageTag !== "" ? imageTag : "–"}
-      </span>
-      {/* What the room may use, from its Service: known while it is scaled to
+        <span
+          className={cn(
+            "truncate",
+            dueUpdate ? "font-medium text-amber-600" : "text-muted-foreground",
+          )}
+          title={
+            dueUpdate
+              ? `${room.image ?? imageTag} — the deployment is on ${currentTag}: Update rolls this room onto it`
+              : room.image !== undefined && room.image !== ""
+                ? room.image
+                : ""
+          }
+        >
+          {imageTag !== "" ? imageTag : "–"}
+        </span>
+        {/* What the room may use, from its Service: known while it is scaled to
           zero too, which is when the number matters most. */}
-      <span className="truncate text-muted-foreground" title={resourcesTitle(room.resources)}>
-        {resourcesLabel(room.resources)}
-      </span>
-      {/* When the router sweeps it, unless it is asked about again or it is in use. A room being
+        <span className="truncate text-muted-foreground" title={resourcesTitle(room.resources)}>
+          {resourcesLabel(room.resources)}
+        </span>
+        {/* When the router sweeps it, unless it is asked about again or it is in use. A room being
           created is never swept, so that cell keeps saying how long its creation has been running;
           one that is running says how long it has been in use - and since when - rather than counting
           down to a deadline it does not have. The tooltip carries the full reading. */}
-      <span
-        className={cn("truncate", room.preparing ? "text-muted-foreground" : "text-foreground")}
-        title={roomExpiryTitle(room, now)}
-      >
-        {room.preparing ? formatAge(seenAt, now) : roomExpiry(room, ttl, now)}
-      </span>
-    </button>
+        <span
+          className={cn("truncate", room.preparing ? "text-muted-foreground" : "text-foreground")}
+          title={roomExpiryTitle(room, now)}
+        >
+          {room.preparing ? formatAge(seenAt, now) : roomExpiry(room, ttl, now)}
+        </span>
+      </button>
+    </div>
   );
 }
 

@@ -92,6 +92,23 @@ describe("stackOf", () => {
     expect(stack[1].values).toEqual({ binningName: "pt" });
   });
 
+  it("starts a later session on the action's defaults too", () => {
+    const stack = stackOf({
+      roots: [fileA, fileB],
+      path: [],
+      tools: TOOLS,
+      workspace: null,
+      readOnly: false,
+      showNext: true,
+    });
+
+    // The first level is the session, and one already exists: a second opens on the same sample file
+    // rather than empty (the fields carry the default, so nothing has to be typed to run it again).
+    expect(stack[0].nodeId).toBe("");
+    expect(stack[0].options.map((one) => one.id)).toEqual(["i1", "i2"]);
+    expect(stack[0].values).toEqual({ file: "a.root" });
+  });
+
   it("takes the server's defaults when the picked parent has nothing below it", () => {
     const stack = stackOf({
       roots: [fileA],

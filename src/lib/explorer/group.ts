@@ -8,16 +8,18 @@
 import { splitToolName } from "../tools";
 
 /**
- * The group of an action key (`ngnt/reshape` → `ngnt`), or "" when the key names no group.
+ * The group of an action key (`ndmspc/ngnt/reshape` → `ndmspc/ngnt`), or "" when the key names none.
  *
- * A node's `action` is the server's **handler key**, so its separator is a slash. A tool *name* reaches
- * the client in the registry's own form instead (see `splitToolName`), which is why this falls back to
- * it rather than assuming every key looks the same: getting this wrong once blanked the tree, because
- * no root's group matched the group being shown.
+ * A node's `action` is the server's **handler key**, whose last `/` separates it from its group — the
+ * namespace stays part of the group, so `ndmspc/ngnt` and `myplugin/ngnt` are groups of their own. A tool
+ * *name* reaches the client in the registry's own form instead (see `splitToolName`), which is why this
+ * falls back to it, with the name's separators written the way the keys spell them; getting this wrong
+ * once blanked the tree, because no root's group matched the group being shown.
  */
 export function groupOfAction(action: string): string {
-  const at = action.indexOf("/");
-  return at > 0 ? action.slice(0, at) : splitToolName(action).group;
+  const at = action.lastIndexOf("/");
+  if (at > 0) return action.slice(0, at);
+  return splitToolName(action).group.replace(/_/g, "/");
 }
 
 /** A group as the tools view lists it; only the name matters here. */

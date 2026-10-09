@@ -74,6 +74,21 @@ export function clearAnalyticsConsent() {
   }
 }
 
+/**
+ * Re-opens the consent dialog with the stored choice forgotten, so it can be answered again. The
+ * dialog is anchored to `anchor` when one is given, else it appears on its own; this is what the
+ * account menu's "Analytics preferences" opens.
+ */
+export function openAnalyticsConsent(anchor?: HTMLElement) {
+  clearAnalyticsConsent();
+  const rect = anchor?.getBoundingClientRect();
+  window.dispatchEvent(
+    rect === undefined
+      ? new CustomEvent("analytics-open")
+      : new CustomEvent("analytics-open", { detail: { rect } }),
+  );
+}
+
 export function setAnalyticsConsent(granted: boolean) {
   try {
     localStorage.setItem("analytics_consent", granted ? "granted" : "denied");

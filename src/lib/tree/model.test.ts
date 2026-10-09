@@ -13,7 +13,12 @@ const TREE = {
       id: "hpx",
       label: "hpx;1",
       detail: "TH1F",
-      action: { type: "http", method: "POST", path: "browser/draw", payload: { path: "hpx" } },
+      action: {
+        type: "http",
+        method: "POST",
+        path: "ndmspc/rbrowser/draw",
+        payload: { path: "hpx" },
+      },
     },
     {
       id: "ntuple",
@@ -21,7 +26,7 @@ const TREE = {
       detail: "TNtuple",
       expandable: true,
       loaded: true,
-      action: { type: "http", method: "POST", path: "browser/ls" },
+      action: { type: "http", method: "POST", path: "ndmspc/rbrowser/ls" },
       children: [{ id: "ntuple/px", label: "px", detail: "px/F" }],
     },
   ],
@@ -33,7 +38,7 @@ describe("readTree", () => {
     expect(tree?.root).toBe("hsimple.root");
     expect(tree?.nodes).toHaveLength(2);
     expect(tree?.nodes[0]?.id).toBe("hpx");
-    expect(tree?.nodes[0]?.action?.path).toBe("browser/draw");
+    expect(tree?.nodes[0]?.action?.path).toBe("ndmspc/rbrowser/draw");
     expect(tree?.nodes[1]?.children?.[0]?.label).toBe("px");
   });
 
@@ -60,7 +65,9 @@ describe("readTree", () => {
   });
 
   it("ignores an action that is not the http shape the viewport carries out", () => {
-    const tree = readTree({ nodes: [{ id: "x", label: "x", action: { path: "browser/draw" } }] });
+    const tree = readTree({
+      nodes: [{ id: "x", label: "x", action: { path: "ndmspc/rbrowser/draw" } }],
+    });
     expect(tree?.nodes[0]?.action).toBeUndefined();
   });
 });

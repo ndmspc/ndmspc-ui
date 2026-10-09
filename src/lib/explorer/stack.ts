@@ -25,7 +25,7 @@
 import type { NdmspcMcpTool } from "../mcp";
 import type { NdmspcCombinationNode, NdmspcWorkspace } from "../room/types";
 import { defaultArguments, splitToolName } from "../tools";
-import { childTools, rootTools, toolNameOf, withLiveDefaults } from "./actions";
+import { actionOfTool, childTools, rootTools, toolNameOf, withLiveDefaults } from "./actions";
 
 /**
  * A guard, not a rule: a tree's depth is bounded by the nodes it holds, so this only keeps a malformed
@@ -174,7 +174,9 @@ export function stackOf({
     }
 
     const action =
-      picked?.action ?? draft?.action ?? (allowed === undefined ? undefined : actionOf(allowed));
+      picked?.action ??
+      draft?.action ??
+      (allowed === undefined ? undefined : actionOfTool(allowed));
     if (action === undefined) break; // nothing exists here, and nothing may be added
 
     const tool = tools.find((candidate) => candidate.name === toolNameOf(action));
@@ -186,6 +188,8 @@ export function stackOf({
     else if (draft !== undefined) values = { ...draft.values };
     else if (preferHere && preferParams !== undefined)
       values = { ...defaultArguments(schema), ...preferParams };
+    // A fresh level always opens on the action's own defaults (the sample file an `open` takes, the bin
+    // name a `reshape` starts on) — for every session, not only the first.
     else values = defaultArguments(schema);
 
     elements.push({
@@ -260,19 +264,13 @@ export function carriedDrafts(
   return carried;
 }
 
-/** A tool name's handler key (`ngnt_reshape` → `ngnt/reshape`) — what a node stores as its action. */
-function actionOf(tool: NdmspcMcpTool): string {
-  const { group, action } = splitToolName(tool.name);
-  return group === "" ? action : `${group}/${action}`;
-}
-
 /** The candidate whose action the caller asked for (`prefer`), when it is among them. */
 function preferred(
   candidates: NdmspcMcpTool[],
   prefer: string | undefined,
 ): NdmspcMcpTool | undefined {
   if (prefer === undefined || prefer === "") return undefined;
-  return candidates.find((tool) => actionOf(tool) === prefer);
+  return candidates.find((tool) => actionOfTool(tool) === prefer);
 }
 
 /** A node as one of a level's options. */

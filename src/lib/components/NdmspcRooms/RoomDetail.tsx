@@ -10,12 +10,13 @@ import {
   ChevronDown,
   ChevronRight,
   Copy,
+  Download,
   Info,
-  RefreshCw,
+  PenLine,
   Trash2,
   X,
 } from "lucide-react";
-import { useSyncExternalStore, useState } from "react";
+import { useEffect, useRef, useSyncExternalStore, useState } from "react";
 
 import {
   acknowledgedSignature,
@@ -39,12 +40,14 @@ import {
   roomState,
 } from "./format";
 
+/** How long a "copied" confirmation stays up before the chip offers its link again. */
+const COPY_NOTICE_MS = 1600;
+
 export interface RoomDetailProps {
   room: NdmspcRoomInfo | null;
   baseUrl: string;
   now: number;
   busy: boolean;
-  onStatus: () => void;
   onDelete: () => void;
   /**
    * Opens the update dialog for this room: rolling it onto a chosen image tag (a newer one to upgrade,
@@ -64,10 +67,10 @@ export interface RoomDetailProps {
    */
   onExport?: () => void;
   /**
-   * Opens the import dialog for this room: putting a configuration (a file somebody handed over) into
-   * it. When omitted, the detail pane offers no import action.
+   * Edits the room: the size it runs at, and a config to put into it. When omitted, the detail pane
+   * offers no edit action.
    */
-  onImport?: () => void;
+  onEdit?: () => void;
   /** Whether to show whose room it is (see `RoomTableProps.showOwner`). */
   showOwner?: boolean;
   /** The router's idle TTL in seconds (`0` = rooms are kept indefinitely). */
@@ -84,20 +87,30 @@ export default function RoomDetail({
   baseUrl,
   now,
   busy,
-  onStatus,
   onDelete,
   onUpdate,
   onEnter,
   onExport,
-  onImport,
+  onEdit,
   showOwner = false,
   ttl = 0,
   session = null,
 }: RoomDetailProps) {
   const [copied, setCopied] = useState("");
+  /** The clear-it timer behind `copied`, so a second copy does not leave the first one's timer running. */
+  const copiedTimer = useRef<number | undefined>(undefined);
+  useEffect(
+    () => () => {
+      if (copiedTimer.current !== undefined) window.clearTimeout(copiedTimer.current);
+    },
+    [],
+  );
   const [level, setLevel] = useState<"rw" | "ro">("rw");
   /** The state section is open by default: it is what the pane is for, and it can be folded away. */
   const [showState, setShowState] = useState(true);
+  /** The links spelled out, for whoever needs to read one rather than just copy it. Folded by default,
+   *  since the chips above already carry what they are for. */
+  const [showLinks, setShowLinks] = useState(false);
   // The death last acknowledged for this room, read through the store so acknowledging it re-renders
   // (a plain derived call would be memoised on the room id and never re-read — see the module).
   const roomKey = room?.room ?? "";
@@ -143,7 +156,13 @@ export default function RoomDetail({
 
   const copy = (key: string, value: string) => {
     void copyText(value).then((ok) => {
-      if (ok) setCopied(key);
+      if (!ok) return;
+      setCopied(key);
+      // "copied" is a moment, not a state: it clears itself, so the chip goes back to the link it
+      // offers and a copy from minutes ago is not still being claimed. One timer for the pane, since
+      // only one chip can be the last one copied.
+      if (copiedTimer.current !== undefined) window.clearTimeout(copiedTimer.current);
+      copiedTimer.current = window.setTimeout(() => setCopied(""), COPY_NOTICE_MS);
     });
   };
 
@@ -184,20 +203,33 @@ export default function RoomDetail({
               Enter
             </Button>
           ) : null}
-          <DetailAction
-            label="Refresh status"
-            disabled={busy}
-            onClick={onStatus}
-            icon={<RefreshCw className="h-3.5 w-3.5" />}
-          />
-          {/* Upgrade or revert: opens the tag picker. A room still being created or waiting for a pod
-              has nothing to roll yet, so the button waits with it. */}
+          {/* What is done *to* the room, in the order it is usually wanted: change what it runs at
+              (size, and a config to put into it)… */}
+          {onEdit ? (
+            <DetailAction
+              label="Edit room"
+              disabled={busy || noPods}
+              onClick={onEdit}
+              icon={<PenLine className="h-3.5 w-3.5" />}
+            />
+          ) : null}
+          {/* …then roll it onto another image: opens the tag picker. A room still being created or
+              waiting for a pod has nothing to roll yet, so the button waits with it. */}
           {onUpdate ? (
             <DetailAction
               label="Update image"
               disabled={busy || noPods}
               onClick={onUpdate}
               icon={<ArrowUpCircle className="h-3.5 w-3.5" />}
+            />
+          ) : null}
+          {/* Write this room's configuration out to a file — the steps it holds, the file, the size. */}
+          {onExport ? (
+            <DetailAction
+              label="Export"
+              disabled={busy}
+              onClick={onExport}
+              icon={<Download className="h-3.5 w-3.5" />}
             />
           ) : null}
           <DetailAction
@@ -312,24 +344,63 @@ export default function RoomDetail({
             </Button>
           </div>
         ) : null}
-        <UrlField
-          label={access ? `page URL (${level})` : "page URL"}
-          value={pageUrl}
-          copied={copied === "page"}
-          onCopy={() => copy("page", pageUrl)}
-        />
-        <UrlField
-          label={access ? `api URL (${level})` : "api URL"}
-          value={apiUrl}
-          copied={copied === "api"}
-          onCopy={() => copy("api", apiUrl)}
-        />
-        <UrlField
-          label={access ? `websocket URL (${level})` : "websocket URL"}
-          value={wsUrl}
-          copied={copied === "ws"}
-          onCopy={() => copy("ws", wsUrl)}
-        />
+        {/* The three ways in, as chips rather than three spelled-out URLs: they share one host and differ
+            only in their path, so printing them was mostly repetition — and what a reader usually wants
+            from them is the link in the clipboard, which is one click here. The URLs themselves are one
+            step away (`links`), for whoever has to read one or paste it somewhere that is not a browser. */}
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="text-[11px] text-muted-foreground">Share</span>
+          <LinkChip
+            label="Page"
+            title={`page URL${access ? ` (${level})` : ""}: ${pageUrl}`}
+            copied={copied === "page"}
+            onCopy={() => copy("page", pageUrl)}
+          />
+          <LinkChip
+            label="API"
+            title={`api URL${access ? ` (${level})` : ""}: ${apiUrl}`}
+            copied={copied === "api"}
+            onCopy={() => copy("api", apiUrl)}
+          />
+          <LinkChip
+            label="WebSocket"
+            title={`websocket URL${access ? ` (${level})` : ""}: ${wsUrl}`}
+            copied={copied === "ws"}
+            onCopy={() => copy("ws", wsUrl)}
+          />
+          <button
+            type="button"
+            onClick={() => setShowLinks((wasOpen) => !wasOpen)}
+            aria-expanded={showLinks}
+            title="Show the URLs themselves"
+            className="flex items-center gap-1 text-[11px] tracking-wide text-muted-foreground uppercase transition-colors hover:text-foreground"
+          >
+            {showLinks ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
+            links
+          </button>
+        </div>
+        {showLinks ? (
+          <div className="flex flex-col gap-2">
+            <UrlField
+              label={access ? `page URL (${level})` : "page URL"}
+              value={pageUrl}
+              copied={copied === "page"}
+              onCopy={() => copy("page", pageUrl)}
+            />
+            <UrlField
+              label={access ? `api URL (${level})` : "api URL"}
+              value={apiUrl}
+              copied={copied === "api"}
+              onCopy={() => copy("api", apiUrl)}
+            />
+            <UrlField
+              label={access ? `websocket URL (${level})` : "websocket URL"}
+              value={wsUrl}
+              copied={copied === "ws"}
+              onCopy={() => copy("ws", wsUrl)}
+            />
+          </div>
+        ) : null}
       </div>
 
       {/* What a backup would store for this room - its session: the file, the navigator, the
@@ -350,34 +421,6 @@ export default function RoomDetail({
             {showState ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
             session
           </button>
-          <div className="ml-auto flex items-center gap-1">
-            {onImport ? (
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                className="h-6 px-2 text-[11px]"
-                disabled={busy}
-                onClick={onImport}
-                title="Put a configuration into this room - a file somebody handed over"
-              >
-                Import
-              </Button>
-            ) : null}
-            {onExport ? (
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                className="h-6 px-2 text-[11px]"
-                disabled={busy}
-                onClick={onExport}
-                title="Write this room's configuration to a file - the steps, the file, the size"
-              >
-                Export
-              </Button>
-            ) : null}
-          </div>
         </div>
         {/* Filled to the bottom of the pane rather than capped: a tree the height of the window is
             easier to read than a scrollbox inside one. The floor keeps it visible when the fields
@@ -479,6 +522,41 @@ function expiryValue(room: NdmspcRoomInfo, ttl: number, now: number): string {
   const phrase = roomExpiry(room, ttl, now);
   const at = room.active ? 0 : expiryTime(room.lastSeen, ttl);
   return at > 0 ? `${phrase} (${formatClock(at)})` : phrase;
+}
+
+/**
+ * One link, as a chip: the label says which one it is, clicking puts it in the clipboard, and hovering
+ * says what will be copied. What a reader usually wants from one of these is it *copied* — into a
+ * terminal, a notebook, a message — rather than read, and reading it is what `links` is for.
+ */
+function LinkChip({
+  label,
+  title,
+  copied,
+  onCopy,
+}: {
+  label: string;
+  title: string;
+  copied: boolean;
+  onCopy: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onCopy}
+      title={title}
+      aria-label={`Copy the ${label} link`}
+      className={cn(
+        "inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[11px] transition-colors",
+        copied
+          ? "border-emerald-500/40 text-emerald-600"
+          : "border-border text-muted-foreground hover:text-foreground",
+      )}
+    >
+      <Copy className="h-3 w-3" />
+      {copied ? "copied" : label}
+    </button>
+  );
 }
 
 function UrlField({

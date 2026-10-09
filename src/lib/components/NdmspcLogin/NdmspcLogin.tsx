@@ -33,6 +33,11 @@ export interface NdmspcLoginProps {
    * that comes back unsigned-in does not send the browser out again and again.
    */
   autoLoginKey?: string;
+  /**
+   * Show the signed-in user in the gate's own header. Defaults to `true`. An app that renders its own
+   * toolbar (the app bar) sets it `false`, so the user appears in one place rather than two.
+   */
+  showUserInfo?: boolean;
   className?: string;
 }
 
@@ -62,6 +67,7 @@ export default function NdmspcLogin({
   description = "Sign in to continue.",
   autoLogin = false,
   autoLoginKey,
+  showUserInfo = true,
   className,
 }: NdmspcLoginProps) {
   const { status, error, options, login } = useNdmspcAuth();
@@ -86,9 +92,11 @@ export default function NdmspcLogin({
   if (status === "authenticated" || status === "signing-out") {
     return (
       <div className={cn("flex h-full w-full flex-col", className)}>
-        <header className="flex shrink-0 items-center justify-end border-b border-border px-4 py-2">
-          <NdmspcUserInfo />
-        </header>
+        {showUserInfo ? (
+          <header className="flex shrink-0 items-center justify-end border-b border-border px-4 py-2">
+            <NdmspcUserInfo />
+          </header>
+        ) : null}
         <div className="min-h-0 flex-1">{children}</div>
       </div>
     );

@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import { withLiveDefaults } from "./actions";
+import type { NdmspcMcpTool } from "../mcp";
+import type { NdmspcCombinationNode } from "../room/types";
+import { actionOfTool, focusBranchOf, withLiveDefaults } from "./actions";
 
 describe("folding the live workspace into a tool's schema", () => {
   it("brings the options a form needs, not only the default", () => {
@@ -83,5 +85,50 @@ describe("folding the live workspace into a tool's schema", () => {
 
     expect(withLiveDefaults(declared, { properties: {} })?.["hint"]).toBe("the tool's words");
     expect(withLiveDefaults({ properties: {} }, { hint: 7 })?.hint).toBeUndefined();
+  });
+});
+
+describe("actionOfTool", () => {
+  it("prefers the room's published action key", () => {
+    const tool: NdmspcMcpTool = {
+      name: "ndmspc_ngnt_open",
+      description: "",
+      inputSchema: {},
+      action: "ndmspc/ngnt/open",
+    };
+    expect(actionOfTool(tool)).toBe("ndmspc/ngnt/open");
+  });
+
+  it("reads the key back out of the name when the room publishes none", () => {
+    const tool: NdmspcMcpTool = { name: "ngnt_reshape", description: "", inputSchema: {} };
+    expect(actionOfTool(tool)).toBe("ngnt/reshape");
+  });
+});
+
+describe("focusBranchOf", () => {
+  const tools: NdmspcMcpTool[] = [
+    { name: "browser_open", description: "", inputSchema: {}, action: "browser/open" },
+    {
+      name: "browser_browse",
+      description: "",
+      inputSchema: {},
+      action: "browser/browse",
+      dependsOn: ["browser/open"],
+    },
+  ];
+  const roots: NdmspcCombinationNode[] = [
+    { id: "i1", action: "browser/open", label: "a.root", children: [] },
+  ];
+
+  it("puts a root action's form at the top", () => {
+    expect(focusBranchOf("browser/open", ["i1"], roots, tools)).toEqual([]);
+  });
+
+  it("puts a dependent action's form below its prerequisite node", () => {
+    expect(focusBranchOf("browser/browse", ["i1"], roots, tools)).toEqual(["i1"]);
+  });
+
+  it("has nowhere to attach when the session has no such prerequisite yet", () => {
+    expect(focusBranchOf("browser/browse", [], roots, tools)).toEqual([]);
   });
 });

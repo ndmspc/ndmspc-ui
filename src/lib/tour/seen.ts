@@ -35,3 +35,51 @@ export function markTourSeen(version = 1): void {
     // Storage unavailable (a private window): the tour simply shows again next time.
   }
 }
+
+/** The key the Help panel's tip is remembered under. */
+const HELP_TIP_KEY = `${KEY_PREFIX}help-tip:done`;
+
+/**
+ * Whether this browser has read the tip that each tool has a tour of its own. It is shown once with an
+ * eye on it (a badge and a tint) and plainly afterwards, so it can be noticed the first time without
+ * becoming something to notice every time.
+ */
+export function helpTipSeen(): boolean {
+  let value: string | null = null;
+  try {
+    value = window.localStorage.getItem(HELP_TIP_KEY);
+  } catch {
+    value = null;
+  }
+  return value === "1";
+}
+
+/** Remembers that the tip has been read. */
+export function markHelpTipSeen(): void {
+  try {
+    window.localStorage.setItem(HELP_TIP_KEY, "1");
+  } catch {
+    // Storage unavailable: the tip simply keeps its emphasis next time.
+  }
+}
+
+/**
+ * Forgets everything the tour remembers, so it is a first visit again: the tour starts on its own the
+ * next time the app is opened, and the Help panel's tip is emphasised again the first time it is read.
+ *
+ * Both keys are removed by name - the tour's own prefix covers every version a tour has had, so a page
+ * that was authored twice does not leave a stale "already seen" behind for either of them.
+ */
+export function forgetTour(): void {
+  try {
+    const storage = window.localStorage;
+    const doomed: string[] = [];
+    for (let i = 0; i < storage.length; ++i) {
+      const key = storage.key(i);
+      if (key !== null && key.startsWith(KEY_PREFIX)) doomed.push(key);
+    }
+    for (const key of doomed) storage.removeItem(key);
+  } catch {
+    // Storage unavailable: there was nothing remembered to forget.
+  }
+}

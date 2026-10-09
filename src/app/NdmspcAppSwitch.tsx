@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { cn } from "@/lib/utils";
 import {
   NdmspcActivityOverlay,
+  NdmspcAppBar,
   NdmspcBootSplash,
   NdmspcNotifications,
   NdmspcRoomLink,
@@ -14,6 +15,7 @@ import { BrowserView, PadView, RoomView, RoomsView, SchemaView, ToolsView } from
 import { AUTH_SERVICE, SERVICES } from "./services";
 import type { NdmspcService, NdmspcServiceKey } from "./services";
 import { boolFromEnv, toolsViewFromEnv } from "./serviceList";
+import VersionNotice from "./VersionNotice";
 
 type Variant = NdmspcServiceKey;
 
@@ -98,64 +100,73 @@ export default function NdmspcAppSwitch() {
           mounted, because a hidden WebGL canvas is far cheaper to keep than to
           rebuild, and `hidden` (display:none) rather than `invisible` keeps its
           painted layers from lingering over the active view. */}
-      {/* A room link in the page URL is honored here, once for the whole app: a pending
-          link takes the shell over with its room, whatever tab this build opens on
-          otherwise. Without one (or with the feature off) this is transparent. */}
-      <NdmspcRoomLink
-        enabled={ROOM_LINK_ENABLED}
-        authService={AUTH_SERVICE}
-        baseUrl={ROOM_BASE_URL}
-        toolsView={ROOM_TOOLS_VIEW}
-      >
-        <div className="relative h-full w-full">
-          {HAS_LEGACY ? (
-            <div className={cn("absolute inset-0", variant !== "legacy" && "hidden")}>
-              <NdmspcNgntAppOld />
+      {/* The app's chrome: one bar at the top owning the brand, Help and the account/preferences
+          menu (user, analytics, theme). The views keep their own toolbars below it, and the user is
+          shown here only — `showUserInfo={false}` stops the views repeating it. */}
+      <div className="flex h-full w-full flex-col">
+        <NdmspcAppBar authService={AUTH_SERVICE} showHelp={TOUR_ENABLED} />
+        <div className="relative min-h-0 flex-1">
+          {/* A room link in the page URL is honored here, once for the whole app: a pending
+              link takes the shell over with its room, whatever tab this build opens on
+              otherwise. Without one (or with the feature off) this is transparent. */}
+          <NdmspcRoomLink
+            enabled={ROOM_LINK_ENABLED}
+            authService={AUTH_SERVICE}
+            baseUrl={ROOM_BASE_URL}
+            toolsView={ROOM_TOOLS_VIEW}
+            showUserInfo={false}
+          >
+            <div className="relative h-full w-full">
+              {HAS_LEGACY ? (
+                <div className={cn("absolute inset-0", variant !== "legacy" && "hidden")}>
+                  <NdmspcNgntAppOld />
+                </div>
+              ) : null}
+              {PANE_SERVICES.map((service) =>
+                variant === service.key ? (
+                  <div key={service.key} className="absolute inset-0">
+                    <ServicePane service={service} />
+                  </div>
+                ) : null,
+              )}
             </div>
-          ) : null}
-          {PANE_SERVICES.map((service) =>
-            variant === service.key ? (
-              <div key={service.key} className="absolute inset-0">
-                <ServicePane service={service} />
-              </div>
-            ) : null,
-          )}
-        </div>
 
-        {/* One tab is not a choice, so the bar is not offered: a build that serves a single view shows
-            that view and nothing to switch to. */}
-        {VARIANTS.length > 1 ? (
-          <div className="fixed bottom-4 left-1/2 z-[9999] -translate-x-1/2">
-            <div
-              role="tablist"
-              aria-label="NDMSPC UI version"
-              data-tour="nav-tabs"
-              className="flex items-center gap-0.5 rounded-full border border-border/60 bg-background/80 p-0.5 shadow-lg backdrop-blur-md"
-            >
-              {VARIANTS.map(({ key, label }) => {
-                const isActive = variant === key;
-                return (
-                  <button
-                    key={key}
-                    type="button"
-                    role="tab"
-                    aria-selected={isActive}
-                    onClick={() => setVariant(key)}
-                    className={cn(
-                      "rounded-full px-3 py-1 text-xs font-medium transition-colors",
-                      isActive
-                        ? "bg-primary text-primary-foreground shadow-sm"
-                        : "text-muted-foreground hover:text-foreground",
-                    )}
-                  >
-                    {label}
-                  </button>
-                );
-              })}
+            {/* One tab is not a choice, so the bar is not offered: a build that serves a single view
+                shows that view and nothing to switch to. */}
+            <div className="fixed bottom-4 left-1/2 z-[9999] flex -translate-x-1/2 items-center gap-2">
+              {VARIANTS.length > 1 ? (
+                <div
+                  role="tablist"
+                  aria-label="NDMSPC UI version"
+                  data-tour="nav-tabs"
+                  className="flex items-center gap-0.5 rounded-full border border-border/60 bg-background/80 p-0.5 shadow-lg backdrop-blur-md"
+                >
+                  {VARIANTS.map(({ key, label }) => {
+                    const isActive = variant === key;
+                    return (
+                      <button
+                        key={key}
+                        type="button"
+                        role="tab"
+                        aria-selected={isActive}
+                        onClick={() => setVariant(key)}
+                        className={cn(
+                          "rounded-full px-3 py-1 text-xs font-medium transition-colors",
+                          isActive
+                            ? "bg-primary text-primary-foreground shadow-sm"
+                            : "text-muted-foreground hover:text-foreground",
+                        )}
+                      >
+                        {label}
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : null}
             </div>
-          </div>
-        ) : null}
-      </NdmspcRoomLink>
+          </NdmspcRoomLink>
+        </div>
+      </div>
 
       {/* App-wide startup overlay; any boot work can drive it via the library's
           showBootSplash/hideBootSplash (the auth service does, around the
@@ -169,8 +180,11 @@ export default function NdmspcAppSwitch() {
       <NdmspcActivityOverlay delayMs={ACTIVITY_DELAY_MS} />
       <NdmspcNotifications />
 
-      {/* The in-app tutorial: a first-access guided tour and the Help panel (its trigger is in the
-          corner). Mounted once here, beside the other app-wide overlays. It is offered on the rooms
+      {/* Served a newer build than the one this tab loaded: a reload is all it takes (see the module). */}
+      <VersionNotice />
+
+      {/* The in-app tutorial: a first-access guided tour and the Help panel (opened from the app
+          bar's Help button). Mounted once here, beside the other app-wide overlays. It is offered on the rooms
           view and the single-room view — the latter so a room's tool tours are reachable without the
           rooms list — while the first-access workflow tour only auto-opens on the rooms view. */}
       <NdmspcTour

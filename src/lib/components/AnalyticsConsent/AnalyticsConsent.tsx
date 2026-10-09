@@ -1,4 +1,7 @@
 import { useEffect, useState, type CSSProperties } from "react";
+import { ShieldCheck } from "lucide-react";
+
+import { Button } from "../ui/button";
 import {
   isAnalyticsConfigured,
   loadGtag,
@@ -129,22 +132,29 @@ export default function AnalyticsConsent() {
   }
 
   return (
-    <div style={styleBase} className="rounded-md p-4 bg-white shadow-lg border border-gray-200">
-      <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-        <div style={{ fontSize: 14, color: "#111" }}>Allow anonymous usage analytics?</div>
-        <div style={{ fontSize: 12, color: "#444" }}>
-          We collect only anonymous, aggregated usage statistics (no personal data, no user
-          tracking). This helps improve the app and lets the ROOT team gather JSROOT usage metrics.
-          Allow anonymous analytics?
+    // The app's own surfaces, not a white box: the prompt is a card like the tour's, so it reads as part
+    // of the app in either theme. Positioning stays inline — it is computed from the anchor.
+    <div
+      style={styleBase}
+      className="rounded-xl bg-popover p-3.5 text-popover-foreground shadow-2xl ring-1 ring-foreground/10"
+    >
+      <div className="flex items-start gap-2.5">
+        <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
+        <div className="flex flex-col gap-1">
+          <p className="text-[13px] font-medium text-foreground">Anonymous usage analytics</p>
+          <p className="text-[12px] leading-5 text-muted-foreground">
+            Counted in aggregate only — no personal data, and no tracking across sites. It shows
+            which parts of the app are actually used.
+          </p>
         </div>
-        <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
-          <button onClick={decline} className="px-3 py-1 rounded-md bg-muted/20">
-            Decline
-          </button>
-          <button onClick={accept} className="px-3 py-1 rounded-md bg-primary text-white">
-            Accept
-          </button>
-        </div>
+      </div>
+      <div className="mt-3 flex items-center justify-end gap-1.5">
+        <Button type="button" variant="outline" size="sm" onClick={decline}>
+          Decline
+        </Button>
+        <Button type="button" size="sm" onClick={accept}>
+          Allow
+        </Button>
       </div>
     </div>
   );
