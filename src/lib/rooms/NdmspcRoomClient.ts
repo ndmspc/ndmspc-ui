@@ -126,6 +126,7 @@ export class NdmspcRoomClient {
       ttl: asNumber(payload["ttl"]),
       // Absent means the router did not say - an older one - which is not the same as "no".
       admin: payload["admin"] === undefined ? undefined : payload["admin"] === true,
+      guest: payload["guest"] === undefined ? undefined : payload["guest"] === true,
       // The sizes this deployment offers, when it offers any: what the create dialog lists.
       profiles: toRoomProfiles(payload["profiles"]),
       defaultProfile: asString(payload["defaultProfile"]) || undefined,

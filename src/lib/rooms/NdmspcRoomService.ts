@@ -556,6 +556,7 @@ export class NdmspcRoomService {
         rooms: this.visibleRooms(list.rooms),
         ttl: list.ttl,
         admin: list.admin,
+        guest: list.guest,
         // What a room can be created as: the view offers these when it creates one, and shows none
         // when the deployment defines no profiles.
         profiles: list.profiles,
@@ -738,6 +739,7 @@ export class NdmspcRoomService {
       rooms: this.visibleRooms(rooms),
       ttl: list.ttl,
       admin: typeof list.admin === "boolean" ? list.admin : this.snapshot.admin,
+      guest: typeof list.guest === "boolean" ? list.guest : this.snapshot.guest,
       profiles: list.profiles ?? this.snapshot.profiles,
       defaultProfile: list.defaultProfile ?? this.snapshot.defaultProfile,
       imageTags: list.imageTags ?? this.snapshot.imageTags,

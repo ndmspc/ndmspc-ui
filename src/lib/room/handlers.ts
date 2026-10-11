@@ -17,7 +17,14 @@ import type {
   NdmspcWorkspace,
   NdmspcWsClientInfo,
   NdmspcWsFrame,
+  NdmspcWsRole,
 } from "./types";
+
+/** Reads the allowlist role a frame reports (`"owner"`/`"guest"`), or null when it says nothing. */
+export function wsRoleOf(payload: Record<string, unknown>): NdmspcWsRole | null {
+  const role = payload["role"];
+  return role === "owner" || role === "guest" ? role : null;
+}
 
 /** How long a client-count sample is kept in the trend. */
 const HISTORY_WINDOW_MS = 5 * 60 * 1000;
@@ -74,9 +81,11 @@ const welcomeHandler: NdmspcMessageHandler = {
     const payload = payloadOf(frame);
     const wsId = asNumber(payload["wsId"]);
     const username = typeof payload["username"] === "string" ? payload["username"] : "";
+    const role = wsRoleOf(payload);
     ctx.patch({
       ...(wsId === null ? {} : { selfId: wsId }),
       ...(username === "" ? {} : { username }),
+      ...(role === null ? {} : { role }),
     });
   },
 };
