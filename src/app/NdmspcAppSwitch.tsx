@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 
 import { cn } from "@/lib/utils";
 import {
+  NdmspcAccessDenied,
   NdmspcActivityOverlay,
   NdmspcAppBar,
   NdmspcBootSplash,
@@ -179,6 +180,10 @@ export default function NdmspcAppSwitch() {
           stands down while it is there (the overlay counts them; see NdmspcActivityOverlay). */}
       <NdmspcActivityOverlay delayMs={ACTIVITY_DELAY_MS} />
       <NdmspcNotifications />
+
+      {/* The server refused this user after sign-in (a deployment keeps an allowed-user list and this
+          user is not on it): one message covers every view — nothing behind it would be admitted. */}
+      <NdmspcAccessDenied />
 
       {/* Served a newer build than the one this tab loaded: a reload is all it takes (see the module). */}
       <VersionNotice />

@@ -326,6 +326,21 @@ export type {
 export { ndmspcToasts, notify } from "./notifications";
 export type { NdmspcNotice, NdmspcNoticeLevel } from "./notifications";
 
+// Access denied: the app-wide screen shown when the server refused this user after sign-in — a
+// deployment keeps an allowed-user list and this user is not on it. Mount `NdmspcAccessDenied` once,
+// near the app root; the room session raises it from the server's own refusal and message.
+export { NdmspcAccessDenied } from "./components/NdmspcAccessDenied";
+export type { NdmspcAccessDeniedProps } from "./components/NdmspcAccessDenied";
+export {
+  USER_NOT_ALLOWED_CODE,
+  accessDeniedOf,
+  clearAccessDenied,
+  getAccessDenied,
+  showAccessDenied,
+  subscribeAccessDenied,
+} from "./access/accessDenied";
+export type { NdmspcAccessDeniedState } from "./access/accessDenied";
+
 // Tutorial: a first-access guided tour of the room workflow, plus a Help panel whose Tools tab is a
 // reference generated from the room's `tools/list` (no tool is written into the UI). Mount
 // `NdmspcTour` once near the app root, beside the boot splash and activity overlay. The steps, the

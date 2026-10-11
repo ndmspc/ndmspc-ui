@@ -394,6 +394,17 @@ export class NdmspcRoomClient {
         response.status,
       );
     }
+    // The router's own `/api` gate answers a flat `{result, code, error}` (not an MCP envelope): a
+    // missing/read-only access token, or a user the deployment does not allow in. Read it here so the
+    // code (e.g. `user_not_allowed`) reaches the caller instead of being flattened into "unexpected
+    // response" - the router's message is what a refused user is shown.
+    if (json["result"] === "failure") {
+      throw new NdmspcRoomError(
+        asString(json["error"]) || "The room router refused the request",
+        asString(json["code"]),
+        response.status,
+      );
+    }
     if (!isRecord(json["result"])) {
       throw new NdmspcRoomError(
         "The room router returned an unexpected response",

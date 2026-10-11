@@ -7,6 +7,7 @@
  * action runs at a time, the last known list is kept when the router is briefly unreachable, and a
  * failed creation is announced once. React binds to it through `useNdmspcRooms`.
  */
+import { showAccessDenied, USER_NOT_ALLOWED_CODE } from "../access/accessDenied";
 import { NdmspcWsClient } from "../room/NdmspcWsClient";
 import { NdmspcRoomClient, NdmspcRoomError } from "./NdmspcRoomClient";
 import type {
@@ -821,6 +822,11 @@ export class NdmspcRoomService {
 
   private handleError(error: unknown): void {
     if (error instanceof NdmspcRoomError && error.isAuthError) this.onAuthError();
+    // A user the router refuses as "not allowed" is not a transport hiccup: it covers the app, with the
+    // router's own message (see accessDenied). No room this view could ask for would be served either.
+    if (error instanceof NdmspcRoomError && error.code === USER_NOT_ALLOWED_CODE) {
+      showAccessDenied(error.message);
+    }
     // Keep the last known list on screen: a briefly unreachable router should not
     // wipe what the user was looking at.
     this.setState({ error: messageOf(error), connected: false });

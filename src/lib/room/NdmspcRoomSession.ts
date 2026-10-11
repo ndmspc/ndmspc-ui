@@ -6,6 +6,12 @@
  * ready, lists the room's MCP tools. Framework-agnostic: `getState()` /
  * `subscribe()` for React (via `useNdmspcRoom`) or any other consumer.
  */
+import {
+  accessDeniedOf,
+  clearAccessDenied,
+  showAccessDenied,
+  USER_NOT_ALLOWED_CODE,
+} from "../access/accessDenied";
 import { beginActivity } from "../activity";
 import type { NdmspcActivityHandle } from "../activity";
 import { NdmspcMcpClient } from "../mcp";
@@ -240,6 +246,7 @@ export class NdmspcRoomSession {
       this.sampleStats();
       this.syncConnectionActivity();
       this.syncTools();
+      this.syncAccessDenied();
       this.rebuild();
     });
     this.syncConnectionActivity();
@@ -358,11 +365,18 @@ export class NdmspcRoomSession {
         throw new NdmspcWsRequestError("Cancelled", CANCELLED_REQUEST_CODE);
       }
       // A refusal resolves with the handler's own envelope, so it has to be read to be reported.
-      const refusal = failureOf(reply.payload);
-      if (refusal !== "") {
-        notify({ level: "error", title: `${toolName} failed`, description: refusal });
-      } else if (transport === "POST" && Date.now() - startedAt >= NOTIFY_SUCCESS_MIN_MS) {
-        notify({ level: "success", title: `${toolName} finished` });
+      // "Not allowed to enter" is not this call's failure but the deployment's refusal of this user:
+      // it covers the app rather than raising a toast about one action (see accessDenied).
+      const denied = accessDeniedOf(reply.payload);
+      if (denied !== null) {
+        showAccessDenied(denied);
+      } else {
+        const refusal = failureOf(reply.payload);
+        if (refusal !== "") {
+          notify({ level: "error", title: `${toolName} failed`, description: refusal });
+        } else if (transport === "POST" && Date.now() - startedAt >= NOTIFY_SUCCESS_MIN_MS) {
+          notify({ level: "success", title: `${toolName} finished` });
+        }
       }
       return reply.payload;
     } catch (error) {
@@ -660,6 +674,28 @@ export class NdmspcRoomSession {
    */
   private cancelConnection(): void {
     this.ws.disconnect();
+  }
+
+  /**
+   * Raises the app-wide "access denied" screen when the server refused this user on the websocket
+   * (a deployment that keeps an allowed-user list), and clears it once a connection is served again.
+   *
+   * The message is the deployment's own, carried by the refusal frame; the store dedupes it, so this
+   * is safe to call on every websocket change.
+   */
+  private syncAccessDenied(): void {
+    const state = this.ws.getState();
+    if (state.phase === "ready") {
+      clearAccessDenied();
+      return;
+    }
+    if (
+      state.phase === "auth_error" &&
+      state.error !== null &&
+      state.error.code === USER_NOT_ALLOWED_CODE
+    ) {
+      showAccessDenied(state.error.message);
+    }
   }
 
   /**
