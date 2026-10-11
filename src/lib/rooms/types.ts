@@ -277,6 +277,11 @@ export interface NdmspcRoomList {
    */
   admin?: boolean;
   /**
+   * Whether the router answered this caller as a guest (an authenticated user not on the deployment's
+   * allowed list): it may look at the rooms but not change them. Absent when the router has not said.
+   */
+  guest?: boolean;
+  /**
    * The image tags a room may be rolled onto (`room_upgrade`, the room view's Update dialog), as the
    * deployment offers them. The deployment's own current tag is always among them; older tags are the
    * revert targets. Absent when the deployment offers none.
@@ -628,6 +633,11 @@ export interface NdmspcRoomStateSnapshot {
    * configured with - and `undefined` means it has not answered yet.
    */
   admin?: boolean;
+  /**
+   * Whether the router answered this view as a guest (read-only), when it has said so. `undefined`
+   * means it has not answered yet.
+   */
+  guest?: boolean;
   /** Whether the last refresh reached the router. */
   connected: boolean;
   /** Whether a mutating action (open/close/status/backup/restore) is in flight. */

@@ -178,6 +178,9 @@ export default function NdmspcRooms({
   // The router holds the admin list, so its answer is the one to trust; the configured list is what
   // a view with no answer from the router - or an older one - has to go on.
   const admin = rooms.admin ?? configuredAdmin;
+  // A guest (an authenticated user the deployment does not list as an owner) may look at the rooms but
+  // not change them: the server refuses its writes, and the view offers none.
+  const guest = rooms.guest === true;
   // The owner of each room is worth showing whenever the view holds rooms that may not be its own.
   const showOwner = admin || owner === "";
 
@@ -620,7 +623,7 @@ export default function NdmspcRooms({
             <ToolbarButton
               icon={<Plus className="h-3.5 w-3.5" />}
               label="Create"
-              disabled={rooms.busy}
+              disabled={rooms.busy || guest}
               tour="rooms-create"
               onClick={openCreate}
             />

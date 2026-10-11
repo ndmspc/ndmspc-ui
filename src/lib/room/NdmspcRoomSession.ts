@@ -310,8 +310,10 @@ export class NdmspcRoomSession {
     // would refuse it (`read_only`), but a refusal that has already been asked for is worse than not
     // asking: what a pad draws is recorded by the room and broadcast to every other client, so a click
     // this link is not entitled to make must never leave this browser.
-    if (this.readOnly) {
-      throw new Error("This link may only read — it cannot change the room.");
+    // A read-only link, or a guest of the deployment (the server said so on the websocket), may not send
+    // what it may not do: the room records and broadcasts a write, so it never leaves this browser.
+    if (this.readOnly || this.ws.getState().role === "guest") {
+      throw new Error("This session may only read — it cannot change the room.");
     }
     // A client that paused Sync is not following the room, so it does not act on it either: its view and
     // the room have been allowed to diverge, and a write from a stale view is exactly what must not happen.

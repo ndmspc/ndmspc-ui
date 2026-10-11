@@ -43,3 +43,20 @@ describe("NdmspcRoomClient refusal handling", () => {
     await expect(client.list()).rejects.toMatchObject({ code: "" });
   });
 });
+
+describe("NdmspcRoomClient.roomList", () => {
+  it("reads the router's guest flag beside admin", () => {
+    const client = clientAnswering({});
+    const list = client.roomList({
+      rooms: [],
+      ttl: 0,
+      admin: false,
+      guest: true,
+    });
+    expect(list.guest).toBe(true);
+    expect(list.admin).toBe(false);
+
+    // Absent is "the router did not say", which is not the same as "no".
+    expect(client.roomList({ rooms: [], ttl: 0 }).guest).toBeUndefined();
+  });
+});

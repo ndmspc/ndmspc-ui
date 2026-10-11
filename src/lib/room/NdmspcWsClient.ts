@@ -11,7 +11,7 @@
  * React binds to it through `useNdmspcRoom`.
  */
 import { randomUUID } from "../compatibility/cryptoCompatibility";
-import { defaultHandlers } from "./handlers";
+import { defaultHandlers, wsRoleOf } from "./handlers";
 import type {
   NdmspcHandlerContext,
   NdmspcLogEntry,
@@ -171,6 +171,7 @@ export class NdmspcWsClient {
     this.setPhase("connecting", {
       authEnabled: null,
       username: "",
+      role: null,
       error: null,
     });
     this.logEntry("info", "connect", `connecting to ${this.endpoint}`);
@@ -213,6 +214,7 @@ export class NdmspcWsClient {
     this.setPhase("idle", {
       authEnabled: this.snapshot.authEnabled,
       username: "",
+      role: null,
       error: null,
       reconnecting: false,
     });
@@ -331,7 +333,7 @@ export class NdmspcWsClient {
     // A connection is up again: the next loss starts backing off from the short delay.
     this.reconnectAttempts = 0;
     this.armLiveness();
-    this.setPhase("connecting", { authEnabled: null, username: "", error: null });
+    this.setPhase("connecting", { authEnabled: null, username: "", role: null, error: null });
     // An anonymous server welcomes us at once; an auth-enabled one stays silent,
     // so the grace period is what tells the two apart without an HTTP probe.
     this.graceTimer = setTimeout(() => {
@@ -383,10 +385,12 @@ export class NdmspcWsClient {
       this.clearTimers();
       const payload = objectOf(frame.payload);
       const username = typeof payload["username"] === "string" ? payload["username"] : "";
+      const role = wsRoleOf(payload);
       this.setPhase("ready", {
         authEnabled: true,
         error: null,
         ...(username === "" ? {} : { username }),
+        ...(role === null ? {} : { role }),
       });
     } else if (event === "authentication_error") {
       this.clearTimers();
@@ -430,7 +434,7 @@ export class NdmspcWsClient {
     this.logEntry("info", "close", "connection closed");
     // An authentication failure stays on screen; a plain close goes idle.
     if (this.snapshot.phase === "auth_error") return;
-    this.setPhase("idle", { username: "" });
+    this.setPhase("idle", { username: "", role: null });
     // A connection that was asked for is asked for again: the router is restarted (a rollout
     // replaces its pod) or replaced, and a view that watched it has to come back without anyone
     // reloading the page. `wanted` is what tells a deliberate disconnect - which must stay down -
@@ -640,6 +644,7 @@ const INITIAL_STATE: NdmspcWsState = {
   phase: "idle",
   authEnabled: null,
   username: "",
+  role: null,
   connected: false,
   reconnecting: false,
   endpoint: "",

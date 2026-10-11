@@ -330,9 +330,10 @@ export default function NdmspcRoom({
   };
   /** The level the session is at; it only moves when both tokens are known. */
   const [level, setLevel] = useState<NdmspcRoomAccessLevel>(accessLevel ?? "rw");
-  // A read-only link may not list the room's tools at all: `tools/list` is a POST,
-  // and the room refuses those. The session says so instead of being refused.
-  const readOnly = level === "ro";
+  // The level the link itself was entered at. A guest of the deployment (an authenticated user the
+  // server does not list as an owner) is read-only as well, but that is only known once the room has
+  // answered - see `readOnly` below.
+  const linkReadOnly = level === "ro";
   /**
    * What the router knows this room by: the id its `?room=` names. "" for a bare `/api` URL, which is
    * a room nobody can ask the router about.
@@ -382,7 +383,7 @@ export default function NdmspcRoom({
     apiUrl: activeUrl,
     autoConnect: wantConnected,
     ...(timeoutMs === undefined ? {} : { timeoutMs }),
-    readOnly,
+    readOnly: linkReadOnly,
     wsUrl,
     room,
     token,
@@ -390,6 +391,10 @@ export default function NdmspcRoom({
     getAuthHeaders: authHeaders,
     handlers: sessionHandlers,
   });
+
+  // Read-only if the link says so, or if the server's role for this caller is a guest. A guest entering
+  // a room from the rooms list (which always enters read-write) still gets the read-only experience.
+  const readOnly = linkReadOnly || room$.role === "guest";
 
   const { connected, messages } = room$;
 
@@ -853,17 +858,32 @@ export default function NdmspcRoom({
         aria-label={title}
       >
         <header className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-border px-3 py-2">
-          {onExit ? (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={back}
-              title="Back to the room list"
-            >
-              <ArrowLeft className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Back</span>
-            </Button>
+          {onExit || readOnly ? (
+            readOnly ? (
+              // A read-only visitor (an ro link, or a guest) has no SPA "back to the room list" to take -
+              // it was often reached by a link - so its way out is a reload of the app root.
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => window.location.assign("/")}
+                title="Reload the app"
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Reload</span>
+              </Button>
+            ) : (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={back}
+                title="Back to the room list"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Back</span>
+              </Button>
+            )
           ) : null}
           {/* The name opens the room's own info - the router's account of the room, the fields the
               rooms list shows for it. A room with no id (a bare `/api` URL) has nothing to ask the

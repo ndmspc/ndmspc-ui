@@ -143,6 +143,14 @@ export interface NdmspcSessionRef {
   hash: string;
 }
 
+/**
+ * The allowlist role the server gives a connection: an owner may write, a guest may only read.
+ *
+ * Sent on the `welcome`/`authenticated` frames (see NDMSPC_ALLOWED_USERS); the app runs the read-only
+ * experience for a guest.
+ */
+export type NdmspcWsRole = "owner" | "guest";
+
 /** Immutable snapshot returned by {@link NdmspcWsClient.getState}. */
 export interface NdmspcWsState {
   /** Connection lifecycle. */
@@ -151,6 +159,8 @@ export interface NdmspcWsState {
   authEnabled: boolean | null;
   /** Username the server reported (`welcome`/`authenticated`). */
   username: string;
+  /** The role the server reported (`welcome`/`authenticated`), or null until it says. */
+  role: NdmspcWsRole | null;
   /** `phase === "ready"`. */
   connected: boolean;
   /**

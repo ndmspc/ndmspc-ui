@@ -9,6 +9,7 @@ function makeState(): NdmspcWsState {
     phase: "ready",
     authEnabled: null,
     username: "",
+    role: null,
     connected: true,
     reconnecting: false,
     endpoint: "",
