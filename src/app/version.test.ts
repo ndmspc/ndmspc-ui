@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { runningEntry, servedEntry, watchForUpdate } from "./version";
+import { runningEntry, entryMovedOn, servedEntry, watchForUpdate } from "./version";
 
 /** An index page naming one entry bundle. */
 const PAGE = `<!doctype html><script type="module" crossorigin src="/assets/index-Cq8nUkBA.js"></script>`;
@@ -71,6 +71,9 @@ describe("watchForUpdate", () => {
   });
 
   it("says nothing when the served entry is the one running", async () => {
+    // The page's own `src` is root-relative (`/assets/index-….js`) while the served markup is matched
+    // as `assets/index-….js`; comparing those spellings directly reported every page as outdated.
+    const box: { tick: (() => void) | null } = { tick: null };
     vi.stubGlobal("document", {
       baseURI: "http://room/",
       visibilityState: "visible",
@@ -78,13 +81,34 @@ describe("watchForUpdate", () => {
       addEventListener: () => {},
       removeEventListener: () => {},
     });
-    vi.stubGlobal("window", { setInterval: () => 1, clearInterval: () => {} });
+    vi.stubGlobal("window", {
+      setInterval: (fn: () => void) => {
+        box.tick = fn;
+        return 1;
+      },
+      clearInterval: () => {},
+    });
     vi.stubGlobal("fetch", pageFetch(PAGE));
 
     const onUpdate = vi.fn();
     watchForUpdate(onUpdate);
-    await Promise.resolve();
+    box.tick?.();
+    // Flush the whole check: it resolves through several awaits (fetch, text, then), so asserting after
+    // one microtask would pass whether the comparison is right or wrong.
+    await new Promise((resolve) => setTimeout(resolve, 0));
 
     expect(onUpdate).not.toHaveBeenCalled();
+  });
+});
+
+describe("entryMovedOn", () => {
+  it("compares the file name, whatever form the path comes in", () => {
+    expect(entryMovedOn("assets/index-abc.js", "/assets/index-abc.js")).toBe(false);
+    expect(entryMovedOn("/assets/index-abc.js", "assets/index-abc.js")).toBe(false);
+    expect(entryMovedOn("assets/index-new.js", "/assets/index-old.js")).toBe(true);
+  });
+
+  it("says nothing when the page could not be read", () => {
+    expect(entryMovedOn("", "/assets/index-abc.js")).toBe(false);
   });
 });

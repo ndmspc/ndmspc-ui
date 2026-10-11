@@ -9,6 +9,52 @@ import NdmspcLogin from "../NdmspcLogin/NdmspcLogin";
 import NdmspcRoom from "../NdmspcRoom/NdmspcRoom";
 import NdmspcRooms from "../NdmspcRooms/NdmspcRooms";
 
+/** The room this tab is in, remembered in `sessionStorage` so a reload returns to it — the version
+ *  notice reloads the page, and a room left open should not become the room list. Per tab, because it
+ *  is that tab's room. */
+const ENTERED_KEY = "ndmspc:entered-room";
+
+/** Which room the app is showing, and how it was entered. */
+type EnteredRoom = { apiUrl: string; room: NdmspcRoomEntry };
+
+/** The room this tab was in, or `null` when there is none (or it cannot be read). */
+function readEntered(): EnteredRoom | null {
+  let raw: string | null = null;
+  try {
+    raw = window.sessionStorage.getItem(ENTERED_KEY);
+  } catch {
+    // Storage unavailable (private mode): nothing was remembered.
+    raw = null;
+  }
+  if (raw === null) return null;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== "object" || parsed === null) return null;
+    const { apiUrl, room } = parsed as Record<string, unknown>;
+    if (typeof apiUrl !== "string" || apiUrl === "" || typeof room !== "object" || room === null) {
+      return null;
+    }
+    return { apiUrl, room: room as NdmspcRoomEntry };
+  } catch {
+    // A value this build cannot read is treated as none rather than crashing the view.
+    return null;
+  }
+}
+
+/** Remembers the room this tab is in, or forgets it when it leaves. */
+function writeEntered(value: EnteredRoom | null): void {
+  try {
+    if (value === null) window.sessionStorage.removeItem(ENTERED_KEY);
+    else window.sessionStorage.setItem(ENTERED_KEY, JSON.stringify(value));
+  } catch {
+    // Storage unavailable: the room simply is not restored after a reload.
+  }
+}
+
+/** Only a fresh page load restores the room; a later mount (a tab switch) starts at the list, which
+ *  is what a tab switch did before. */
+let restoredThisLoad = false;
+
 export interface NdmspcAppProps {
   /**
    * Authentication configuration. When provided, the app is gated behind
@@ -94,7 +140,18 @@ export default function NdmspcApp({
   // at that room's `/api` URL; "Back" clears it. `null` = showing the room list.
   // The room's own identity comes along, so the view can name it and say which
   // level its link is for instead of asking the user for a URL.
-  const [entered, setEntered] = useState<{ apiUrl: string; room: NdmspcRoomEntry } | null>(null);
+  // It is remembered per tab, so a reload (the version notice's, or any other) comes back into the
+  // room rather than the list; only a fresh page load restores it, so a tab switch still lands on the
+  // list.
+  const [entered, setEnteredState] = useState<EnteredRoom | null>(() => {
+    if (restoredThisLoad) return null;
+    restoredThisLoad = true;
+    return roomsEnabled ? readEntered() : null;
+  });
+  const setEntered = (value: EnteredRoom | null) => {
+    setEnteredState(value);
+    writeEntered(value);
+  };
 
   const content =
     entered !== null ? (
@@ -103,6 +160,7 @@ export default function NdmspcApp({
         title={entered.room.id}
         accessLevel={entered.room.level ?? undefined}
         access={entered.room.access}
+        {...(entered.room.image === undefined ? {} : { image: entered.room.image })}
         showUrl={false}
         toolsView={roomToolsView}
         onExit={() => setEntered(null)}

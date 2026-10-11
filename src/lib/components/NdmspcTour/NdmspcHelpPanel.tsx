@@ -48,6 +48,9 @@ export default function NdmspcHelpPanel({
 }: NdmspcHelpPanelProps) {
   const state = useSyncExternalStore(subscribeTour, getTourState, getTourState);
   const catalogue = tourCatalogue(state.context.tools);
+  // A tour runs things, and a read-only link may not — so no tour is offered in one (the reference a
+  // group does have is still shown; it is a read).
+  const readOnly = state.context.readOnly;
   // The group the room is on, and of its tools only the ones that declare a tour: this panel is opened
   // beside the group and session pickers, so it answers for what they show and for nothing else.
   const group = catalogue.find((one) => one.name === state.context.group);
@@ -119,6 +122,11 @@ export default function NdmspcHelpPanel({
                 ) : null}
               </div>
             </>
+          ) : readOnly ? (
+            <p className="text-[12px] text-muted-foreground">
+              This room is read-only: a tour runs tools, and this link may only look, so none is
+              offered here.
+            </p>
           ) : tours.length === 0 ? (
             <p className="text-[12px] text-muted-foreground">
               {emptyHint(state.context.connected, group.tools.length)}

@@ -61,7 +61,7 @@ const DEFAULT_STEPS: readonly NdmspcTourStep[] = [
     id: "rooms.wait",
     target: "rooms-state",
     title: "Watch it start",
-    body: "The selected room's state is here: it reads preparing while the room starts, then active. It keeps updating as the cluster reports the pod.",
+    body: "The selected room's state is here: it reads preparing while the room starts, then active. It keeps updating as the cluster reports the pod. Once it is active, press Next.",
     placement: "bottom",
     when: onList,
     await: true,
@@ -82,7 +82,7 @@ const DEFAULT_STEPS: readonly NdmspcTourStep[] = [
     id: "room.connect",
     target: "room-connect",
     title: "Open the room",
-    body: "Connect to open the room and load what it can do.",
+    body: "Connect to open the room and load what it can do — it is in the room's menu, at the right of the bar.",
     placement: "bottom",
     when: inRoom,
   },
@@ -126,6 +126,27 @@ const DEFAULT_STEPS: readonly NdmspcTourStep[] = [
 /** A fresh copy of the default steps. */
 export function tourSteps(): NdmspcTourStep[] {
   return DEFAULT_STEPS.map((step) => ({ ...step }));
+}
+
+/**
+ * The `group` of the one-time Help pointer run - a sentinel, not a real tool group: it only tells
+ * `NdmspcTour` that this run is neither the workflow tour (no group) nor a tool tour, so skipping it
+ * neither marks the workflow seen nor points at Help again.
+ */
+export const HELP_POINTER_GROUP = "__help";
+
+/**
+ * The single step that points at Help, run when someone skips the workflow tour: Help is then the only
+ * way back to it, so say where it is. It targets the Help button (`data-tour="help"`).
+ */
+export function helpPointerStep(): NdmspcTourStep {
+  return {
+    id: "help.pointer",
+    target: "help",
+    title: "Find this again in Help",
+    body: "You can walk the room workflow whenever you like — open Help (the ? in the top bar) for this tour and the tools' own guided tours.",
+    placement: "bottom",
+  };
 }
 
 /**

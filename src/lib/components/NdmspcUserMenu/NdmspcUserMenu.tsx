@@ -29,6 +29,7 @@ import { useOptionalNdmspcAuth } from "../../react/useOptionalNdmspcAuth";
 import type { NdmspcTheme } from "../../theme";
 import { setTheme, useNdmspcTheme } from "../../theme";
 import { cn } from "../../utils";
+import { rememberSignIn } from "../NdmspcLogin/remember";
 import {
   displayNameOf,
   expiryTone,
@@ -139,7 +140,12 @@ export default function NdmspcUserMenu({ className }: NdmspcUserMenuProps) {
             <MenuItem
               variant="destructive"
               disabled={auth?.status === "signing-out"}
-              onClick={() => void auth?.logout()}
+              onClick={() => {
+                // Signing out forgets the remembered sign-in, or the next load would sign straight
+                // back in.
+                rememberSignIn("");
+                void auth?.logout();
+              }}
             >
               <LogOut className={ICON} />
               {auth?.status === "signing-out" ? "Signing out…" : "Sign out"}

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { buildSteps, tourSteps } from "./steps";
+import { buildSteps, helpPointerStep, tourSteps } from "./steps";
 import { EMPTY_TOUR_CONTEXT } from "./store";
 import type { NdmspcTourContext } from "./types";
 
@@ -39,5 +39,11 @@ describe("tour steps", () => {
     const first = tourSteps();
     first[0]!.title = "changed";
     expect(tourSteps()[0]!.title).toBe("Welcome to NDMSPC");
+  });
+
+  it("points the one-time Help pointer at the Help button", () => {
+    const step = helpPointerStep();
+    expect(step.id).toBe("help.pointer");
+    expect(step.target).toBe("help");
   });
 });

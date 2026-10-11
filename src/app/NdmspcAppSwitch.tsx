@@ -190,6 +190,7 @@ export default function NdmspcAppSwitch() {
       <NdmspcTour
         enabled={TOUR_ENABLED}
         force={TOUR_FORCE}
+        authService={AUTH_SERVICE}
         showOn={["rooms", "room"]}
         autoShowOn={["rooms"]}
         availableViews={VARIANTS.map((tab) => tab.key)}

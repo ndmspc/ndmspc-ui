@@ -171,10 +171,13 @@ function blockReason(
   toolsError: string,
   toolsHint: string,
 ): { text: string; error: boolean } {
+  // What the room holds comes first: a read-only link shows the same steps and forms, disabled, and the
+  // reason below is about not *creating* one. Answering for read-only before looking at the tools hid the
+  // whole inspector behind one line, which is not what "you may not change it" means.
+  if (tools.length > 0) return { text: "", error: false };
   if (readOnly) {
     return { text: "Read-only session: this link cannot create combinations.", error: false };
   }
-  if (tools.length > 0) return { text: "", error: false };
   if (toolsLoading) return { text: "Loading the room's tools…", error: false };
   if (toolsError !== "") return { text: toolsError, error: true };
   if (toolsHint !== "") return { text: toolsHint, error: false };

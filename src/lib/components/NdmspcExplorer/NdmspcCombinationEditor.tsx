@@ -22,6 +22,7 @@ import {
   ChevronsUpDown,
   Loader2,
   Play,
+  RotateCcw,
   SlidersHorizontal,
   Trash2,
 } from "lucide-react";
@@ -519,12 +520,27 @@ function NdmspcElement({
             {short}
           </button>
           {element.draft === true ? (
-            <span
-              className="shrink-0 rounded-full bg-amber-500/10 px-1.5 py-0.5 text-[9px] tracking-wide text-amber-600 uppercase"
-              title="Saved here, not created on the room yet"
-            >
-              saved
-            </span>
+            <>
+              <span
+                className="shrink-0 rounded-full bg-amber-500/10 px-1.5 py-0.5 text-[9px] tracking-wide text-amber-600 uppercase"
+                title="Saved here, not created on the room yet — these values are this browser's, not the room's"
+              >
+                saved
+              </span>
+              {/* A saved step opens on the values it was saved with, which can outlive the default the tool
+                  declares (they were written from it once). One press puts the level back to a fresh step,
+                  which opens on the tool's own defaults again. */}
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                onClick={onNewStep}
+                title="Start this step over from the tool's defaults"
+                aria-label="Start this step over from the tool's defaults"
+              >
+                <RotateCcw className="h-3 w-3" />
+              </Button>
+            </>
           ) : null}
           {/* The configurations that exist at this level *are* this step's name, so the picker sits where
             the name would be: picking one selects that node (re-scoping the element under it), and **New
@@ -537,6 +553,9 @@ function NdmspcElement({
               ...Object.fromEntries(element.options.map((one) => [one.id, stepLabel(one)])),
             }}
             value={element.nodeId === "" ? NEW_STEP : element.nodeId}
+            // A read-only link shows which session or step is being looked at and cannot move to another:
+            // picking one is choosing what the *room* is on, which is the room's own to change.
+            disabled={readOnly}
             onValueChange={(next: string | null) => {
               if (next === null) return;
               if (next === NEW_STEP) onNewStep();
@@ -647,7 +666,9 @@ function NdmspcElement({
                 schema={element.schema}
                 values={values}
                 onChange={setValues}
-                disabled={busy}
+                // A read-only link shows the room's values and lets nothing be typed into them: the room
+                // would refuse the run anyway, and a form that accepts typing it cannot send is a lie.
+                disabled={busy || readOnly}
                 onAction={(action) => {
                   // Say why when the room refuses a click - a folder that will not expand, an object that
                   // will not draw - on the step's own error line. Without it a refused click looks like a
@@ -668,9 +689,10 @@ function NdmspcElement({
       {open ? (
         <div className="ml-1 space-y-3 border-l border-primary/10 pb-2 pl-3">
           {/* A step that works through its own form has nothing to run: its tool says so, and the button
-            and its note stay out (a click in the form is what does the work). */}
+            and its note stay out (a click in the form is what does the work). A read-only link has none
+            either: the room would refuse the run, so offering it would only promise what it cannot do. */}
           <div className="flex flex-wrap items-center gap-2">
-            {element.tool?.runButton === false ? null : (
+            {readOnly || element.tool?.runButton === false ? null : (
               <Button
                 type="button"
                 size="sm"
@@ -733,10 +755,13 @@ function blockReason(
   toolsError: string,
   toolsHint: string,
 ): { text: string; error: boolean } {
+  // What the room holds comes first: a read-only link shows the same steps and forms, disabled, and the
+  // reason below is about not *creating* one. Answering for read-only before looking at the tools hid the
+  // whole inspector behind one line, which is not what "you may not change it" means.
+  if (tools.length > 0) return { text: "", error: false };
   if (readOnly) {
     return { text: "Read-only session: this link cannot create combinations.", error: false };
   }
-  if (tools.length > 0) return { text: "", error: false };
   if (toolsLoading) return { text: "Loading the room's tools…", error: false };
   if (toolsError !== "") return { text: toolsError, error: true };
   if (toolsHint !== "") return { text: toolsHint, error: false };

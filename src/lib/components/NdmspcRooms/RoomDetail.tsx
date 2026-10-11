@@ -11,6 +11,7 @@ import {
   ChevronRight,
   Copy,
   Download,
+  Eraser,
   Info,
   PenLine,
   Trash2,
@@ -27,6 +28,7 @@ import {
 import type { NdmspcRoomEntry, NdmspcRoomInfo } from "../../rooms/types";
 import { roomPageUrl, roomServingUrl, roomServingWsUrl } from "../../rooms/url";
 import { cn } from "../../utils";
+import LinkChip from "./LinkChip";
 import JsonTree from "../NdmspcRoom/JsonTree";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
@@ -71,6 +73,11 @@ export interface RoomDetailProps {
    * offers no edit action.
    */
   onEdit?: () => void;
+  /**
+   * Forgets the session this room would be restored from, so entering it starts empty. When omitted,
+   * the detail pane offers no clear-session action.
+   */
+  onClearSession?: () => void;
   /** Whether to show whose room it is (see `RoomTableProps.showOwner`). */
   showOwner?: boolean;
   /** The router's idle TTL in seconds (`0` = rooms are kept indefinitely). */
@@ -92,6 +99,7 @@ export default function RoomDetail({
   onEnter,
   onExport,
   onEdit,
+  onClearSession,
   showOwner = false,
   ttl = 0,
   session = null,
@@ -105,7 +113,12 @@ export default function RoomDetail({
     },
     [],
   );
-  const [level, setLevel] = useState<"rw" | "ro">("rw");
+  // Which level the **links** are handed out at (the Share chips, and the page URL's own `?access=`):
+  // read-only by default, because a link is handed to somebody else and the safe thing to give away is the
+  // one that cannot change the room — handing out write access is the deliberate act.
+  const [shareLevel, setShareLevel] = useState<"rw" | "ro">("ro");
+  /** The level the room is entered at: read-write, since whoever presses Enter asked to come in and work. */
+  const enterLevel: "rw" | "ro" = "rw";
   /** The state section is open by default: it is what the pane is for, and it can be folded away. */
   const [showState, setShowState] = useState(true);
   /** The links spelled out, for whoever needs to read one rather than just copy it. Folded by default,
@@ -149,10 +162,13 @@ export default function RoomDetail({
   // URL also carries that level (`?access=`), so whoever follows the link opens the room at it and
   // the app knows a read-only link without having to probe the token.
   const access = room.access;
-  const token = access ? (level === "ro" ? access.ro : access.rw) : "";
-  const pageUrl = roomPageUrl(baseUrl, room.room, token, access ? level : undefined);
+  const token = access ? (shareLevel === "ro" ? access.ro : access.rw) : "";
+  const pageUrl = roomPageUrl(baseUrl, room.room, token, access ? shareLevel : undefined);
   const apiUrl = roomServingUrl(baseUrl, room.room, token);
   const wsUrl = roomServingWsUrl(baseUrl, room.room, token);
+  // Entering has its own token: what is handed out is read-only by default, but coming in to work is not
+  // the same act as giving somebody a link, and the level can be switched from inside the room.
+  const enterUrl = roomServingUrl(baseUrl, room.room, access ? access[enterLevel] : "");
 
   const copy = (key: string, value: string) => {
     void copyText(value).then((ok) => {
@@ -172,9 +188,10 @@ export default function RoomDetail({
         <h2 className="truncate text-sm font-semibold text-foreground">{room.room}</h2>
         <div className="flex shrink-0 items-center gap-1">
           {/* Enters the room in this app (the caller loads the single-room view pointed at
-              this `/api` URL) - the URL carries `?room=<id>` and the token of the level
-              selected below (read-write by default). A room the router is still creating, or one
-              waiting for cluster resources, has nothing to enter yet, so the button waits with it:
+              this `/api` URL) - the URL carries `?room=<id>` and the token of the level it is entered
+              at, which is read-write: the links below are handed out read-only by default, but coming in
+              to work is not the same act as giving somebody a link. A room the router is still creating,
+              or one waiting for cluster resources, has nothing to enter yet, so the button waits with it:
               the state below says which of the two it is. */}
           {onEnter ? (
             <Button
@@ -184,11 +201,14 @@ export default function RoomDetail({
               disabled={noPods}
               data-tour="rooms-enter"
               onClick={() =>
-                onEnter(apiUrl, {
+                onEnter(enterUrl, {
                   id: room.room,
                   name: room.name,
-                  level: access ? level : null,
+                  level: access ? enterLevel : null,
                   access,
+                  // The room that opens names the version it is on from this; the room itself knows its
+                  // build and not the image the router rolled it onto.
+                  ...(room.image === undefined || room.image === "" ? {} : { image: room.image }),
                 })
               }
               title={
@@ -221,6 +241,16 @@ export default function RoomDetail({
               disabled={busy || noPods}
               onClick={onUpdate}
               icon={<ArrowUpCircle className="h-3.5 w-3.5" />}
+            />
+          ) : null}
+          {/* Forget the session the room would replay, so entering it starts empty: what a backup
+              stores for it (the `session` shown below) is dropped, the room itself is untouched. */}
+          {onClearSession ? (
+            <DetailAction
+              label="Clear sessions"
+              disabled={busy || session === undefined || session === null}
+              onClick={onClearSession}
+              icon={<Eraser className="h-3.5 w-3.5" />}
             />
           ) : null}
           {/* Write this room's configuration out to a file — the steps it holds, the file, the size. */}
@@ -326,21 +356,26 @@ export default function RoomDetail({
         {access ? (
           <div className="flex items-center gap-1.5">
             <span className="text-[11px] text-muted-foreground">link</span>
+            {/* Read-only first: it is what the links are handed out at unless somebody says otherwise, so
+                the order reads as the default and then the deliberate departure from it. Named for who holds
+                it (Owner/Guest) even though the roles are not enforced as roles yet. */}
             <Button
               type="button"
               size="sm"
-              variant={level === "rw" ? "default" : "outline"}
-              onClick={() => setLevel("rw")}
+              variant={shareLevel === "ro" ? "default" : "outline"}
+              onClick={() => setShareLevel("ro")}
+              title="A guest link: whoever follows it may only look at the room"
             >
-              read-write
+              Guest
             </Button>
             <Button
               type="button"
               size="sm"
-              variant={level === "ro" ? "default" : "outline"}
-              onClick={() => setLevel("ro")}
+              variant={shareLevel === "rw" ? "default" : "outline"}
+              onClick={() => setShareLevel("rw")}
+              title="An owner link: whoever follows it may change the room"
             >
-              read-only
+              Owner
             </Button>
           </div>
         ) : null}
@@ -352,19 +387,19 @@ export default function RoomDetail({
           <span className="text-[11px] text-muted-foreground">Share</span>
           <LinkChip
             label="Page"
-            title={`page URL${access ? ` (${level})` : ""}: ${pageUrl}`}
+            title={`page URL${access ? ` (${shareLevel})` : ""}: ${pageUrl}`}
             copied={copied === "page"}
             onCopy={() => copy("page", pageUrl)}
           />
           <LinkChip
             label="API"
-            title={`api URL${access ? ` (${level})` : ""}: ${apiUrl}`}
+            title={`api URL${access ? ` (${shareLevel})` : ""}: ${apiUrl}`}
             copied={copied === "api"}
             onCopy={() => copy("api", apiUrl)}
           />
           <LinkChip
             label="WebSocket"
-            title={`websocket URL${access ? ` (${level})` : ""}: ${wsUrl}`}
+            title={`websocket URL${access ? ` (${shareLevel})` : ""}: ${wsUrl}`}
             copied={copied === "ws"}
             onCopy={() => copy("ws", wsUrl)}
           />
@@ -382,19 +417,19 @@ export default function RoomDetail({
         {showLinks ? (
           <div className="flex flex-col gap-2">
             <UrlField
-              label={access ? `page URL (${level})` : "page URL"}
+              label={access ? `page URL (${shareLevel})` : "page URL"}
               value={pageUrl}
               copied={copied === "page"}
               onCopy={() => copy("page", pageUrl)}
             />
             <UrlField
-              label={access ? `api URL (${level})` : "api URL"}
+              label={access ? `api URL (${shareLevel})` : "api URL"}
               value={apiUrl}
               copied={copied === "api"}
               onCopy={() => copy("api", apiUrl)}
             />
             <UrlField
-              label={access ? `websocket URL (${level})` : "websocket URL"}
+              label={access ? `websocket URL (${shareLevel})` : "websocket URL"}
               value={wsUrl}
               copied={copied === "ws"}
               onCopy={() => copy("ws", wsUrl)}
@@ -419,7 +454,7 @@ export default function RoomDetail({
             className="flex items-center gap-1 text-[11px] uppercase tracking-wide text-muted-foreground transition-colors hover:text-foreground"
           >
             {showState ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
-            session
+            sessions
           </button>
         </div>
         {/* Filled to the bottom of the pane rather than capped: a tree the height of the window is
@@ -522,41 +557,6 @@ function expiryValue(room: NdmspcRoomInfo, ttl: number, now: number): string {
   const phrase = roomExpiry(room, ttl, now);
   const at = room.active ? 0 : expiryTime(room.lastSeen, ttl);
   return at > 0 ? `${phrase} (${formatClock(at)})` : phrase;
-}
-
-/**
- * One link, as a chip: the label says which one it is, clicking puts it in the clipboard, and hovering
- * says what will be copied. What a reader usually wants from one of these is it *copied* — into a
- * terminal, a notebook, a message — rather than read, and reading it is what `links` is for.
- */
-function LinkChip({
-  label,
-  title,
-  copied,
-  onCopy,
-}: {
-  label: string;
-  title: string;
-  copied: boolean;
-  onCopy: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onCopy}
-      title={title}
-      aria-label={`Copy the ${label} link`}
-      className={cn(
-        "inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[11px] transition-colors",
-        copied
-          ? "border-emerald-500/40 text-emerald-600"
-          : "border-border text-muted-foreground hover:text-foreground",
-      )}
-    >
-      <Copy className="h-3 w-3" />
-      {copied ? "copied" : label}
-    </button>
-  );
 }
 
 function UrlField({

@@ -1,18 +1,24 @@
 /**
  * NDMSPC UI — `NdmspcSettingsDialog`.
  *
- * The app's settings, in one place: what it remembers in this browser, and the two things worth being
- * able to undo — the tour it has already shown, and everything else it has stored.
+ * The app's settings, in one place, grouped the way they are thought about:
  *
- * It holds what has no other home. The theme and the analytics answer are chosen where they are used
- * (the account menu's Theme submenu, the bar's pulse), so they are not repeated here; what this dialog
- * adds is the way back: a first visit again, or a browser with nothing remembered.
+ * - **General** — how the app behaves as you work (auto-save of a room's state);
+ * - **Sign-in** — whether your sign-in is repeated on the next visit;
+ * - **Data** — what this app remembers in this browser, and the two ways to undo it (forget the tour,
+ *   clear everything).
+ *
+ * The theme and the analytics answer are chosen where they are used (the account menu's Theme
+ * submenu, the bar's pulse), so they are not repeated here; this dialog holds what has no other home.
  */
 import { RotateCcw, Trash2 } from "lucide-react";
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 
+import { getAutoSave, setAutoSave, subscribeAutoSave } from "../../explorer/autosave";
 import { clearAppStorage, listAppStorageKeys } from "../../settings/local";
 import { forgetTour } from "../../tour";
+import { cn } from "../../utils";
+import { rememberedSignIn, rememberEnabled, setRememberEnabled } from "../NdmspcLogin/remember";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -38,15 +44,32 @@ export interface NdmspcSettingsDialogProps {
   onOpenChange: (open: boolean) => void;
 }
 
+/** The sections the dialog offers, in order. */
+const TABS = [
+  { id: "general", label: "General" },
+  { id: "signin", label: "Sign-in" },
+  { id: "data", label: "Data" },
+] as const;
+
+type TabId = (typeof TABS)[number]["id"];
+
 export default function NdmspcSettingsDialog({ open, onOpenChange }: NdmspcSettingsDialogProps) {
   /** What the last action came to: an action that says nothing reads as one that did nothing. */
   const [done, setDone] = useState("");
   /** Whether the destructive confirmation is showing. */
   const [confirming, setConfirming] = useState(false);
+  /** The section showing. */
+  const [tab, setTab] = useState<TabId>("general");
 
   // Read while the dialog is open, so the count is what is really there; closed, there is nothing to
   // report and no reason to look at storage.
   const stored = open ? listAppStorageKeys().length : 0;
+
+  // Both settings live in their own module stores (the room's auto-save, the sign-in to repeat), so
+  // the dialog reads and writes the same values the room and the login card do.
+  const autoSave = useSyncExternalStore(subscribeAutoSave, getAutoSave, getAutoSave);
+  const [remember, setRemember] = useState(() => rememberEnabled());
+  const [rememberedId, setRememberedId] = useState(() => rememberedSignIn());
 
   const resetTour = () => {
     forgetTour();
@@ -56,6 +79,9 @@ export default function NdmspcSettingsDialog({ open, onOpenChange }: NdmspcSetti
   const clearAll = () => {
     const removed = clearAppStorage();
     setConfirming(false);
+    // Clearing wipes the settings this dialog shows too, so what it shows is read again.
+    setRemember(rememberEnabled());
+    setRememberedId(rememberedSignIn());
     setDone(
       removed === 0
         ? "Nothing was stored in this browser."
@@ -79,54 +105,122 @@ export default function NdmspcSettingsDialog({ open, onOpenChange }: NdmspcSetti
           <DialogHeader>
             <DialogTitle>Settings</DialogTitle>
             <DialogDescription>
-              What this app remembers in this browser. Nothing here changes the room you are in.
+              How this app behaves, and what it remembers in this browser. Nothing here changes the
+              room you are in, unless the setting says so.
             </DialogDescription>
           </DialogHeader>
 
-          <div className="flex flex-col gap-3">
-            <section className="flex items-start justify-between gap-3">
-              <div className="flex flex-col gap-0.5">
-                <span className="text-xs font-medium text-foreground">Guided tour</span>
-                <span className="text-[11px] text-muted-foreground">
-                  Forget that the tour has been shown, so it starts on its own again.
-                </span>
-              </div>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="shrink-0"
-                onClick={resetTour}
-              >
-                <RotateCcw className="h-3.5 w-3.5" />
-                Reset tour
-              </Button>
-            </section>
-
-            <section className="flex items-start justify-between gap-3">
-              <div className="flex flex-col gap-0.5">
-                <span className="text-xs font-medium text-foreground">Stored settings</span>
-                <span className="text-[11px] text-muted-foreground">
-                  {stored === 0
-                    ? "Nothing is stored in this browser."
-                    : `${stored} item(s) here: the theme, the tour, the analytics answer, room pads. Signing in is not one of them.`}
-                </span>
-              </div>
-              <Button
-                type="button"
-                variant="destructive"
-                size="sm"
-                className="shrink-0"
-                disabled={stored === 0}
-                onClick={() => setConfirming(true)}
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-                Clear all
-              </Button>
-            </section>
-
-            {done === "" ? null : <p className="text-[11px] text-primary">{done}</p>}
+          {/* One strip of sections, the same shape as the app's own view switcher, so what a setting
+              belongs to is said before it is read. */}
+          <div
+            role="tablist"
+            aria-label="Settings sections"
+            className="flex items-center gap-0.5 self-start rounded-full border border-border/60 bg-muted/30 p-0.5"
+          >
+            {TABS.map(({ id, label }) => {
+              const active = tab === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setTab(id)}
+                  className={cn(
+                    "rounded-full px-3 py-1 text-xs font-medium transition-colors",
+                    active
+                      ? "bg-primary text-primary-foreground shadow-sm"
+                      : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  {label}
+                </button>
+              );
+            })}
           </div>
+
+          <div className="flex min-h-40 flex-col gap-3">
+            {tab === "general" ? (
+              <Setting
+                title="Auto-save a room's state"
+                note="Keep the branch picked, the steps saved forward, the shown view and the pad arrangements of each room in this browser as you work, so a reload does not lose them. Off, the room's Save button is how they are written and leaving asks before dropping them."
+              >
+                <Toggle
+                  label="Auto-save a room's state"
+                  checked={autoSave}
+                  onChange={(next) => setAutoSave(next)}
+                />
+              </Setting>
+            ) : null}
+
+            {tab === "signin" ? (
+              <Setting
+                title="Sign in automatically"
+                note={
+                  rememberedId === "" || !remember
+                    ? "Keep the sign-in method you use, and this app signs in with it as it loads — so a reload, or arriving through a link, costs no click."
+                    : `This app signs in with “${rememberedId}” as it loads. Signing out forgets the choice.`
+                }
+              >
+                <Toggle
+                  label="Sign in automatically"
+                  checked={remember}
+                  onChange={(next) => {
+                    setRemember(next);
+                    setRememberEnabled(next);
+                    setRememberedId(rememberedSignIn());
+                  }}
+                />
+              </Setting>
+            ) : null}
+
+            {tab === "data" ? (
+              <>
+                <section className="flex items-start justify-between gap-3">
+                  <div className="flex flex-col gap-0.5">
+                    <span className="text-xs font-medium text-foreground">Guided tour</span>
+                    <span className="text-[11px] text-muted-foreground">
+                      Forget that the tour has been shown, so it starts on its own again.
+                    </span>
+                  </div>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="shrink-0"
+                    onClick={resetTour}
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    Reset tour
+                  </Button>
+                </section>
+
+                <section className="flex items-start justify-between gap-3">
+                  <div className="flex flex-col gap-0.5">
+                    <span className="text-xs font-medium text-foreground">Stored settings</span>
+                    <span className="text-[11px] text-muted-foreground">
+                      {stored === 0
+                        ? "Nothing is stored in this browser."
+                        : `${stored} item(s) here: the theme, the tour, the analytics answer, room pads. Signing in is not one of them.`}
+                    </span>
+                  </div>
+                  <Button
+                    type="button"
+                    variant="destructive"
+                    size="sm"
+                    className="shrink-0"
+                    disabled={stored === 0}
+                    onClick={() => setConfirming(true)}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    Clear all
+                  </Button>
+                </section>
+              </>
+            ) : null}
+          </div>
+
+          {done === "" ? null : <p className="text-[11px] text-primary">{done}</p>}
 
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
@@ -163,5 +257,50 @@ export default function NdmspcSettingsDialog({ open, onOpenChange }: NdmspcSetti
         </AlertDialog>
       ) : null}
     </>
+  );
+}
+
+/** One setting: what it is, why it is there, and the control that changes it. */
+function Setting({
+  title,
+  note,
+  children,
+}: {
+  title: string;
+  note: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <section className="flex items-start justify-between gap-3">
+      <div className="flex flex-col gap-0.5">
+        <span className="text-xs font-medium text-foreground">{title}</span>
+        <span className="text-[11px] leading-5 text-muted-foreground">{note}</span>
+      </div>
+      <div className="shrink-0 pt-0.5">{children}</div>
+    </section>
+  );
+}
+
+/** A labelled checkbox, the shape the rest of the app uses for one. */
+function Toggle({
+  label,
+  checked,
+  onChange,
+}: {
+  label: string;
+  checked: boolean;
+  onChange: (next: boolean) => void;
+}) {
+  return (
+    <label className="flex cursor-pointer items-center gap-1.5 text-[11px] text-muted-foreground">
+      <input
+        type="checkbox"
+        className="h-3.5 w-3.5 accent-primary"
+        checked={checked}
+        onChange={(event) => onChange(event.target.checked)}
+        aria-label={label}
+      />
+      {checked ? "On" : "Off"}
+    </label>
   );
 }

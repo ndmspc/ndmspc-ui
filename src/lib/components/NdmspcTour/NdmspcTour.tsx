@@ -26,6 +26,10 @@ import {
   buildSteps,
   closeHelp,
   getTourState,
+  HELP_POINTER_GROUP,
+  helpPointerSeen,
+  helpPointerStep,
+  markHelpPointerSeen,
   markTourSeen,
   nextTour,
   openHelp,
@@ -37,7 +41,9 @@ import {
   tourSeen,
 } from "../../tour";
 import type { NdmspcTourStep } from "../../tour";
+import type { NdmspcAuthService } from "../../auth";
 import { setFocus } from "../../explorer/state";
+import NdmspcAuthProvider from "../../react/NdmspcAuthProvider";
 import { useOptionalNdmspcAuth } from "../../react/useOptionalNdmspcAuth";
 import NdmspcHelpPanel from "./NdmspcHelpPanel";
 import NdmspcTourSpotlight from "./NdmspcTourSpotlight";
@@ -63,13 +69,39 @@ export interface NdmspcTourProps {
   autoShowOn?: readonly string[];
   /** The tour's version; bump it to show the tour again to everyone. Defaults to `1`. */
   version?: number;
+  /**
+   * The app's auth service, shared with the views.
+   *
+   * The tour is mounted beside the app's other overlays, which sit *above* the views' own
+   * `NdmspcAuthProvider`s, so it cannot see their sign-in state through context alone. Hand it the
+   * service and it reads the shared session and waits for the sign-in, rather than opening the
+   * first-access tour over the sign-in card. Omit it in a build with no authentication.
+   */
+  authService?: NdmspcAuthService;
 }
 
 /** How long to wait for a step's target to appear before giving up on it. */
 const TARGET_TRIES = 12;
 const TARGET_RETRY_MS = 50;
 
-export default function NdmspcTour({
+/**
+ * The tour, wrapped in the app's auth service when one is given.
+ *
+ * The auth state is read through context (`useOptionalNdmspcAuth`), so the body must sit inside an
+ * `NdmspcAuthProvider` to see it — but the tour is mounted beside the app's overlays, above the
+ * views' own providers. Given the shared service, this supplies that context; without one (a build
+ * with no authentication) the body runs as before.
+ */
+export default function NdmspcTour({ authService, ...props }: NdmspcTourProps) {
+  if (authService === undefined) return <NdmspcTourBody {...props} />;
+  return (
+    <NdmspcAuthProvider service={authService}>
+      <NdmspcTourBody {...props} />
+    </NdmspcAuthProvider>
+  );
+}
+
+function NdmspcTourBody({
   enabled = true,
   force = false,
   availableViews,
@@ -83,15 +115,18 @@ export default function NdmspcTour({
   // The Help panel's open state lives in the store, so a room's own Help/Tour button can open it too.
   const helpOpen = state.helpOpen;
 
-  // With authentication configured, what the rooms view shows first is the sign-in card, not a room:
-  // the tour waits for the sign-in rather than opening over a login screen. Without an auth provider,
-  // or with one that is unconfigured, there is nothing in the way.
+  // With a sign-in method configured, what the rooms view shows first is the sign-in card, not a room:
+  // the tour holds until the user is authenticated rather than opening over a login screen. The status
+  // *settling* is what matters — a configured service reports `unconfigured` (its initial snapshot)
+  // before `init()` runs, so opening on that would only be undone the moment it turns to `initializing`.
+  // Without a provider, or with one that offers no method, there is nothing to wait for.
   const auth = useOptionalNdmspcAuth();
-  const pastSignIn =
-    auth === null || auth.status === "unconfigured" || auth.status === "authenticated";
+  const hasSignIn = auth !== null && auth.options.length > 0;
+  const pastSignIn = !hasSignIn || auth.status === "authenticated";
 
-  // Only offered where it belongs (the rooms workflow, say).
-  const active = enabled && pastSignIn && (showOn === undefined || showOn.includes(view));
+  // Offered only where it belongs (the rooms workflow, say) — the view gate, independent of sign-in.
+  const onView = enabled && (showOn === undefined || showOn.includes(view));
+  const active = onView && pastSignIn;
   // Where the first-access workflow tour may open by itself: `autoShowOn`, else where it is offered.
   const autoOn = enabled && pastSignIn && (autoShowOn ?? showOn)?.includes(view) !== false;
 
@@ -110,11 +145,13 @@ export default function NdmspcTour({
     startTour(steps);
   }, [autoOn, force, version, steps]);
 
-  // Leaving the view the tutorial belongs to ends it, so nothing lingers to pop up later.
+  // Leaving the view the tutorial belongs to ends it, so nothing lingers to pop up later. Keyed on the
+  // view, not on sign-in: a transient status (a token refresh, `init()` settling) must not end a tour
+  // that is legitimately on screen — it would never come back, `autoOpened` being spent.
   const wasRunning = state.running;
   useEffect(() => {
-    if (!active && wasRunning) stopTour();
-  }, [active, wasRunning]);
+    if (!onView && wasRunning) stopTour();
+  }, [onView, wasRunning]);
 
   // The element the current step points at. Resolving it also drives the view switch (a step's target
   // lives on its own view) and skips a step whose target never appears, so the tour never shows a card
@@ -276,10 +313,22 @@ export default function NdmspcTour({
     };
   }, [state.running, index, current, view, stepCount]);
 
-  /** Mark the tour seen only for the workflow tour; a per-tool tour is not first-access. */
-  const finish = (mark: boolean) => {
-    if (mark && getTourState().group === "") markTourSeen(version);
+  /** Points at Help once, after the workflow tour was skipped — Help is then the way back to it. */
+  const startHelpPointer = () => {
+    markHelpPointerSeen();
+    startTour([helpPointerStep()], HELP_POINTER_GROUP);
+  };
+
+  /**
+   * Ends a tour. Only the workflow tour (no group) is first-access, and only *skipping* it — not
+   * finishing it — leaves Help as the way back, so a one-time pointer is worth showing there. Help is
+   * then pointed at once per browser, so it never becomes a fixture.
+   */
+  const finish = (mark: boolean, skipped = false) => {
+    const workflow = getTourState().group === "";
+    if (mark && workflow) markTourSeen(version);
     stopTour();
+    if (skipped && workflow && !helpPointerSeen()) startHelpPointer();
   };
 
   const canToolTour = state.context.connected;
@@ -317,7 +366,7 @@ export default function NdmspcTour({
           nextDisabled={nextDisabled}
           onNext={nextTour}
           onBack={backTour}
-          onSkip={() => finish(true)}
+          onSkip={() => finish(true, true)}
           onDone={() => finish(true)}
         />
       ) : null}

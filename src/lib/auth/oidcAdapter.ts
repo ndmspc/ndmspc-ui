@@ -82,6 +82,26 @@ export class OidcAdapter {
     return params.has("code") || params.has("error");
   }
 
+  /**
+   * Drops one-shot params a redirect may have left in the address bar when the current URL is not a
+   * callback being completed: the `iss` an authorization server adds (RFC 9207), and any `code`/
+   * `state`/`error` from a redirect whose flow is gone (a reload of the callback URL, or a flow lost
+   * with its storage) — none of which can be acted on any more. A live callback is left alone here;
+   * {@link completeRedirect} consumes and strips it.
+   */
+  cleanUrl(): void {
+    if (this.hasPendingRedirect()) return;
+    const url = new URL(window.location.href);
+    let changed = false;
+    for (const key of ["code", "state", "error", "error_description", "session_state", "iss"]) {
+      if (url.searchParams.has(key)) {
+        url.searchParams.delete(key);
+        changed = true;
+      }
+    }
+    if (changed) window.history.replaceState(window.history.state, "", url.toString());
+  }
+
   /** Redirects to the provider's authorization endpoint. */
   async beginLogin(): Promise<void> {
     const endpoints = await this.endpoints();
@@ -439,7 +459,9 @@ export class OidcAdapter {
 
   private stripQuery(): void {
     const url = new URL(window.location.href);
-    for (const key of ["code", "state", "error", "error_description", "session_state"]) {
+    // `iss` is the authorization server's own RFC 9207 parameter, added to the redirect alongside the
+    // code; like the code it is one-shot, so it is dropped here rather than left in the address bar.
+    for (const key of ["code", "state", "error", "error_description", "session_state", "iss"]) {
       url.searchParams.delete(key);
     }
     window.history.replaceState(window.history.state, "", url.toString());

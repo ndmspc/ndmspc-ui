@@ -82,6 +82,14 @@ export interface NdmspcPadViewProps {
   storageKey?: string;
   /** What to say when there is nothing to show; a plain line by default. */
   empty?: ReactNode;
+  /**
+   * Called when the view's own **Clear all** empties the pads, beside clearing them here.
+   *
+   * The room keeps what each session has drawn, so a view that joins later (or this one coming back) is
+   * shown the drawings again: a caller in a room passes a handler that forgets them there too, or clearing
+   * would look like it had done nothing.
+   */
+  onClearAll?: () => void;
   className?: string;
 }
 
@@ -98,6 +106,7 @@ export default function NdmspcPadView({
   showActions = false,
   storageKey,
   empty,
+  onClearAll,
   className,
 }: NdmspcPadViewProps) {
   // The grid belongs to the room's working state when this view is in a room (so the **Save state** button
@@ -280,7 +289,12 @@ export default function NdmspcPadView({
         onCloseTab={(padId, tabId) => viewport.source.closeTab(padId, tabId)}
         onClear={(padId) => viewport.source.clear(padId)}
         onToggleAddTabs={(padId, addTabs) => viewport.source.setPadAddTabs(padId, addTabs)}
-        onClearAll={() => viewport.source.clear()}
+        onClearAll={() => {
+          viewport.source.clear();
+          // The room forgets them too, so a view that joins afterwards starts empty rather than being
+          // handed back what this one cleared.
+          onClearAll?.();
+        }}
         actions={hasDefaults ? defaults : undefined}
         // With every pad gone there is no toolbar to hold the button, so the empty state carries it.
         empty={

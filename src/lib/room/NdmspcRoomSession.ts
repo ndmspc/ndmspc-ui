@@ -45,8 +45,12 @@ export interface NdmspcRoomSnapshot extends NdmspcWsState {
   toolsHint: string;
 }
 
-/** What a read-only session says where a tool list would be. */
-const READ_ONLY_HINT = "Read-only session: this link cannot list the room's tools.";
+/**
+ * What a read-only session says beside the tool list. It lists like any other session — listing only
+ * reads, and the room admits that for a read-only token — so the hint says what the level means
+ * rather than standing in for a list there is none of.
+ */
+const READ_ONLY_HINT = "Read-only session: you can look at the room, but not change it.";
 
 /**
  * A success notice is only shown when the call actually waited this long. Every websocket call blocks
@@ -269,9 +273,8 @@ export class NdmspcRoomSession {
   /** Re-runs the authentication handshake (token refresh / late sign-in). */
   reauthenticate = (token?: string): void => this.ws.reauthenticate(token);
 
-  /** Lists the room's tools now (nothing over a link that may not write). */
+  /** Lists the room's tools now. Listing only reads, so a read-only link does it too. */
   refreshTools = async (): Promise<void> => {
-    if (this.readOnly) return;
     this.toolsLoading = true;
     this.rebuild();
     try {
@@ -296,6 +299,13 @@ export class NdmspcRoomSession {
    * outcome through {@link notify} — the reason a run needs no per-view wiring.
    */
   invoke = async (name: string, args: Record<string, unknown> = {}): Promise<unknown> => {
+    // A link that may only read sends nothing at all - not from a form, not from a pad click. The room
+    // would refuse it (`read_only`), but a refusal that has already been asked for is worse than not
+    // asking: what a pad draws is recorded by the room and broadcast to every other client, so a click
+    // this link is not entitled to make must never leave this browser.
+    if (this.readOnly) {
+      throw new Error("This link may only read — it cannot change the room.");
+    }
     // A client that paused Sync is not following the room, so it does not act on it either: its view and
     // the room have been allowed to diverge, and a write from a stale view is exactly what must not happen.
     if (!this.sync) {
@@ -661,9 +671,6 @@ export class NdmspcRoomSession {
    * list is not blanked once a minute.
    */
   private syncTools(): void {
-    // A read-only link is never asked: listing it is a write request (see
-    // `readOnly`), and the hint stands in for the list it cannot have.
-    if (this.readOnly) return;
     if (this.ws.getState().connected) {
       if (!this.listed) {
         this.listed = true;

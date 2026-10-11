@@ -133,6 +133,9 @@ export class NdmspcRoomClient {
       // update dialog offers, and what a view compares a room's own tag against.
       imageTags: asStringArray(payload["imageTags"]),
       currentTag: asString(payload["currentTag"]) || undefined,
+      // The image the skeleton names, whole: what a room's own image is compared against, exactly, when
+      // the router reports it (a tag alone cannot tell a re-pushed image from the one already running).
+      currentImage: asString(payload["currentImage"]) || undefined,
     };
   }
 
@@ -173,11 +176,25 @@ export class NdmspcRoomClient {
    */
   async upgrade(
     room: string,
-    options: { tag?: string; image?: string; force?: boolean; wait?: boolean } = {},
+    options: {
+      tag?: string;
+      image?: string;
+      force?: boolean;
+      wait?: boolean;
+      autoUpdate?: boolean;
+      /** The room's own token, as the link this view was opened on carries it (see `NDMSPC_ROOM_ACCESS`).
+       *  Sent so the router can tell the owner's link from a guest's: the role **is** the token's level, and
+       *  a read-only one is refused a roll whatever identity is behind the request. */
+      token?: string;
+    } = {},
   ): Promise<NdmspcRoomUpgrade> {
     const payload = await this.callTool("ndmspc_room_upgrade", {
       method: "POST",
       room,
+      ...(options.token === undefined || options.token === "" ? {} : { token: options.token }),
+      // Whether the room follows the deployment from here on, sent with the roll: it is what makes the
+      // choice the room's own rather than this browser's (see `NdmspcRoomService.upgrade`).
+      ...(options.autoUpdate === undefined ? {} : { autoUpdate: options.autoUpdate }),
       // A full image names the version exactly; send it instead of the tag when given.
       ...(options.image === undefined || options.image === ""
         ? options.tag === undefined || options.tag === ""
@@ -230,6 +247,16 @@ export class NdmspcRoomClient {
   async close(room: string): Promise<NdmspcRoomClose> {
     const payload = await this.callTool("ndmspc_room_close", { method: "DELETE", room });
     return { room: asString(payload["room"]) || room, name: asString(payload["name"]) };
+  }
+
+  /**
+   * Forgets a room's stored session, so the next time it is entered it starts empty.
+   *
+   * The room itself is untouched - only the session it would replay as it wakes. A room already
+   * running keeps what it holds; this is about entering it fresh.
+   */
+  async clearSession(room: string): Promise<void> {
+    await this.callTool("ndmspc_room_clear", { method: "DELETE", room });
   }
 
   /**
@@ -616,6 +643,9 @@ function toRoomInfo(value: unknown): NdmspcRoomInfo {
     // reference, and both come from the router rather than from either view parsing the other.
     image: asString(object["image"]),
     imageTag: asString(object["imageTag"]),
+    // Whether the room follows the deployment's image on entry, as the room itself carries it. Kept apart
+    // from "not reported": `false` is the lock, and only an absent field means the router does not say.
+    ...(typeof object["autoUpdate"] === "boolean" ? { autoUpdate: object["autoUpdate"] } : {}),
     // And what that size allows, so a view can show the numbers rather than only the name.
     resources: toRoomResources(object["resources"]),
     // And why it died last, if it did: the one thing the room itself can no longer report.

@@ -13,7 +13,14 @@
  * does not show it to you" and "the room holds nothing" are different things.
  */
 import { Info, RefreshCw, X } from "lucide-react";
-import { useCallback, useEffect, useSyncExternalStore, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useSyncExternalStore,
+  useState,
+  type ReactNode,
+} from "react";
 
 import { NdmspcRoomClient } from "../../rooms/NdmspcRoomClient";
 import {
@@ -22,7 +29,8 @@ import {
   errorSignature,
   subscribeAcknowledged,
 } from "../../rooms/acknowledgedErrors";
-import type { NdmspcRoomInfo } from "../../rooms/types";
+import type { NdmspcRoomAccess, NdmspcRoomAccessLevel, NdmspcRoomInfo } from "../../rooms/types";
+import { roomPageUrl, roomServingUrl, roomServingWsUrl } from "../../rooms/url";
 import { cn } from "../../utils";
 import {
   expiryTime,
@@ -32,6 +40,7 @@ import {
   roomExpiry,
   roomState,
 } from "../NdmspcRooms/format";
+import LinkChip from "../NdmspcRooms/LinkChip";
 import { Button } from "../ui/button";
 
 export interface RoomStatusPanelProps {
@@ -45,6 +54,13 @@ export interface RoomStatusPanelProps {
   owner?: string;
   /** The email to assert beside the owner, when the owner is not it. */
   email?: string;
+  /**
+   * Both of the room's access tokens, when it was entered from a list that knows them: the share
+   * links are handed out at the level in hand, so the pair is what lets one be offered per level.
+   */
+  access?: NdmspcRoomAccess;
+  /** The token this view was opened with, for a room whose level was not given as a pair. */
+  token?: string;
   onClose: () => void;
 }
 
@@ -62,16 +78,45 @@ interface ReadState {
 
 const INITIAL: ReadState = { loading: true, room: null, ttl: 0, admin: false, error: "" };
 
+/** How long a "copied" confirmation stays up before a chip offers its link again. */
+const COPY_NOTICE_MS = 1600;
+
 export default function RoomStatusPanel({
   routerBase,
   roomId,
   getAuthHeaders,
   owner = "",
   email = "",
+  access,
+  token,
   onClose,
 }: RoomStatusPanelProps) {
   const [state, setState] = useState<ReadState>(INITIAL);
   const now = useNow();
+
+  // The links the room is shared by: its page (what a viewer opens to join), its API and its websocket
+  // — the same three the rooms list hands out. The pair comes from the router's own account of the room
+  // (the list this panel reads), or from the entry the room was entered through.
+  const tokens = state.room?.access ?? access;
+  /** Which level the links are handed out at: a read-write viewer may hand out the read-only one, which
+   *  is the point of the pair. Starts **read-only**: a link is handed to somebody else, and the one that
+   *  cannot change the room is the safe thing to give away — handing out write access is the deliberate act. */
+  const [linkLevel, setLinkLevel] = useState<NdmspcRoomAccessLevel>("ro");
+  const shareToken = tokens === undefined ? token : tokens[linkLevel];
+  const pageUrl = roomId === "" ? "" : roomPageUrl(routerBase, roomId, shareToken, linkLevel);
+  const apiUrl = roomId === "" ? "" : roomServingUrl(routerBase, roomId, shareToken);
+  const wsUrl = roomId === "" ? "" : roomServingWsUrl(routerBase, roomId, shareToken);
+  /** Which link was last copied, so its chip says so for a moment. */
+  const [copied, setCopied] = useState("");
+  const copy = (which: string, value: string) => {
+    void navigator.clipboard
+      ?.writeText(value)
+      .then(() => {
+        setCopied(which);
+        window.setTimeout(() => setCopied(""), COPY_NOTICE_MS);
+      })
+      .catch(() => {});
+  };
   // The death last acknowledged for this room, read through the store so acknowledging it re-renders
   // (a plain derived call would be memoised on the room id and never re-read — see the module).
   const ackSignature = useSyncExternalStore(
@@ -80,15 +125,21 @@ export default function RoomStatusPanel({
     () => acknowledgedSignature(roomId),
   );
 
+  // One client for the panel's whole life: reading the room, and the edits off the button below.
+  const client = useMemo(
+    () =>
+      new NdmspcRoomClient({
+        baseUrl: routerBase,
+        ...(getAuthHeaders === undefined ? {} : { getAuthHeaders }),
+        getOwner: () => owner,
+        getOwnerEmail: () => email,
+      }),
+    [routerBase, getAuthHeaders, owner, email],
+  );
+
   // Read on open, and again when the router, the room or the identity changes. The failure and the
   // "not listed" answer are kept apart, since one is worth retrying and the other is not.
   const read = useCallback(() => {
-    const client = new NdmspcRoomClient({
-      baseUrl: routerBase,
-      ...(getAuthHeaders === undefined ? {} : { getAuthHeaders }),
-      getOwner: () => owner,
-      getOwnerEmail: () => email,
-    });
     client
       .list()
       .then((answer) => {
@@ -109,7 +160,7 @@ export default function RoomStatusPanel({
           error: error instanceof Error ? error.message : "Cannot reach the room router",
         });
       });
-  }, [routerBase, roomId, getAuthHeaders, owner, email]);
+  }, [client, roomId]);
 
   useEffect(() => {
     read();
@@ -195,6 +246,66 @@ export default function RoomStatusPanel({
           <Row name="last seen" value={formatAge(room.lastSeen, now)} />
           <Row name="expires" value={expiryValue(room, state.ttl, now)} />
           {room.error !== "" ? <Row name="error" value={room.error} danger /> : null}
+        </div>
+      )}
+
+      {/* How the room is shared: the three ways in, as chips that copy — the same ones the rooms list
+          offers, so a link handed on from inside the room is the same link. A room with no id (a bare
+          `/api` URL) has nothing to hand out. */}
+      {roomId === "" ? null : (
+        <div className="flex flex-col gap-2 border-t border-border pt-3">
+          {/* Which link to hand out — a read-write viewer handing out the read-only one is the point of
+              the pair. Offered only when the room's pair is known (a room that enforces nothing has
+              none); otherwise the chips are the single link this view was opened with. */}
+          {tokens === undefined ? null : (
+            <div className="flex items-center gap-1.5">
+              <span className="text-[11px] text-muted-foreground">link</span>
+              {/* Read-only first: it is what the links are handed out at unless somebody says otherwise,
+                  so the order reads as the default and then the deliberate departure from it. Named for who
+                  holds it (see `LEVELS`) even though the roles are not enforced as roles yet. */}
+              <Button
+                type="button"
+                size="sm"
+                variant={linkLevel === "ro" ? "default" : "outline"}
+                onClick={() => setLinkLevel("ro")}
+                title="A guest link: whoever follows it may only look at the room"
+              >
+                Guest
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant={linkLevel === "rw" ? "default" : "outline"}
+                onClick={() => setLinkLevel("rw")}
+                title="An owner link: whoever follows it may change the room"
+              >
+                Owner
+              </Button>
+            </div>
+          )}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[11px] text-muted-foreground">
+              Share ({linkLevel === "ro" ? "read-only" : "read-write"})
+            </span>
+            <LinkChip
+              label="Page"
+              title={`page URL (${linkLevel}): ${pageUrl}`}
+              copied={copied === "page"}
+              onCopy={() => copy("page", pageUrl)}
+            />
+            <LinkChip
+              label="API"
+              title={`api URL (${linkLevel}): ${apiUrl}`}
+              copied={copied === "api"}
+              onCopy={() => copy("api", apiUrl)}
+            />
+            <LinkChip
+              label="WebSocket"
+              title={`websocket URL (${linkLevel}): ${wsUrl}`}
+              copied={copied === "ws"}
+              onCopy={() => copy("ws", wsUrl)}
+            />
+          </div>
         </div>
       )}
 

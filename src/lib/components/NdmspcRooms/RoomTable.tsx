@@ -4,10 +4,11 @@
  * Presentational: rows are clickable and reflect the router's state, including
  * the creation phases a room goes through while the router prepares it.
  */
-import { AlertTriangle, Loader2 } from "lucide-react";
+import { AlertTriangle, Loader2, Lock } from "lucide-react";
 import { useRef, useState, useSyncExternalStore } from "react";
 import type { PointerEvent, ReactNode } from "react";
 
+import { roomAutoUpdate } from "../../rooms/autoUpdate";
 import {
   acknowledgedSignature,
   errorSignature,
@@ -416,6 +417,14 @@ function RoomRow({
           }
         >
           {imageTag !== "" ? imageTag : "–"}
+          {/* A room that will not roll itself: it is locked to the revision it runs, so the update it is
+              due is one somebody has to ask for. Visible here, where its tag is. */}
+          {roomAutoUpdate(room.room) ? null : (
+            <Lock
+              className="ml-1 inline-block h-3 w-3 shrink-0 text-muted-foreground"
+              aria-label="Locked to this revision"
+            />
+          )}
         </span>
         {/* What the room may use, from its Service: known while it is scaled to
           zero too, which is when the number matters most. */}

@@ -27,6 +27,8 @@ import type { LayoutStorage } from "react-resizable-panels";
 
 import { useNdmspcRooms } from "../../react/useNdmspcRooms";
 import { useOptionalNdmspcAuth } from "../../react/useOptionalNdmspcAuth";
+import { needsUpdateOnEntry, roomAutoUpdate, setRoomAutoUpdate } from "../../rooms/autoUpdate";
+import { noteRoomUpdated } from "../../rooms/justUpdated";
 import type {
   NdmspcRoomBackup,
   NdmspcRoomConfig,
@@ -37,9 +39,18 @@ import type {
 } from "../../rooms/types";
 import { cn } from "../../utils";
 import { Button } from "../ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "../ui/dialog";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "../ui/resizable";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
 import {
+  ConfirmClearSessionDialog,
   ConfirmCloseDialog,
   CreateRoomDialog,
   RestoreRoomsDialog,
@@ -98,7 +109,7 @@ export interface NdmspcRoomsProps {
   className?: string;
 }
 
-type DialogKind = "none" | "create" | "edit" | "delete" | "restore" | "import" | "update";
+type DialogKind = "none" | "create" | "edit" | "delete" | "clear" | "restore" | "import" | "update";
 
 /** How long the rings spread out of Create on an empty list before settling down: a couple of slow ones,
  *  then quiet. */
@@ -185,6 +196,8 @@ export default function NdmspcRooms({
   const [checked, setChecked] = useState<readonly string[]>([]);
   /** The rooms a delete was confirmed for, while the dialog asks: one from the pane, or the ticked rows. */
   const [deleteTargets, setDeleteTargets] = useState<readonly string[]>([]);
+  /** The room whose session a clear was asked for, while the dialog asks. */
+  const [clearTarget, setClearTarget] = useState("");
   const [dialog, setDialog] = useState<DialogKind>("none");
   /** The backup document a restore was asked for: what the review dialog shows before it runs. */
   const [restoreDocument, setRestoreDocument] = useState<NdmspcRoomBackup | null>(null);
@@ -330,15 +343,66 @@ export default function NdmspcRooms({
     });
   };
 
+  /** Asks to forget a room's stored session, so entering it starts empty: the confirmation says so. */
+  const askClear = (room: string) => {
+    setNotice("");
+    setClearTarget(room);
+    setDialog("clear");
+  };
+
+  /** Forgets the session the dialog asked about, and shows why if the router would not. */
+  const clearSession = () => {
+    const room = clearTarget;
+    setDialog("none");
+    setNotice("");
+    void rooms.clearSession(room).then(() => {
+      if (rooms.error !== "") setNotice(`Could not clear the session of ${room} (${rooms.error})`);
+    });
+  };
+
   /**
    * Rolls the selected room onto a tag or a full image it has run. The dialog owns the version choice
    * and the in-use confirm-and-force; this only hands its outcome back.
    */
-  const updateImage = (target: { tag?: string; image?: string }, force: boolean) => {
+  const updateImage = (
+    target: { tag?: string; image?: string },
+    force: boolean,
+    follow: boolean,
+  ) => {
     if (current === null)
       return Promise.resolve({ ok: false, code: "", error: "No room selected." });
     setNotice("");
-    return rooms.upgrade(current.room, target, { force });
+    // The choice about the room's image travels with the roll: the router keeps it **on the room** (see
+    // `room/upgrade`'s `autoUpdate`), so every browser and every person that opens it sees the same lock.
+    // The browser keeps it too, for a router that does not carry the field yet.
+    setRoomAutoUpdate(current.room, follow);
+    return rooms.upgrade(current.room, target, { force, autoUpdate: follow });
+  };
+
+  /**
+   * The room whose entry is waiting on the update question, and the roll that answers it.
+   *
+   * Asked at the Enter button, which is what keeps an idle room from being loaded first: rolling replaces
+   * the Service's revision while the room still has no pod, so nobody ever wakes the old revision to be
+   * told it is outdated. The roll happens here; the entry follows it.
+   */
+  const [askUpdate, setAskUpdate] = useState<{
+    apiUrl: string;
+    entry: NdmspcRoomEntry;
+    room: NdmspcRoomInfo;
+  } | null>(null);
+  const updateThenEnter = (apiUrl: string, entry: NdmspcRoomEntry, room: NdmspcRoomInfo): void => {
+    setAskUpdate(null);
+    setNotice(`updating ${room.room} to ${rooms.currentTag} before entering…`);
+    // Named for the view that opens next: the room waking on the new version is what the tools pane shows a
+    // moment later, and this is the only place that knows a roll happened at all.
+    noteRoomUpdated(rooms.currentTag ?? "");
+    void rooms.upgrade(room.room, {}, { wait: true }).then((result) => {
+      // A room that would not roll is still entered - whoever asked for it is standing there - and the
+      // notice says what happened rather than leaving them with a room that quietly stayed put.
+      if (!result.ok) setNotice(result.error);
+      onEnterRoom?.(apiUrl, entry);
+    });
   };
 
   // The selected room's version history, loaded when the update dialog opens. Stabilised by room id (and
@@ -455,12 +519,32 @@ export default function NdmspcRooms({
         setNotice("");
         setDialog("update");
       }}
+      onClearSession={() => {
+        if (current === null) return;
+        askClear(current.room);
+      }}
       onEnter={(apiUrl, entry) => {
         // Entering opens the room, so it is in use from here on: which room it was is
         // remembered on the service, so the row it came from reads as active while the
         // cluster catches up - including after this view is unmounted to show the room.
         rooms.markUsed(entry.id);
-        onEnterRoom?.(apiUrl, entry);
+        const room = shownRooms.find((one) => one.room === entry.id);
+        // An idle room that is behind the deployment is put on its image before it is entered - but only
+        // when the room was asked to follow (see `needsUpdateOnEntry`): a locked room is left on the
+        // revision it runs, and an active room is never rolled out from under whoever is in it. The entry
+        // waits for the roll, since Knative keeps serving the old revision until the new one is ready -
+        // entering at once would open the very page the update was meant to replace.
+        if (
+          room === undefined ||
+          !needsUpdateOnEntry(room, { image: rooms.currentImage, tag: rooms.currentTag })
+        ) {
+          onEnterRoom?.(apiUrl, entry);
+          return;
+        }
+        // Behind the deployment: ask here, at the door. The room is idle (see the rule), so it can be rolled
+        // without ever being loaded - which is the point of asking before going in rather than waking the old
+        // revision, entering it, and replacing it under the person who just walked in.
+        setAskUpdate({ apiUrl, entry, room });
       }}
     />
   );
@@ -693,6 +777,15 @@ export default function NdmspcRooms({
             onClose={() => setDialog("none")}
           />
         ) : null}
+        {dialog === "clear" && clearTarget !== "" ? (
+          <ConfirmClearSessionDialog
+            room={clearTarget}
+            busy={rooms.busy}
+            busyLabel={rooms.busyLabel}
+            onConfirm={clearSession}
+            onClose={() => setDialog("none")}
+          />
+        ) : null}
         {dialog === "restore" && restoreDocument !== null ? (
           <RestoreRoomsDialog
             document={restoreDocument}
@@ -705,6 +798,50 @@ export default function NdmspcRooms({
             onClose={() => setDialog("none")}
           />
         ) : null}
+        {/* The update question, asked at Enter (see `onEnter`). The room is idle, so the two answers are
+            genuinely different: updating first rolls a room nobody has woken and then opens it on the new
+            version, while entering as it is wakes the revision the deployment has moved past. */}
+        <Dialog
+          open={askUpdate !== null}
+          onOpenChange={(next) => {
+            if (!next) setAskUpdate(null);
+          }}
+        >
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>A newer version of this room is available</DialogTitle>
+              <DialogDescription>
+                {askUpdate === null ? "" : `${askUpdate.room.room} runs `}
+                {askUpdate?.room.imageTag === undefined || askUpdate.room.imageTag === ""
+                  ? "an older revision"
+                  : askUpdate.room.imageTag}
+                {" and the deployment is on "}
+                {rooms.currentTag === undefined || rooms.currentTag === ""
+                  ? "a newer one"
+                  : rooms.currentTag}
+                {
+                  ". The room is idle, so updating it first does not cost a wake-up: it is rolled and then "
+                }
+                {"opened on the new version."}
+              </DialogDescription>
+            </DialogHeader>
+            <DialogFooter>
+              <Button variant="outline" onClick={() => setAskUpdate(null)}>
+                Enter on this revision
+              </Button>
+              <Button
+                disabled={rooms.busy}
+                onClick={() => {
+                  if (askUpdate === null) return;
+                  updateThenEnter(askUpdate.apiUrl, askUpdate.entry, askUpdate.room);
+                }}
+              >
+                Update and enter
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+
         {dialog === "update" && current !== null ? (
           <UpdateRoomDialog
             room={current.room}
@@ -715,6 +852,8 @@ export default function NdmspcRooms({
             busy={rooms.busy}
             {...(versionRows === undefined ? {} : { versionRows })}
             busyLabel={rooms.busyLabel}
+            follows={roomAutoUpdate(current.room)}
+            inUse={current.active === true || rooms.justUsed?.room === current.room}
             getVersions={getVersions}
             onUpgrade={updateImage}
             onClose={() => setDialog("none")}

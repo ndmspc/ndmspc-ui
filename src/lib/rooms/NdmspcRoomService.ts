@@ -289,7 +289,7 @@ export class NdmspcRoomService {
   upgrade = async (
     room: string,
     target: { tag?: string; image?: string } = {},
-    options: { force?: boolean } = {},
+    options: { force?: boolean; wait?: boolean; autoUpdate?: boolean } = {},
   ): Promise<{ ok: boolean; code: string; error: string }> => {
     if (this.refuseWhileBusy()) return { ok: false, code: "", error: this.snapshot.message };
     const wanted = target.image ?? target.tag ?? "";
@@ -298,6 +298,13 @@ export class NdmspcRoomService {
         tag: target.tag,
         image: target.image,
         force: options.force,
+        // Waiting is what lets a caller *enter* the room on the new revision: without it the router
+        // answers as soon as the roll is under way, and the old revision keeps serving until the new one
+        // is ready (see the entry path in `NdmspcRooms`).
+        wait: options.wait,
+        // Whether the room follows the deployment from here on - the room's own answer, kept on it rather
+        // than in the browser that asked (see `room/list`'s `autoUpdate`).
+        autoUpdate: options.autoUpdate,
       });
       const state = result.state ?? "";
       this.setState({
@@ -369,6 +376,31 @@ export class NdmspcRoomService {
   /** Deletes a room. */
   close = async (room: string): Promise<void> => {
     await this.closeMany([room]);
+  };
+
+  /**
+   * Forgets a room's stored session, so the next time it is entered it starts empty.
+   *
+   * The pane shows what it would have restored from, so the session is read back after the clear: the
+   * empty result is the confirmation that it took.
+   */
+  clearSession = async (room: string): Promise<void> => {
+    if (this.refuseWhileBusy()) return;
+    await this.run(`clearing the session of ${room}`, async () => {
+      await this.client.clearSession(room);
+      let session: unknown;
+      try {
+        session = await this.client.session(room);
+      } catch {
+        session = undefined;
+      }
+      this.setState({
+        error: "",
+        session,
+        sessionRoom: room,
+        message: `cleared the session of ${room}`,
+      });
+    });
   };
 
   /**
@@ -531,6 +563,9 @@ export class NdmspcRoomService {
         // offers, and what a view compares each room's own tag against.
         imageTags: list.imageTags,
         currentTag: list.currentTag,
+        // The image the deployment names, whole: the exact thing a room's own image is compared against,
+        // since a tag can be moved onto another image (see `needsUpdateOnEntry`).
+        currentImage: list.currentImage,
         connected: true,
         error: "",
         message,
@@ -706,6 +741,7 @@ export class NdmspcRoomService {
       defaultProfile: list.defaultProfile ?? this.snapshot.defaultProfile,
       imageTags: list.imageTags ?? this.snapshot.imageTags,
       currentTag: list.currentTag ?? this.snapshot.currentTag,
+      currentImage: list.currentImage ?? this.snapshot.currentImage,
       connected: true,
       error: "",
       message: this.announceFailures(rooms),

@@ -131,10 +131,12 @@ export function createdPathOf(payload: unknown): string[] | undefined {
 /**
  * A tool's `inputSchema` with the server's live `default`s merged in.
  *
- * The tool's schema says what a field *is* (its type, enum, description, and a placeholder default);
- * the workspace schema the server republishes as actions run says what it would be filled with *now*
- * — the file last opened, the levels last used, the pads last drawn on. The live `default` wins, so
- * a form starts on what the room would do again.
+ * The tool's schema says what a field *is* (its type, enum, description, and the default a fresh form
+ * starts on); the workspace schema the server republishes as actions run says what the room holds
+ * *now* — the options it can offer, the levels last used, the pads last drawn on. The live options are
+ * taken (a select with nothing to select, or a tree with no nodes, is useless), but a field the tool
+ * gives a `default` keeps it: a new form starts on the tool's own default, not on whatever was used
+ * last. Only a field the tool leaves open falls back to the live one.
  */
 /** The keywords the live workspace is the authority on; the tool's declaration carries the rest. */
 const LIVE_KEYWORDS = ["enum", "items", "format", "default", "nodes"] as const;
@@ -160,6 +162,9 @@ export function withLiveDefaults(
     // workspace schema.
     for (const keyword of LIVE_KEYWORDS) {
       if (value[keyword] === undefined) continue;
+      // A `default` the tool declares is the form's starting value, and the live one is only the
+      // fallback for a field the tool leaves open — so it never overrides the tool's own.
+      if (keyword === "default" && current["default"] !== undefined) continue;
       next[keyword] = value[keyword];
       changed = true;
     }

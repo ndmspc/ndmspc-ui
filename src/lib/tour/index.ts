@@ -6,8 +6,16 @@
  * component lives in `components/NdmspcTour` and reads this.
  */
 export { tourCatalogue } from "./catalogue";
-export { buildSteps, tourSteps } from "./steps";
-export { forgetTour, helpTipSeen, markHelpTipSeen, markTourSeen, tourSeen } from "./seen";
+export { buildSteps, HELP_POINTER_GROUP, helpPointerStep, tourSteps } from "./steps";
+export {
+  forgetTour,
+  helpPointerSeen,
+  helpTipSeen,
+  markHelpPointerSeen,
+  markHelpTipSeen,
+  markTourSeen,
+  tourSeen,
+} from "./seen";
 export { actionOfTool, groupOfTool, pathOfAction, toolTourSteps, tourLabelOf } from "./tools";
 export {
   backTour,

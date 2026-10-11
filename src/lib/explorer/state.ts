@@ -156,12 +156,26 @@ function workScope(scope: NdmspcCombinationScope, path: string[]): NdmspcCombina
  * Point the store at a room: reset and load its saved state the first time a room is seen (and again
  * when the room changes). Idempotent for the same room, so a StrictMode remount does not drop work.
  */
-export function bindCombinationState(room: string): void {
-  if (room === state.room) return;
+
+/** Whether the bound room is being followed rather than worked in (a read-only link). */
+let followingOnlyLink = false;
+
+export function bindCombinationState(room: string, readOnlyLink = false): void {
+  // Idempotent for the same room **and the same kind of link**: a StrictMode remount does not drop work,
+  // while a level switched RW -> RO re-binds, so a viewer starts following the room rather than holding the
+  // branch the writing side was left on.
+  if (room === state.room && followingOnlyLink === readOnlyLink) return;
+  followingOnlyLink = readOnlyLink;
   const saved = loadSavedState(room);
+  // A read-only link follows the room rather than a branch of its own, so it takes the room's saved state
+  // without its picks: a stored pick *wins* over the room's live chain (see `resolvePath`), and one loaded
+  // from this browser is the read-write side's branch, frozen where it stood - which is how a viewer ended
+  // up parked on a step the room had long left. Steps saved here go with them, for the same reason: they
+  // are the other side's work, not this link's.
+  const bySession = readOnlyLink ? followingOnly(saved?.bySession ?? {}) : (saved?.bySession ?? {});
   state = Object.freeze({
     room,
-    bySession: saved?.bySession ?? {},
+    bySession,
     view: saved?.view ?? "explorer",
     focus: null,
     dirty: false,
@@ -169,8 +183,21 @@ export function bindCombinationState(room: string): void {
   notify();
 }
 
+/** The same records with no branch picked and no step saved: what a link that only follows starts from. */
+function followingOnly(
+  bySession: Record<string, NdmspcSessionWork>,
+): Record<string, NdmspcSessionWork> {
+  const out: Record<string, NdmspcSessionWork> = {};
+  for (const [key, work] of Object.entries(bySession)) {
+    const { pick: _pick, ...rest } = work;
+    out[key] = { ...rest, drafts: {} };
+  }
+  return out;
+}
+
 /** Forget the working state (a room was left). */
 export function resetCombinationState(): void {
+  followingOnlyLink = false;
   state = EMPTY;
   notify();
 }
@@ -183,6 +210,21 @@ export function pick(scope: NdmspcCombinationScope, path: string[]): void {
     { ...workOf(target), pick: [...path], drafts: {}, reveal: false },
     { focus: null },
   );
+}
+
+/**
+ * Forget every step saved in this browser, across every session and group.
+ *
+ * A saved step opens on the values it was written with, and those outlive the default its tool declares
+ * (see `withLiveDefaults`), so it is the one part of the working state a newer tool cannot correct. This
+ * lets them all go without giving up the picks and the sessions shown with them.
+ */
+export function forgetSavedSteps(): void {
+  const bySession: Record<string, NdmspcSessionWork> = {};
+  for (const [key, work] of Object.entries(state.bySession)) {
+    bySession[key] = { ...work, drafts: {} };
+  }
+  commit({ bySession, dirty: true });
 }
 
 /**
@@ -378,6 +420,10 @@ export function hasSavedState(room: string): boolean {
 /** Save the working state for the bound room; true when it was stored. */
 export function saveCombinationState(): boolean {
   if (state.room === "") return false;
+  // A link that only follows keeps nothing of its own: storing would write its branch-less state over the
+  // one the read-write side of the same room keeps in this browser, losing that side's picks and its saved
+  // steps (one key per room, so the two share it).
+  if (followingOnlyLink) return false;
   const document: NdmspcSavedCombinationState = {
     v: 1,
     savedAt: Date.now(),
@@ -387,6 +433,46 @@ export function saveCombinationState(): boolean {
   const stored = writeStored(keyOfRoom(state.room), JSON.stringify(document));
   if (stored) commit({ dirty: false });
   return stored;
+}
+
+/**
+ * Drops saved working state for sessions the room no longer has. A record keyed by a session that is
+ * gone (`s:<id>`) is a dangling branch nothing can open; a group-scoped record (`g:<group>`) names no
+ * session and is kept. Applied when a room is left, so what is stored for it - and what a later entry
+ * restores - holds no stale sessions.
+ */
+export function dropStaleSessions(live: readonly string[]): void {
+  if (state.room === "") return;
+  const keep = new Set(live);
+  const stale = (key: string): boolean => key.startsWith("s:") && !keep.has(key.slice(2));
+
+  const bySession: Record<string, NdmspcSessionWork> = {};
+  let dropped = false;
+  for (const [key, work] of Object.entries(state.bySession)) {
+    if (stale(key)) {
+      dropped = true;
+      continue;
+    }
+    bySession[key] = work;
+  }
+  if (dropped) commit({ bySession, dirty: true });
+
+  // The stored document is cleaned too, so a room left with no save does not keep a session that is
+  // gone for the next entry to restore.
+  const key = keyOfRoom(state.room);
+  const document = asRecord(parseSaved(readStored(key)));
+  const stored = document === null ? null : asRecord(document["bySession"]);
+  if (document === null || stored === null) return;
+  const kept: Record<string, unknown> = {};
+  let changed = false;
+  for (const [k, work] of Object.entries(stored)) {
+    if (stale(k)) {
+      changed = true;
+      continue;
+    }
+    kept[k] = work;
+  }
+  if (changed) writeStored(key, JSON.stringify({ ...document, bySession: kept }));
 }
 
 /** The saved state for a room, or null when there is none (or it is not the shape it should be). */

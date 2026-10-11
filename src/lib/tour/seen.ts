@@ -63,11 +63,38 @@ export function markHelpTipSeen(): void {
   }
 }
 
+/** The key the one-time Help pointer (after the workflow tour is skipped) is remembered under. */
+const HELP_POINTER_KEY = `${KEY_PREFIX}help-pointer:done`;
+
+/**
+ * Whether this browser has already been pointed at Help. Shown once, right after someone skips the
+ * workflow tour, so it tells them where the tour lives without becoming a fixture.
+ */
+export function helpPointerSeen(): boolean {
+  let value: string | null = null;
+  try {
+    value = window.localStorage.getItem(HELP_POINTER_KEY);
+  } catch {
+    value = null;
+  }
+  return value === "1";
+}
+
+/** Remembers that the one-time Help pointer has been shown. */
+export function markHelpPointerSeen(): void {
+  try {
+    window.localStorage.setItem(HELP_POINTER_KEY, "1");
+  } catch {
+    // Storage unavailable: the pointer shows once per mount rather than once per browser.
+  }
+}
+
 /**
  * Forgets everything the tour remembers, so it is a first visit again: the tour starts on its own the
- * next time the app is opened, and the Help panel's tip is emphasised again the first time it is read.
+ * next time the app is opened, the Help panel's tip is emphasised again the first time it is read, and
+ * the one-time Help pointer may show again.
  *
- * Both keys are removed by name - the tour's own prefix covers every version a tour has had, so a page
+ * Every key is removed by name - the tour's own prefix covers every version a tour has had, so a page
  * that was authored twice does not leave a stale "already seen" behind for either of them.
  */
 export function forgetTour(): void {

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 
-import { markTourSeen, tourSeen } from "./seen";
+import { forgetTour, helpPointerSeen, markHelpPointerSeen, markTourSeen, tourSeen } from "./seen";
 
 /** A working `localStorage`, backed by a Map. */
 function installStorage(): Map<string, string> {
@@ -12,6 +12,13 @@ function installStorage(): Map<string, string> {
         getItem: (key: string) => store.get(key) ?? null,
         setItem: (key: string, value: string) => {
           store.set(key, value);
+        },
+        removeItem: (key: string) => {
+          store.delete(key);
+        },
+        key: (index: number) => [...store.keys()][index] ?? null,
+        get length() {
+          return store.size;
         },
       },
     },
@@ -53,5 +60,22 @@ describe("tour first-access memory", () => {
     });
     expect(tourSeen()).toBe(false);
     expect(() => markTourSeen()).not.toThrow();
+  });
+
+  it("remembers the one-time Help pointer on its own", () => {
+    installStorage();
+    expect(helpPointerSeen()).toBe(false);
+    markHelpPointerSeen();
+    expect(helpPointerSeen()).toBe(true);
+    expect(tourSeen(1)).toBe(false);
+  });
+
+  it("forgets the Help pointer along with the tour", () => {
+    installStorage();
+    markTourSeen(1);
+    markHelpPointerSeen();
+    forgetTour();
+    expect(tourSeen(1)).toBe(false);
+    expect(helpPointerSeen()).toBe(false);
   });
 });
