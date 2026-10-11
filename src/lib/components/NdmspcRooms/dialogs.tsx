@@ -42,10 +42,10 @@ import type {
 import { asConfig, parseConfig } from "./config";
 import { formatAge, formatClock, profileResources, profilesBySize } from "./format";
 
-export interface CreateRoomDialogProps {
+export interface RoomFormProps {
   /**
-   * The room being **edited**: set for one that already exists, whose id is then fixed and its current
-   * size preselected. Absent to create a room (the id is asked for).
+   * The room being **edited**: set for one that already exists, whose id is then fixed. Absent to ask
+   * for one — a room that is being created.
    */
   room?: string;
   busy: boolean;
@@ -63,20 +63,27 @@ export interface CreateRoomDialogProps {
    * is applied to it (a new revision), and a config is the same operation as importing into it.
    */
   onSubmit: (room: string, profile: string, config: NdmspcRoomConfig | null) => void;
-  onClose: () => void;
+  /** What Cancel does. Omitted, there is no Cancel — a caller with its own way out. */
+  onCancel?: () => void;
+  /** The submit button's label. Defaults to `"Save"` when editing, `"Create"` otherwise. */
+  submitLabel?: string;
 }
 
-/** Prompts for a room id and a size - and, optionally, a config to start it from - and creates it; or,
- *  given a room that exists, changes its size and (optionally) puts a config into it. */
-export function CreateRoomDialog({
+/**
+ * The room's own fields — its id, its size, and an optional config to put into it — and the button
+ * that applies them. Shared, so the rooms view's create/edit dialog and the room's own settings are
+ * the same form rather than two that drift apart.
+ */
+export function RoomForm({
   room: edited,
   busy,
   busyLabel,
   profiles,
   defaultProfile,
   onSubmit,
-  onClose,
-}: CreateRoomDialogProps) {
+  onCancel,
+  submitLabel,
+}: RoomFormProps) {
   const editing = edited !== undefined;
   const [value, setValue] = useState(edited ?? "");
   const [chosen, setChosen] = useState(defaultProfile ?? "");
@@ -126,6 +133,156 @@ export function CreateRoomDialog({
   };
 
   return (
+    <>
+      <div className="flex flex-col gap-1.5">
+        <Label htmlFor="ndmspc-room-id">Room id</Label>
+        <Input
+          id="ndmspc-room-id"
+          autoFocus={!editing}
+          value={room}
+          onChange={(event) => setValue(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") submit();
+          }}
+          placeholder="my-room"
+          disabled={busy || editing}
+        />
+      </div>
+
+      {showProfiles ? (
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor="ndmspc-room-profile">Size</Label>
+          <Select
+            value={profile}
+            onValueChange={(next) => {
+              if (next !== null) setChosen(next);
+            }}
+          >
+            {/* The value *is* the profile's name, so the trigger shows it as it is. */}
+            <SelectTrigger id="ndmspc-room-profile" aria-label="Room size">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {names.map((name) => (
+                <SelectItem key={name} value={name} label={name}>
+                  {name}
+                  {profileResources(profiles, name) !== "" ? (
+                    <span className="ml-2 text-muted-foreground">
+                      {profileResources(profiles, name)}
+                    </span>
+                  ) : null}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          {/* What the chosen size means, spelled out: the numbers are the point of choosing. */}
+          {profileResources(profiles, profile) !== "" ? (
+            <p className="text-[11px] text-muted-foreground">
+              {profile}: {profileResources(profiles, profile)}
+            </p>
+          ) : null}
+        </div>
+      ) : null}
+
+      {/* A config is optional: without one the room starts empty, which is what most creates want.
+            With one the room is created carrying it - the same operation as an import, so naming a room
+            that already exists replaces it. */}
+      <div className="flex flex-col gap-1.5">
+        <Label htmlFor="ndmspc-room-config">
+          Config <span className="text-muted-foreground">(optional)</span>
+        </Label>
+        <div className="flex items-center gap-2">
+          <Button
+            type="button"
+            id="ndmspc-room-config"
+            variant="outline"
+            className="h-8 shrink-0 rounded-lg text-xs"
+            disabled={busy}
+            onClick={() => configInput.current?.click()}
+          >
+            {config === null ? "Load…" : "Change…"}
+          </Button>
+          {config !== null ? (
+            <>
+              <span className="truncate text-[11px] text-muted-foreground" title={configName}>
+                {configName}
+              </span>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                className="ml-auto shrink-0"
+                onClick={clearConfig}
+                title="Clear the configuration"
+                aria-label="Clear the configuration"
+              >
+                <X className="h-3.5 w-3.5" />
+              </Button>
+            </>
+          ) : null}
+          <input
+            ref={configInput}
+            type="file"
+            accept="application/json,.json"
+            className="hidden"
+            onChange={(event) => {
+              const file = event.target.files?.[0];
+              event.target.value = "";
+              if (file !== undefined) readConfig(file);
+            }}
+          />
+        </div>
+        {configFailure !== "" ? (
+          <p className="text-[11px] text-destructive">{configFailure}</p>
+        ) : null}
+      </div>
+
+      {busy ? (
+        <p className="text-xs text-amber-600">
+          {/* The label already says what is running, so this adds only what to do about it. */}
+          {busyLabel} — wait for it to finish.
+        </p>
+      ) : null}
+
+      <DialogFooter>
+        {onCancel === undefined ? null : (
+          <Button variant="outline" onClick={onCancel}>
+            Cancel
+          </Button>
+        )}
+        <Button onClick={submit} disabled={!canSubmit}>
+          {submitLabel ?? (editing ? "Save" : "Create")}
+        </Button>
+      </DialogFooter>
+    </>
+  );
+}
+
+export interface CreateRoomDialogProps {
+  /** The room being **edited**: set for one that already exists, whose id is then fixed. */
+  room?: string;
+  busy: boolean;
+  busyLabel: string;
+  profiles?: Record<string, NdmspcRoomProfile>;
+  defaultProfile?: string;
+  onSubmit: (room: string, profile: string, config: NdmspcRoomConfig | null) => void;
+  onClose: () => void;
+}
+
+/** Prompts for a room id and a size - and, optionally, a config to start it from - and creates it; or,
+ *  given a room that exists, changes its size and (optionally) puts a config into it. */
+export function CreateRoomDialog({
+  room: edited,
+  busy,
+  busyLabel,
+  profiles,
+  defaultProfile,
+  onSubmit,
+  onClose,
+}: CreateRoomDialogProps) {
+  const editing = edited !== undefined;
+
+  return (
     <Dialog
       open
       onOpenChange={(next) => {
@@ -151,124 +308,15 @@ export function CreateRoomDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor="ndmspc-room-id">Room id</Label>
-          <Input
-            id="ndmspc-room-id"
-            autoFocus={!editing}
-            value={room}
-            onChange={(event) => setValue(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Enter") submit();
-            }}
-            placeholder="my-room"
-            disabled={busy || editing}
-          />
-        </div>
-
-        {showProfiles ? (
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor="ndmspc-room-profile">Size</Label>
-            <Select
-              value={profile}
-              onValueChange={(next) => {
-                if (next !== null) setChosen(next);
-              }}
-            >
-              {/* The value *is* the profile's name, so the trigger shows it as it is. */}
-              <SelectTrigger id="ndmspc-room-profile" aria-label="Room size">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {names.map((name) => (
-                  <SelectItem key={name} value={name} label={name}>
-                    {name}
-                    {profileResources(profiles, name) !== "" ? (
-                      <span className="ml-2 text-muted-foreground">
-                        {profileResources(profiles, name)}
-                      </span>
-                    ) : null}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            {/* What the chosen size means, spelled out: the numbers are the point of choosing. */}
-            {profileResources(profiles, profile) !== "" ? (
-              <p className="text-[11px] text-muted-foreground">
-                {profile}: {profileResources(profiles, profile)}
-              </p>
-            ) : null}
-          </div>
-        ) : null}
-
-        {/* A config is optional: without one the room starts empty, which is what most creates want.
-            With one the room is created carrying it - the same operation as an import, so naming a room
-            that already exists replaces it. */}
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor="ndmspc-room-config">
-            Config <span className="text-muted-foreground">(optional)</span>
-          </Label>
-          <div className="flex items-center gap-2">
-            <Button
-              type="button"
-              id="ndmspc-room-config"
-              variant="outline"
-              className="h-8 shrink-0 rounded-lg text-xs"
-              disabled={busy}
-              onClick={() => configInput.current?.click()}
-            >
-              {config === null ? "Load…" : "Change…"}
-            </Button>
-            {config !== null ? (
-              <>
-                <span className="truncate text-[11px] text-muted-foreground" title={configName}>
-                  {configName}
-                </span>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  className="ml-auto shrink-0"
-                  onClick={clearConfig}
-                  title="Clear the configuration"
-                  aria-label="Clear the configuration"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </Button>
-              </>
-            ) : null}
-            <input
-              ref={configInput}
-              type="file"
-              accept="application/json,.json"
-              className="hidden"
-              onChange={(event) => {
-                const file = event.target.files?.[0];
-                event.target.value = "";
-                if (file !== undefined) readConfig(file);
-              }}
-            />
-          </div>
-          {configFailure !== "" ? (
-            <p className="text-[11px] text-destructive">{configFailure}</p>
-          ) : null}
-        </div>
-
-        {busy ? (
-          <p className="text-xs text-amber-600">
-            {/* The label already says what is running, so this adds only what to do about it. */}
-            {busyLabel} — wait for it to finish.
-          </p>
-        ) : null}
-
-        <DialogFooter>
-          <Button variant="outline" onClick={onClose}>
-            Cancel
-          </Button>
-          <Button onClick={submit} disabled={!canSubmit}>
-            {editing ? "Save" : "Create"}
-          </Button>
-        </DialogFooter>
+        <RoomForm
+          room={edited}
+          busy={busy}
+          busyLabel={busyLabel}
+          profiles={profiles}
+          defaultProfile={defaultProfile}
+          onSubmit={onSubmit}
+          onCancel={onClose}
+        />
       </DialogContent>
     </Dialog>
   );
@@ -352,6 +400,53 @@ export function ConfirmCloseDialog({
           <AlertDialogCancel>Cancel</AlertDialogCancel>
           <AlertDialogAction variant="destructive" disabled={!canConfirm} onClick={onConfirm}>
             {one ? "Delete" : `Delete ${rooms.length}`}
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+}
+
+export interface ConfirmClearSessionDialogProps {
+  /** The room whose stored session would be forgotten. */
+  room: string;
+  busy: boolean;
+  busyLabel: string;
+  onConfirm: () => void;
+  onClose: () => void;
+}
+
+/** Confirms forgetting a room's stored session, so the next time it is entered it starts empty. */
+export function ConfirmClearSessionDialog({
+  room,
+  busy,
+  busyLabel,
+  onConfirm,
+  onClose,
+}: ConfirmClearSessionDialogProps) {
+  return (
+    <AlertDialog
+      open
+      onOpenChange={(next) => {
+        if (!next) onClose();
+      }}
+    >
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>Clear this room&apos;s sessions</AlertDialogTitle>
+          <AlertDialogDescription>
+            Forget the sessions <span className="font-medium text-foreground">{room}</span> would
+            restore from - the file it opened and the steps under it - so entering it starts empty.
+            The room itself is not touched.
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        {busy ? (
+          <p className="text-xs text-amber-600">{busyLabel} — wait for it to finish.</p>
+        ) : null}
+        <AlertDialogFooter>
+          <AlertDialogCancel>Cancel</AlertDialogCancel>
+          <AlertDialogAction variant="destructive" disabled={busy} onClick={onConfirm}>
+            Clear sessions
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
@@ -593,14 +688,27 @@ export interface UpdateRoomDialogProps {
    * Read when the dialog opens; a failure leaves it empty and the tags are still offered.
    */
   getVersions: () => Promise<NdmspcRoomVersion[]>;
+  /** Whether this room follows the deployment's image today; the lock is what a room starts at. */
+  follows?: boolean;
+  /**
+   * Whether somebody is in the room right now (its row reads `active`, or this view just entered it).
+   *
+   * Known here, the warning and the "replace anyway" belong **before** the roll rather than after a
+   * refusal: the room would otherwise refuse, the prompt would appear, and the dialog would be asking a
+   * question whose answer it could have had from the row - which is what made it flash in and out. A
+   * refusal is still handled, for the room that woke between the row being read and the button pressed.
+   */
+  inUse?: boolean;
   /**
    * Rolls the room onto the chosen target (`tag` or `image`); `force` overrides the router's in-use
-   * refusal. The result's `code` is how the dialog knows a refusal it may override (`in_use`) from a
-   * failure it cannot.
+   * refusal, and `follow` is the choice made about the room's image in this dialog - whether it is
+   * rolled onto the deployment again the next time it is entered. The result's `code` is how the dialog
+   * knows a refusal it may override (`in_use`) from a failure it cannot.
    */
   onUpgrade: (
     target: { tag?: string; image?: string },
     force: boolean,
+    follow: boolean,
   ) => Promise<{ ok: boolean; code: string; error: string }>;
   onClose: () => void;
 }
@@ -623,11 +731,15 @@ export function UpdateRoomDialog({
   busy,
   versionRows = VERSION_ROWS,
   busyLabel,
+  follows = false,
+  inUse = false,
   getVersions,
   onUpgrade,
   onClose,
 }: UpdateRoomDialogProps) {
   const [versions, setVersions] = useState<NdmspcRoomVersion[] | null>(null);
+  /** Whether this room should follow the deployment from here on; the lock is what a room starts at. */
+  const [follow, setFollow] = useState(follows);
 
   useEffect(() => {
     let live = true;
@@ -690,7 +802,7 @@ export function UpdateRoomDialog({
     const picked = target.startsWith("image:")
       ? { image: target.slice("image:".length) }
       : { tag: target.slice("tag:".length) };
-    void onUpgrade(picked, force).then((result) => {
+    void onUpgrade(picked, force, follow).then((result) => {
       // An accepted roll is the dialog's job done: the room reads as preparing in the list, which is
       // where its progress belongs. A refusal stays here, where acting on it is.
       if (result.ok) onClose();
@@ -714,6 +826,26 @@ export function UpdateRoomDialog({
             alone.
           </DialogDescription>
         </DialogHeader>
+
+        {/* The room's own choice about its image: locked (the default) it stays on whatever it is rolled
+            onto, and following means it is rolled onto the deployment again the next time it is entered
+            from idle. The two are asked here because this is where a revision is chosen - and a room
+            locked here is never rolled on entry, whichever way the deployment moves. */}
+        <label className="flex items-start gap-2 text-xs text-muted-foreground">
+          <input
+            type="checkbox"
+            className="mt-0.5 h-3.5 w-3.5 accent-primary"
+            checked={!follow}
+            onChange={(event) => setFollow(!event.target.checked)}
+            aria-label="Keep this room on this revision"
+          />
+          <span>
+            Keep this room on this revision
+            <span className="block text-[11px]">
+              Unticked, entering the room from idle rolls it onto the deployment's image first.
+            </span>
+          </span>
+        </label>
 
         <div className="flex flex-col gap-1.5">
           <Label htmlFor="ndmspc-room-version">Image</Label>
@@ -772,6 +904,13 @@ export function UpdateRoomDialog({
             Somebody is in this room. Rolling it replaces its revision under them, so an open
             websocket is dropped. Replace its revision anyway?
           </p>
+        ) : inUse ? (
+          // Said before the roll rather than after a refusal (see `inUse`): the answer is the button
+          // below, and asking it first is what keeps the prompt from appearing, vanishing and returning.
+          <p className="rounded border border-amber-500/40 bg-amber-500/5 px-2 py-1.5 text-xs text-amber-700">
+            Somebody is in this room. Rolling it replaces its revision under them, so an open
+            websocket is dropped — press Replace anyway to go ahead.
+          </p>
         ) : outcome !== null && !outcome.ok ? (
           <p className="rounded border border-destructive/40 bg-destructive/5 px-2 py-1.5 text-xs text-destructive">
             {outcome.error !== "" ? outcome.error : "The router refused the update."}
@@ -790,8 +929,8 @@ export function UpdateRoomDialog({
           <Button variant="outline" onClick={onClose}>
             Cancel
           </Button>
-          {refusedInUse ? (
-            <Button variant="destructive" disabled={busy} onClick={() => submit(true)}>
+          {refusedInUse || inUse ? (
+            <Button variant="destructive" disabled={!canSubmit} onClick={() => submit(true)}>
               Replace anyway
             </Button>
           ) : (

@@ -11,6 +11,7 @@ import { ChevronDown, ChevronRight, Loader2, Play, RefreshCw, Wrench } from "luc
 import { useState } from "react";
 
 import type { NdmspcToolsApi } from "../../react";
+import { roomJustUpdatedTo } from "../../rooms/justUpdated";
 import { defaultArguments, formatToolResult, groupTools, messageOf, toolTree } from "../../tools";
 import type {
   NdmspcToolEntry,
@@ -71,6 +72,9 @@ export default function ToolsPane({
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
 
   const ready = api.status === "ready";
+  // The version the room was just rolled onto on its way in, when there was one: the wait below is the
+  // first thing a viewer sees after an update they did not ask for line by line, so it names it.
+  const justUpdated = roomJustUpdatedTo();
   const grouped = view === "group" ? orderGroups(groupTools(api.tools), groups) : [];
   const activeGroup =
     grouped.length === 0
@@ -207,7 +211,9 @@ export default function ToolsPane({
                     Room · opening…
                   </p>
                   <p className="mt-1 text-[10px]">
-                    This room is starting — this can take a moment.
+                    {justUpdated === ""
+                      ? "This room is starting — this can take a moment."
+                      : `This room was rolled onto ${justUpdated} and is starting — this can take a moment.`}
                   </p>
                 </>
               ) : (

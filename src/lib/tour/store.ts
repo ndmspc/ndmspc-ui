@@ -45,6 +45,7 @@ export const EMPTY_TOUR_CONTEXT: NdmspcTourContext = Object.freeze({
   combinations: null,
   session: "",
   sessionGroups: [],
+  readOnly: false,
 });
 
 type Listener = () => void;

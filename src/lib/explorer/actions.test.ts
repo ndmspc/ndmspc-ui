@@ -29,6 +29,30 @@ describe("folding the live workspace into a tool's schema", () => {
     });
   });
 
+  it("keeps the tool's declared default over the live one", () => {
+    // The tool starts a fresh form on its own file; the live schema's default is whatever was opened
+    // last, and it must not win a field the tool gave a default to.
+    const declared = {
+      properties: { file: { type: "string", default: "https://root.cern/js/files/hsimple.root" } },
+    };
+    const live = {
+      properties: { file: { type: "string", default: "https://root.cern/js/files/graph.root" } },
+    };
+
+    expect(withLiveDefaults(declared, live)?.properties).toEqual({
+      file: { type: "string", default: "https://root.cern/js/files/hsimple.root" },
+    });
+  });
+
+  it("takes the live default when the tool declares none", () => {
+    const declared = { properties: { file: { type: "string" } } };
+    const live = { properties: { file: { type: "string", default: "graph.root" } } };
+
+    expect(withLiveDefaults(declared, live)?.properties).toEqual({
+      file: { type: "string", default: "graph.root" },
+    });
+  });
+
   it("carries `items` for a multi-select, and leaves the declaration's own words alone", () => {
     const declared = {
       properties: {

@@ -27,22 +27,28 @@ import {
   ChevronUp,
   Eye,
   Info,
+  ArrowUpCircle,
   Loader2,
   PenLine,
-  Plug,
   RefreshCw,
-  ScrollText,
   Server,
-  Unplug,
   Copy,
   Database,
   Download,
   Trash2,
   Upload,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
-import { bindCombinationState } from "../../explorer/state";
+import { toolNameOf } from "../../explorer/actions";
+import {
+  bindCombinationState,
+  dropStaleSessions,
+  getCombinationState,
+  saveCombinationState,
+  subscribeCombinationState,
+} from "../../explorer/state";
+import { getAutoSave } from "../../explorer/autosave";
 import { controlToolName, groupTools, messageOf } from "../../tools";
 import { clearTourContext, countDraw, openHelp, setTourContext, startToolTour } from "../../tour";
 import { useNdmspcRoom } from "../../react/useNdmspcRoom";
@@ -51,8 +57,10 @@ import { roomIdOf, roomRouterBaseOf } from "../../room";
 import type { NdmspcMessageHandler, NdmspcRoomFile, NdmspcWsPhase } from "../../room";
 import type { NdmspcRoomAccess, NdmspcRoomAccessLevel } from "../../rooms/types";
 import { roomUrlWithToken } from "../../rooms/url";
+import { NdmspcRoomClient } from "../../rooms/NdmspcRoomClient";
 import type { NdmspcToolsView } from "../../tools";
 import { cn } from "../../utils";
+import { rememberedSignIn } from "../NdmspcLogin/remember";
 import { formatAge, formatClock } from "../NdmspcRooms/format";
 import NdmspcRoomPane from "../NdmspcTools/NdmspcRoomPane";
 import { Button } from "../ui/button";
@@ -67,7 +75,9 @@ import {
 } from "../ui/dialog";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
 import RoomInfoPanel from "./RoomInfoPanel";
+import RoomMenu from "./RoomMenu";
 import RoomMessageLog from "./RoomMessageLog";
+import RoomSettingsDialog from "./RoomSettingsDialog";
 import RoomStatusPanel from "./RoomStatusPanel";
 
 /** Default `/api` endpoint, matching `ndmspc-server`'s own default port. */
@@ -118,6 +128,12 @@ export interface NdmspcRoomProps {
    * only offer to connect somewhere else.
    */
   showUrl?: boolean;
+  /**
+   * The image the room runs, whole, when whoever entered it knew (see `NdmspcRoomEntry.image`). The info
+   * panel names the version from it — what the room reports about itself is the ndmspc build, not the
+   * image it was rolled onto — and shows the whole reference on hover.
+   */
+  image?: string;
   /**
    * Returns to wherever the room was entered from (e.g. the room list). When
    * given, a "Back" button is shown in the toolbar.
@@ -267,6 +283,7 @@ export default function NdmspcRoom({
   access,
   showUrl = true,
   onExit,
+  image,
   title = "Room",
   timeoutMs,
   className,
@@ -274,11 +291,28 @@ export default function NdmspcRoom({
   const auth = useOptionalNdmspcAuth();
   const bearerToken = auth?.token ?? null;
   const authHeaders = getAuthHeaders ?? auth?.getAuthHeaders;
-  const onSignIn = auth !== null ? () => void auth.login() : undefined;
+  /**
+   * Sign in again, with the provider last used when it is still configured.
+   *
+   * A token that expires while working is the common case, and the viewer's only answer to it is to sign
+   * in — so this goes straight to that rather than asking which provider a second time (the sign-in card
+   * remembers the choice; see `NdmspcLogin/remember`).
+   */
+  const signInAgain = (): void => {
+    if (auth === null || auth.options.length === 0) return;
+    const remembered = rememberedSignIn();
+    void auth.login(remembered !== "" && auth.hasProvider(remembered) ? remembered : undefined);
+  };
+  const onSignIn = auth !== null && auth.options.length > 0 ? signInAgain : undefined;
   const [draftUrl, setDraftUrl] = useState(apiUrl);
   const [activeUrl, setActiveUrl] = useState(apiUrl);
   /** Which floating window is open; they share one overlay and never stack. */
   const [panel, setPanel] = useState<"none" | "info" | "status" | "logs">("none");
+  /** Set once the room was changed from its own info panel: the cluster is rolling it, and the page
+   *  the user is on is the one it was serving before. */
+  const [roomUpdated, setRoomUpdated] = useState(false);
+  /** Whether the room's own settings are showing: what it is, and what this view talks to. */
+  const [settingsOpen, setSettingsOpen] = useState(false);
   /**
    * Whether the socket should be open: the initial `autoConnect`, plus every time
    * the user asks for one. A URL applied while connected carries the wish into
@@ -304,7 +338,6 @@ export default function NdmspcRoom({
    * a room nobody can ask the router about.
    */
   const roomId = room !== undefined && room !== "" ? room : roomIdOf(activeUrl);
-
   /**
    * The tool group the room is looking at: one per room, shared by the tools panel and the Explorer,
    * so switching bodies keeps the same pipeline in front of you. Remembered under the room's own key,
@@ -407,6 +440,8 @@ export default function NdmspcRoom({
       combinations: tourCombinations,
       session: tourSession,
       sessionGroups: tourSessionGroups === "" ? [] : tourSessionGroups.split(","),
+      // A tour runs things, and a read-only link may not: no tour is offered in one (see the panel).
+      readOnly,
     });
   }, [
     tourConnected,
@@ -417,20 +452,145 @@ export default function NdmspcRoom({
     tourCombinations,
     tourSession,
     tourSessionGroups,
+    readOnly,
   ]);
   useEffect(() => () => clearTourContext(), []);
 
   // Bind the Analysis working state to this room: the first time a room is seen its saved state is loaded,
   // and a change of room resets it to that room's own — so one room's picks and drafts are never read under
-  // another, and a focus a tour left is dropped with it.
+  // another, and a focus a tour left is dropped with it. A read-only link binds **following only**: it takes
+  // no branch of its own, so its pane tracks the room's active step instead of a pick that stopped moving.
   useEffect(() => {
-    bindCombinationState(roomId);
-  }, [roomId]);
+    bindCombinationState(roomId, readOnly);
+  }, [roomId, readOnly]);
+
+  // Whether the deployment has a newer image than this room runs, and whether the room will move to it by
+  // itself: read from the router while the room is open, because the room cannot say it - what it reports
+  // about itself is its build, not the image it was rolled onto. An icon in the toolbar says so, jumping
+  // to be noticed: `follow` is the room's own answer (see `room/list`'s `autoUpdate`), so a locked room
+  // says "an update is waiting and it is yours to make" rather than "this will move on its own".
+  const [update, setUpdate] = useState<{
+    follow: boolean;
+    /** The image the deployment is on, whole: what the dialog names as the version this room would move to. */
+    to?: string;
+    busy?: boolean;
+    error?: string;
+  } | null>(null);
+  /**
+   * Whether the update's confirmation is showing, asked for by pressing the toolbar mark.
+   *
+   * The room does not raise it by itself: "a newer version is available" is the **rooms view's** question to
+   * ask at its Enter button, where the choice is made by somebody who can still decide not to go in (see
+   * `NdmspcRooms`). Inside the room the mark is a nudge, and this is the confirmation of pressing it.
+   */
+  const [updateAsked, setUpdateAsked] = useState(false);
+  useEffect(() => {
+    const id = roomIdOf(activeUrl);
+    const base = roomRouterBaseOf(activeUrl);
+    if (id === "" || base === "") return;
+    let cancelled = false;
+    const client = new NdmspcRoomClient({
+      baseUrl: base,
+      ...(authHeaders === undefined ? {} : { getAuthHeaders: authHeaders }),
+    });
+    void client
+      .list()
+      .then((answer) => {
+        if (cancelled) return;
+        const room = answer.rooms.find((one) => one.room === id);
+        const runs = room?.image;
+        const target = answer.currentImage;
+        // Behind means the images differ, whole - the same comparison the entry path makes, since a tag can
+        // be moved onto another image. Only a room that was not read at all is left unmarked.
+        const behind =
+          runs !== undefined &&
+          runs !== "" &&
+          target !== undefined &&
+          target !== "" &&
+          runs !== target;
+        setUpdate(behind ? { follow: room?.autoUpdate === true, to: target } : null);
+      })
+      .catch(() => {
+        // A router that cannot be read says nothing about an update, which is where the icon stays.
+        if (!cancelled) setUpdate(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeUrl, authHeaders]);
+
+  /**
+   * Roll this room onto the deployment's image, asked for from the toolbar's update mark.
+   *
+   * `force`, because the person pressing it is in the room: the whole point of the mark is that they want
+   * this revision replaced under them. `wait`, so the reload that follows lands on the new revision rather
+   * than on the old one Knative is still serving - without it the page would come back on the version it
+   * was already showing and the update would look like it had done nothing.
+   */
+  const updateRoom = (): void => {
+    // A read-only link may not roll the room, whatever asks it to: the mark is not offered on one, and this
+    // is the same refusal one layer in, so no path through this component can reach the router's upgrade.
+    // The boundary itself is the router's (see the note on `room/upgrade`): this only keeps an honest
+    // client from asking for what it is not entitled to.
+    if (readOnly) return;
+    const id = roomIdOf(activeUrl);
+    const base = roomRouterBaseOf(activeUrl);
+    if (id === "" || base === "") return;
+    // The rest of the reading is kept: setting `busy` must not drop the image the dialog is naming, or the
+    // line a viewer is watching would turn into "a newer image" the moment the roll starts.
+    setUpdate((current) => (current === null ? null : { ...current, busy: true }));
+    const client = new NdmspcRoomClient({
+      baseUrl: base,
+      ...(authHeaders === undefined ? {} : { getAuthHeaders: authHeaders }),
+    });
+    void client
+      .upgrade(id, { force: true, wait: true, token: linkTokenOf(activeUrl) })
+      .then(() => {
+        // The room is serving the new revision now, so this page is the old one: reload to it. The wait is
+        // what makes that safe to do at once.
+        window.location.reload();
+      })
+      .catch((reason: unknown) => {
+        const message = reason instanceof Error ? reason.message : "the router refused it";
+        setUpdate((current) =>
+          current === null ? null : { ...current, busy: false, error: message },
+        );
+      });
+  };
 
   // A live connection, or one being established: the toolbar shows `Disconnect`
   // and the URL field is locked, so it can only be changed once disconnected.
   const connectionActive =
     connected || room$.phase === "connecting" || room$.phase === "authenticating";
+
+  // What the room is *doing*: the count of actions it has in flight, which it publishes with every
+  // heartbeat. A viewer who did not start the work — a read-only link above all — otherwise cannot
+  // tell a room that is busy from one that is idle.
+  const busyActions = Number(room$.heartbeat?.["busyActions"] ?? 0);
+
+  /**
+   * The room saying it is being replaced (`ndmspc/reload`): the router tells the revision on its way out
+   * and names the image taking over, or an owner presses **Reload all** and names nothing in particular.
+   * The room passes either to everyone connected, so they move to what it is serving now rather than
+   * sitting on a page whose chunks it may no longer have.
+   *
+   * Acted on once per *value*: a reload that found the same signal again would loop, so it is the change
+   * that counts rather than the content - which is why the manual signal carries a value of its own. A
+   * client that misses it needs nothing: its socket drops when the revision goes, which is the same news,
+   * less politely.
+   */
+  const reloadedOn = room$.heartbeat?.["reload"];
+  // Remembered in a ref rather than state: this is not something the view renders, and setting state from
+  // an effect would mean a second render for a page that is about to be replaced anyway.
+  const reloadedFor = useRef("");
+  useEffect(() => {
+    if (typeof reloadedOn !== "string" || reloadedOn === "" || reloadedOn === reloadedFor.current)
+      return;
+    reloadedFor.current = reloadedOn;
+    // The page is served no-cache and its assets are content-hashed, so a reload is what picks the new
+    // revision up (the same reason the app's own "a newer version was deployed" notice offers one).
+    window.location.reload();
+  }, [reloadedOn]);
 
   const applyUrl = () => {
     const next = draftUrl.trim();
@@ -637,6 +797,51 @@ export default function NdmspcRoom({
       .catch((error: unknown) => setFilesError(messageOf(error)));
   };
 
+  /** The session awaiting a clear confirmation: the id whose open file and steps would be removed. */
+  const [pendingClearSession, setPendingClearSession] = useState<string | null>(null);
+
+  /**
+   * Clears a session: the same delete the Explorer's session row offers - a DELETE on the session's
+   * own root step, which takes the whole branch under it. The root is found in the room's combination
+   * tree, whose node carries the action the request is routed to.
+   */
+  const clearSession = (id: string) => {
+    setPendingClearSession(null);
+    const root = room$.combinations?.roots.find((one) => one.id === id);
+    if (root === undefined) return;
+    void room$.invoke(toolNameOf(root.action), { method: "DELETE", path: [id] }).catch(() => {});
+  };
+
+  // The room's browser-saved working state. It is written to the browser only by the Save button (and
+  // by the dialog below), so leaving with unsaved changes would drop them silently; Back asks first.
+  const combination = useSyncExternalStore(
+    subscribeCombinationState,
+    getCombinationState,
+    getCombinationState,
+  );
+  const [pendingExit, setPendingExit] = useState(false);
+
+  /** Leaves the room, first dropping saved state for sessions the room no longer has. */
+  const leaveRoom = () => {
+    dropStaleSessions(room$.sessions.map((one) => one.id));
+    onExit?.();
+  };
+
+  /** Writes the working state to this browser, then leaves. */
+  const saveAndLeave = () => {
+    dropStaleSessions(room$.sessions.map((one) => one.id));
+    saveCombinationState();
+    onExit?.();
+  };
+
+  /** Back: with auto-save on the work is written as it changes, so it just leaves (flushing anything
+   *  not yet settled); off, unsaved work is the dialog's business. */
+  const back = () => {
+    if (getAutoSave()) saveAndLeave();
+    else if (combination.dirty) setPendingExit(true);
+    else leaveRoom();
+  };
+
   return (
     <TooltipProvider delay={300}>
       <div
@@ -653,7 +858,7 @@ export default function NdmspcRoom({
               type="button"
               variant="outline"
               size="sm"
-              onClick={onExit}
+              onClick={back}
               title="Back to the room list"
             >
               <ArrowLeft className="h-3.5 w-3.5" />
@@ -699,135 +904,213 @@ export default function NdmspcRoom({
                 getAuthHeaders={authHeaders}
                 owner={owner}
                 email={ownerEmail}
+                {...(access === undefined ? {} : { access })}
+                {...(token === undefined ? {} : { token })}
                 onClose={() => setPanel("none")}
               />
             ) : null}
           </div>
+          {/* The room's own menu: connecting, the access level, the message log, and the room's settings
+                (what it is, and what this view talks to). It sits by the room's name - the one place that
+                says which room this is - rather than at the row's end, where it read as one more control. */}
+          <RoomMenu
+            title={title}
+            // The switch is offered only to a link that was **entered** at read-write. A link opened
+            // read-only never gets it, whatever tokens the router would hand out: the level a link was
+            // given is the level it keeps, and offering the other one would be handing out an escalation
+            // from the very link that was shared to avoid one.
+            {...(access === undefined || accessLevel === "ro"
+              ? {}
+              : { level, onLevelChange: switchLevel })}
+            connectionActive={connectionActive}
+            onConnect={applyUrl}
+            onDisconnect={disconnect}
+            onLogs={() => setPanel((open) => (open === "logs" ? "none" : "logs"))}
+            logsOpen={panel === "logs"}
+            onSettings={() => setSettingsOpen(true)}
+          />
+
+          {/* The level always read, wherever it is changed: the menu offers the choice, the bar says
+                which of them this view is on. */}
           {access !== undefined || accessLevel !== undefined ? (
-            <LevelControl level={level} onChange={access === undefined ? undefined : switchLevel} />
+            <LevelControl level={level} />
           ) : null}
+          {/* Storage stays in the row — it is what the room holds, used while working. Connecting,
+              the message log and the access level are the menu's, at the row's end. */}
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={!connected || readOnly}
+            onClick={openFiles}
+            title={
+              readOnly
+                ? "Storage — a read-only link may not change what the room holds"
+                : "Storage (until the room scales to zero)"
+            }
+          >
+            <Database className="h-3.5 w-3.5" />
+            Storage
+          </Button>
+          {/* Ask everyone to reload — the owner's own button, for when a viewer is stuck on an older page:
+              the room broadcasts what it is told, so every client (this one included) reloads onto whatever
+              the room is serving now. It carries no image, because it is not about a new revision: it says
+              "reload where you are", which is what fixes a page whose chunks the room no longer has. Only an
+              owner has it - a guest may look, not command. */}
+          {readOnly || !connected ? null : (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                // A value that differs on every press: the clients reload when the signal *changes*, so a
+                // second press has to look different from the first one they have already seen.
+                void room$
+                  .invoke("ndmspc/reload", { method: "POST", image: `manual-${Date.now()}` })
+                  .catch(() => {});
+              }}
+              title="Ask every viewer of this room — this one included — to reload the page"
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+              Reload all
+            </Button>
+          )}
+          {/* A newer image than this room runs, when the router reports one: beside Storage, where the room's
+              own facts live, rather than in the tools toolbar where it was a control among controls. It jumps
+              to be noticed, and pressing it asks before rolling (see the dialog below). */}
+          {update === null || readOnly ? null : (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={update.busy === true}
+              onClick={() => setUpdateAsked(true)}
+              className="text-amber-600"
+              title={
+                update.error !== undefined && update.error !== ""
+                  ? `Could not update the room: ${update.error}`
+                  : "A newer version is available — press to roll this room onto it"
+              }
+            >
+              {update.busy === true ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <ArrowUpCircle className="h-3.5 w-3.5 animate-bounce" />
+              )}
+              Update
+            </Button>
+          )}
+          {/* What went wrong, where it happened. */}
+          {uploadError !== "" ? (
+            <span className="min-w-0 truncate text-[11px] text-destructive" title={uploadError}>
+              {uploadError}
+            </span>
+          ) : null}
+          {room$.error !== null ? (
+            <span
+              className="min-w-0 truncate text-[11px] text-destructive"
+              title={room$.error.message}
+            >
+              {room$.error.message}
+              {room$.error.code !== "" ? ` (${room$.error.code})` : ""}
+            </span>
+          ) : null}
+
           {/* The connection state sits on the right and is the info panel's opener; the
               details it used to spell out (endpoint, user, clients, heartbeat) are in the
               panel itself. Sync sits beside it: this client's own follow-the-room switch. */}
           <div className="ml-auto flex items-center gap-2">
             <label
               className="flex items-center gap-1.5 text-[10px] tracking-wide text-muted-foreground uppercase"
-              title={
-                sync
-                  ? "Following the room's live updates — uncheck to freeze this view"
-                  : "Frozen — check to sync to the room's latest updates"
-              }
+              title="Following the room's live updates. Fixed for now: the freeze this switch offered is not
+                the behaviour it should have, so it is shown checked and cannot be changed until it is."
             >
               <input
                 type="checkbox"
                 className="h-3.5 w-3.5 accent-primary"
                 checked={sync}
+                // Fixed for now (see the title): the switch is a statement rather than a choice, so it is
+                // disabled rather than offering a freeze whose behaviour is not the one wanted.
+                disabled
                 onChange={(event) => changeSync(event.target.checked)}
               />
               Sync
             </label>
+            {/* What the room is doing, whoever started it: a run in flight is worth seeing, and on a
+                read-only link it is the only way to tell it apart from an idle room. */}
+            {busyActions > 0 ? (
+              <span
+                className="inline-flex items-center gap-1 rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[11px] text-amber-600"
+                title="The room is working on something — what a tool draws lands in the pads as it finishes."
+              >
+                <Loader2 className="h-3 w-3 animate-spin" />
+                working
+              </span>
+            ) : null}
             <StatusChip
               phase={room$.phase}
               clients={room$.clients}
               reconnecting={room$.reconnecting}
-              onClick={() => setPanel((open) => (open === "info" ? "none" : "info"))}
+              // A room that cannot get past authentication has one way out, and the chip already says
+              // what it is (`sign-in required`): it goes straight there rather than opening a panel whose
+              // only useful button is the same thing. Any other phase opens the panel, as before.
+              onClick={
+                room$.phase === "auth_error" && onSignIn !== undefined
+                  ? onSignIn
+                  : () => setPanel((open) => (open === "info" ? "none" : "info"))
+              }
+              {...(room$.phase === "auth_error" && onSignIn !== undefined
+                ? { title: "Sign in again" }
+                : {})}
             />
           </div>
         </header>
 
-        <div className="flex items-center gap-2 border-b border-border px-3 py-2">
-          {showUrl ? (
-            <Input
-              value={draftUrl}
-              disabled={connectionActive}
-              onChange={(event) => setDraftUrl(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Enter") applyUrl();
-              }}
-              placeholder={NDMSPC_ROOM_DEFAULT_API_URL}
-              aria-label="Room API URL"
-              className="max-w-md"
-            />
-          ) : null}
-          {connectionActive ? (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={disconnect}
-              title="Disconnect"
-              data-tour="room-connect"
-            >
-              <Unplug className="h-3.5 w-3.5" />
-              Disconnect
-            </Button>
-          ) : (
-            <Button
-              type="button"
-              size="sm"
-              onClick={applyUrl}
-              title="Connect"
-              data-tour="room-connect"
-            >
-              <Plug className="h-3.5 w-3.5" />
-              Connect
-            </Button>
-          )}
-          {/* What the room holds: a table of files to copy a path from, and to upload into. */}
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={!connected}
-            onClick={openFiles}
-            title="Storage (until the room scales to zero)"
+        {/* The room was changed from its own info panel: what it runs at is new, so the cluster is
+            replacing its revision — this page is the one it served before, and its socket goes with
+            it. A reload is what reconnects to the room that exists now. */}
+        {roomUpdated ? (
+          <div
+            role="status"
+            className="flex flex-wrap items-center gap-2 border-b border-border bg-primary/10 px-3 py-1.5 text-[11px] text-foreground"
           >
-            <Database className="h-3.5 w-3.5" />
-            Storage
-          </Button>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => setPanel((open) => (open === "logs" ? "none" : "logs"))}
-            title="Show the websocket messages"
-            aria-pressed={panel === "logs"}
-          >
-            <ScrollText className="h-3.5 w-3.5" />
-            Logs
-          </Button>
-          {/* A read-only link has no list to refresh, so the button is not offered. */}
-          {readOnly ? null : (
-            <Button
+            <span>
+              The room was updated — it is preparing, and this page is the one it served before.
+            </span>
+            <button
               type="button"
-              variant="outline"
-              size="sm"
-              disabled={!connected || room$.toolsLoading}
-              onClick={() => void room$.refreshTools()}
-              title="Refresh the tool list"
+              onClick={() => window.location.reload()}
+              className="ml-auto flex items-center gap-1 rounded-full bg-primary px-2.5 py-0.5 font-medium text-primary-foreground transition-colors hover:bg-primary/90"
             >
-              {room$.toolsLoading ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <RefreshCw className="h-3.5 w-3.5" />
-              )}
-              Tools
-            </Button>
-          )}
-          {uploadError !== "" ? (
-            <span className="truncate text-[11px] text-destructive" title={uploadError}>
-              {uploadError}
-            </span>
-          ) : null}
-          {/* The bodies share one toolbar and one surface: a toggle swaps what fills it, so the
-              analysis gets the space the tools would have used. */}
-          {room$.error !== null ? (
-            <span className="truncate text-[11px] text-destructive" title={room$.error.message}>
-              {room$.error.message}
-              {room$.error.code !== "" ? ` (${room$.error.code})` : ""}
-            </span>
-          ) : null}
-        </div>
+              <RefreshCw className="h-3 w-3" />
+              Reload
+            </button>
+          </div>
+        ) : null}
+
+        {/* The room's own settings: what the room is (its size, a config to put into it — the same
+            form the rooms view's Edit opens), and what this view talks to (the URL, the tool list).
+            Gathered here so the bar above keeps only what is used while working. */}
+        <RoomSettingsDialog
+          open={settingsOpen}
+          onOpenChange={setSettingsOpen}
+          routerBase={routerBase}
+          roomId={roomId}
+          getAuthHeaders={authHeaders}
+          owner={owner}
+          email={ownerEmail}
+          onUpdated={() => setRoomUpdated(true)}
+          showUrl={showUrl}
+          apiUrl={draftUrl}
+          onApiUrlChange={setDraftUrl}
+          placeholder={NDMSPC_ROOM_DEFAULT_API_URL}
+          connectionActive={connectionActive}
+          connected={connected}
+          onConnect={applyUrl}
+          onDisconnect={disconnect}
+          onRefreshTools={() => void room$.refreshTools()}
+          toolsLoading={room$.toolsLoading}
+        />
 
         {/* Stored correctly: where it landed, and that it does not outlive the pod. */}
         {uploadResult !== null ? (
@@ -1099,6 +1382,65 @@ export default function NdmspcRoom({
           </Dialog>
         ) : null}
 
+        {/* Clear one session: confirm, since the file it opened and every step under it go, and it
+            cannot be undone. */}
+        {pendingClearSession !== null ? (
+          <Dialog
+            open
+            onOpenChange={(next) => {
+              if (!next) setPendingClearSession(null);
+            }}
+          >
+            <DialogContent>
+              <DialogHeader>
+                <DialogTitle>Clear session</DialogTitle>
+                <DialogDescription>
+                  Remove the session{" "}
+                  <span className="font-medium text-foreground">{pendingClearSession}</span> — its
+                  open file and every step under it — from the room? This cannot be undone.
+                </DialogDescription>
+              </DialogHeader>
+              <DialogFooter>
+                <Button variant="outline" onClick={() => setPendingClearSession(null)}>
+                  Cancel
+                </Button>
+                <Button onClick={() => clearSession(pendingClearSession)}>Clear session</Button>
+              </DialogFooter>
+            </DialogContent>
+          </Dialog>
+        ) : null}
+
+        {/* Leaving with unsaved session changes: they live only in this tab's memory until saved, so
+            Back asks before dropping them. Either way the sessions the room no longer has are dropped
+            from what is stored for it. */}
+        {pendingExit ? (
+          <Dialog
+            open
+            onOpenChange={(next) => {
+              if (!next) setPendingExit(false);
+            }}
+          >
+            <DialogContent>
+              <DialogHeader>
+                <DialogTitle>Unsaved session changes</DialogTitle>
+                <DialogDescription>
+                  Your changes to this room&apos;s sessions are not saved in this browser yet. Save
+                  them before leaving, or leave and lose them.
+                </DialogDescription>
+              </DialogHeader>
+              <DialogFooter>
+                <Button variant="outline" onClick={() => setPendingExit(false)}>
+                  Cancel
+                </Button>
+                <Button variant="outline" onClick={leaveRoom}>
+                  Discard and leave
+                </Button>
+                <Button onClick={saveAndLeave}>Save and leave</Button>
+              </DialogFooter>
+            </DialogContent>
+          </Dialog>
+        ) : null}
+
         {/* A name the room already holds: keep the name and replace the file, or upload under another. */}
         {pendingUpload !== null ? (
           <Dialog
@@ -1181,6 +1523,7 @@ export default function NdmspcRoom({
           readOnly={readOnly}
           onToolTour={startToolTour}
           onHelp={openHelp}
+          {...(readOnly ? {} : { onClearSession: (id: string) => setPendingClearSession(id) })}
           {...(group === "" ? {} : { group })}
           onGroupChange={changeGroup}
           onSessionChange={changeSession}
@@ -1205,6 +1548,77 @@ export default function NdmspcRoom({
           />
         ) : null}
 
+        {/* The update, asked before anything else is done in the room: a roll replaces this revision under
+            whoever is in it, so the decision belongs here - with the door held shut until it is made - rather
+            than in a corner of the toolbar to be noticed later. It is a dialog and not a banner because a
+            banner is something to work past, and what it warns about is the work itself. */}
+        <Dialog
+          // Only ever asked for from the toolbar mark: "there is a newer version" is the rooms view's question
+          // to ask, at its Enter button, before anybody is inside the room (see `NdmspcRooms`). Inside, the
+          // mark is a nudge whose press is confirmed here.
+          open={!readOnly && updateAsked && update !== null}
+          onOpenChange={(next) => {
+            if (!next) setUpdateAsked(false);
+          }}
+        >
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>A newer version of this room is available</DialogTitle>
+              <DialogDescription>
+                {/* Two labelled tags, and no more: the references are long enough to wrap and to say nothing
+                    a reader is comparing anyway (both halves of a reference are the same), so the row shows
+                    what differs - the tag - with the whole reference one hover away. */}
+                <span className="block">
+                  <span className="inline-block w-16 text-muted-foreground">current</span>
+                  <span className="font-mono text-[11px] text-foreground" title={image}>
+                    {image === undefined || image === "" ? "unknown" : imageTagOf(image)}
+                  </span>
+                </span>
+                <span className="mt-1 block">
+                  <span className="inline-block w-16 text-muted-foreground">new</span>
+                  <span className="font-mono text-[11px] text-foreground" title={update?.to}>
+                    {update?.to === undefined || update.to === ""
+                      ? "a newer image"
+                      : imageTagOf(update.to)}
+                  </span>
+                </span>
+                <span className="mt-2 block">
+                  {update?.busy === true
+                    ? "Updating. Closing this only hides it: the update carries on either way, and the room will be reloaded automatically."
+                    : "Updating rolls this room onto the new version and reloads this page on it. You can roll back in Rooms view → Room info."}
+                </span>
+              </DialogDescription>
+            </DialogHeader>
+            <DialogFooter>
+              {/* While the roll runs, closing is all that is left to do - and it does nothing to the update:
+                  that carries on, and the page reloads when the new revision is serving. A disabled button
+                  would suggest otherwise, so this one says what it does instead. */}
+              {update?.busy === true ? (
+                <Button
+                  variant="outline"
+                  onClick={() => setUpdateAsked(false)}
+                  title="Hide this message — the room is updating, and this page reloads on the new version when it is ready"
+                >
+                  Close
+                </Button>
+              ) : (
+                <Button
+                  variant="outline"
+                  onClick={() => {
+                    setUpdateAsked(false);
+                  }}
+                >
+                  Keep working on this revision
+                </Button>
+              )}
+              <Button disabled={update?.busy === true} onClick={updateRoom}>
+                {update?.busy === true ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+                Update now
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+
         {/* The info floats over the view; the log is a modal dialog with its own backdrop. */}
         {panel === "info" ? (
           <>
@@ -1216,6 +1630,8 @@ export default function NdmspcRoom({
             <RoomInfoPanel
               room={room$}
               apiUrl={activeUrl}
+              {...(authHeaders === undefined ? {} : { getAuthHeaders: authHeaders })}
+              {...(image === undefined ? {} : { image })}
               onSignIn={onSignIn}
               onClose={() => setPanel("none")}
             />
@@ -1229,17 +1645,42 @@ export default function NdmspcRoom({
   );
 }
 
-/** How each level reads: its icon, its short label and what it means. */
+/** The tag half of an image reference (`repo/base:v1.4.0` -> `v1.4.0`): what fits on a line, with the
+ *  whole reference on hover. A reference that names no tag reads as itself. */
+function imageTagOf(image: string): string {
+  const colon = image.lastIndexOf(":");
+  return colon === -1 ? image : image.slice(colon + 1);
+}
+
+/** The room's own access token, as the link this page was opened on carries it (`?token=…`).
+ *
+ *  It is what the room presents to the router, which cannot otherwise tell an owner's link from a guest's:
+ *  the role **is** the token's level there, so a read-only link is refused the room's own management
+ *  actions. A link with no token (a room that enforces nothing, or a page opened with the URL typed)
+ *  presents none, and the router falls back to what it knows about who is asking. */
+function linkTokenOf(url: string): string {
+  const marker = "token=";
+  const at = url.indexOf(marker);
+  if (at === -1) return "";
+  return url.slice(at + marker.length).split("&")[0];
+}
+
+/** How each level reads: its icon, its short label and what it means.
+ *
+ *  Named for who holds the link rather than for what the token is called — **Owner** (read-write) and
+ *  **Guest** (read-only). The roles are not enforced as roles yet (that is a later change: see the
+ *  roles plan), but the words a viewer sees should be the ones the model is heading for, so nobody has to
+ *  learn this twice. */
 const LEVELS: Record<NdmspcRoomAccessLevel, { Icon: typeof Eye; label: string; title: string }> = {
   rw: {
     Icon: PenLine,
-    label: "RW",
-    title: "Read-write session: this link may change the room.",
+    label: "Owner",
+    title: "Owner link: this session may change the room.",
   },
   ro: {
     Icon: Eye,
-    label: "RO",
-    title: "Read-only session: this link may not change the room.",
+    label: "Guest",
+    title: "Guest link: this session may only look at the room.",
   },
 };
 
@@ -1300,12 +1741,15 @@ function StatusChip({
   clients,
   reconnecting,
   onClick,
+  title = "Server info",
 }: {
   phase: NdmspcWsPhase;
   clients: number | null;
   /** Whether a lost connection is being brought back (see `NdmspcWsState.reconnecting`). */
   reconnecting: boolean;
   onClick: () => void;
+  /** What hovering it says; `Server info` by default, and what the click will do when it is not that. */
+  title?: string;
 }) {
   const ready = phase === "ready";
   const busy = phase === "connecting" || phase === "authenticating";
@@ -1326,8 +1770,8 @@ function StatusChip({
     <button
       type="button"
       onClick={onClick}
-      title="Server info"
-      aria-label="Server info"
+      title={title}
+      aria-label={title}
       className={cn(
         "inline-flex items-center gap-1 rounded-md border border-border/40 bg-muted/40 px-2 py-0.5 text-[11px] transition-colors hover:bg-muted/60",
         ready

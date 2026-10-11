@@ -48,7 +48,7 @@ export interface NdmspcRoomsApi extends NdmspcRoomStateSnapshot {
   upgrade: (
     room: string,
     target?: { tag?: string; image?: string },
-    options?: { force?: boolean },
+    options?: { force?: boolean; wait?: boolean; autoUpdate?: boolean },
   ) => Promise<{ ok: boolean; code: string; error: string }>;
   /**
    * The images a room has actually run (its Knative revisions), newest first - the rollback list. Read
@@ -59,6 +59,8 @@ export interface NdmspcRoomsApi extends NdmspcRoomStateSnapshot {
   refreshCapacity: () => Promise<void>;
   /** Reads one room's session - what a backup would store for it - into the snapshot. */
   readSession: (room: string) => Promise<void>;
+  /** Forgets one room's stored session, so the next time it is entered it starts empty. */
+  clearSession: (room: string) => Promise<void>;
   /**
    * Says which room the view is showing, so the router pushes that room's session (topic `room/<id>`).
    * An empty room watches the list alone.
@@ -134,6 +136,7 @@ export function useNdmspcRooms(options: NdmspcRoomServiceOptions): NdmspcRoomsAp
     versions: service.versions,
     refreshCapacity: service.refreshCapacity,
     readSession: service.readSession,
+    clearSession: service.clearSession,
     watchRoom: service.watchRoom,
     status: service.status,
     close: service.close,

@@ -11,6 +11,7 @@ import { Loader2, LogIn, ShieldCheck } from "lucide-react";
 
 import { useNdmspcAuth } from "../../react/useNdmspcAuth";
 import { cn } from "../../utils";
+import { rememberSignIn } from "../NdmspcLogin/remember";
 import {
   displayNameOf,
   expiryTone,
@@ -167,7 +168,12 @@ export default function NdmspcUserInfo({
         ) : (
           <button
             type="button"
-            onClick={() => void logout()}
+            onClick={() => {
+              // Signing out forgets the remembered sign-in, or the next load would sign straight back
+              // in.
+              rememberSignIn("");
+              void logout();
+            }}
             className="ml-auto inline-flex items-center rounded-md border border-border px-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
           >
             Sign out

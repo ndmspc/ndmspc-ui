@@ -162,8 +162,10 @@ function Celebration() {
 
 /** The tool tours the room offers: one button per tool, which starts that tool's own tour. */
 function TourTools() {
-  const tools = useSyncExternalStore(subscribeTour, getTourState).context.tools;
-  const withTours = tools.filter((tool) => (tool.tutorial?.steps.length ?? 0) > 0);
+  const context = useSyncExternalStore(subscribeTour, getTourState).context;
+  // A read-only room has no tours to start (a tour runs tools, and the link may only look).
+  if (context.readOnly) return null;
+  const withTours = context.tools.filter((tool) => (tool.tutorial?.steps.length ?? 0) > 0);
   if (withTours.length === 0) return null;
   return (
     <div className="mt-3">

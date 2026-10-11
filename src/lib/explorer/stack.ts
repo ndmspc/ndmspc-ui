@@ -149,6 +149,11 @@ export function stackOf({
   let parentAction: string | undefined;
 
   for (let depth = 0; depth < MAX_DEPTH; depth++) {
+    // With no session at all, there is nothing to build on: the room holds no root, and a root *is* a
+    // session — so anything saved for a session that has since gone is not a step here. The first form
+    // (the level that starts a session) is then the whole stack, rather than the first form followed by
+    // the steps of a session nobody can be in any more.
+    if (depth > 0 && roots.length === 0) break;
     // What exists at this level: the room's combinations, or whatever hangs below the pick above.
     const siblings = depth === 0 ? roots : (parent?.children ?? []);
     const picked = depth < path.length ? siblings.find((one) => one.id === path[depth]) : undefined;

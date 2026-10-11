@@ -187,6 +187,9 @@ export class NdmspcAuthService {
     // 1. A direct-OIDC redirect (query `code`/`state`) takes priority; handling
     //    it first strips those params so Keycloak's init sees a clean URL.
     for (const adapter of this.oidcAdapters.values()) {
+      // A leftover `iss` (or an orphaned code from a lost flow) is dropped either way; a live callback
+      // is left for `completeRedirect`, which strips it as it consumes it.
+      adapter.cleanUrl();
       if (!adapter.hasPendingRedirect()) continue;
       try {
         const session = await adapter.completeRedirect();

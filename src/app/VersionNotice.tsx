@@ -23,10 +23,11 @@ export default function VersionNotice() {
   return (
     <div
       role="status"
+      title="This tab is running an older build of the page; reloading loads the build the server serves now."
       // The bottom centre is the version switcher's; the corner is where a transient notice belongs.
       className="fixed right-4 bottom-4 z-[9999] flex items-center gap-2 rounded-full border border-border/60 bg-background/90 py-1 pr-1 pl-3 text-[11px] text-muted-foreground shadow-lg backdrop-blur-md"
     >
-      <span>A newer version has been deployed.</span>
+      <span>The web app has been updated — reload to load the new version.</span>
       <button
         type="button"
         onClick={() => reloadPage()}

@@ -116,6 +116,14 @@ export interface NdmspcRoomEntry {
    * between the levels; a caller that only wants to open the link it chose can ignore it.
    */
   access?: NdmspcRoomAccess;
+  /**
+   * The image the room runs, whole (e.g. `registry/ndmspc/base:v1.4.0-rc35`), as the router reports it.
+   *
+   * Handed over so the room can name the version it is on — the room's own bootstrap knows its build and
+   * not the image it was rolled onto, and the router (which does) is not otherwise read from inside a
+   * room. Absent for a caller that did not say.
+   */
+  image?: string;
 }
 
 /** One room as returned by `room_list` (and embedded in `room_open`). */
@@ -167,6 +175,12 @@ export interface NdmspcRoomInfo {
   image?: string;
   /** That image's tag on its own (e.g. `v1.4.0-rc12`), which the table's image column shows. */
   imageTag?: string;
+  /**
+   * Whether this room follows the deployment's image when it is entered, as the router keeps it on the
+   * room itself (`ndmspc.io/room-auto-update`). `false` is the lock; absent means the router does not
+   * carry the field, and the view falls back to what this browser remembers.
+   */
+  autoUpdate?: boolean;
   /** Why its container last died; absent for a room that has never died. */
   lastError?: NdmspcRoomLastError;
   /**
@@ -270,6 +284,14 @@ export interface NdmspcRoomList {
   imageTags?: string[];
   /** The deployment's current tag (the skeleton image's own). Rooms on another tag are due an update. */
   currentTag?: string;
+  /**
+   * The image the deployment names, whole (`NdmspcRoomImage(skeleton)`), when the router reports it.
+   *
+   * The exact thing a room's own {@link NdmspcRoomInfo.image} is compared against: a tag alone cannot
+   * tell a re-pushed image from the one already running, which is why the router's own convergence test
+   * compares images (`state.image != desiredImage`) and this follows suit.
+   */
+  currentImage?: string;
 }
 
 /**
@@ -583,6 +605,8 @@ export interface NdmspcRoomStateSnapshot {
   imageTags?: string[];
   /** The deployment's current image tag (see {@link NdmspcRoomList.currentTag}). */
   currentTag?: string;
+  /** The image the deployment names, whole (see {@link NdmspcRoomList.currentImage}). */
+  currentImage?: string;
   /**
    * The session a room would be restored from - what a backup stores for it - once one has been read.
    * `null` means the room has stored none, `undefined` that none has been read yet.

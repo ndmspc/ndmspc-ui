@@ -6,12 +6,13 @@
  * rendered inside `NdmspcAuthProvider`.
  */
 import { KeyRound, Loader2, ShieldCheck } from "lucide-react";
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import type { NdmspcAuthKind } from "../../auth/types";
 import { useNdmspcAuth } from "../../react/useNdmspcAuth";
 import { cn } from "../../utils";
 import { NdmspcUserInfo } from "../NdmspcUserInfo";
+import { rememberedSignIn, rememberEnabled, rememberSignIn, setRememberEnabled } from "./remember";
 
 export interface NdmspcLoginProps {
   /** Content shown once the user is authenticated. */
@@ -86,6 +87,31 @@ export default function NdmspcLogin({
     void login();
   }, [autoLogin, autoLoginKey, status, options, login]);
 
+  // The sign-in the user asked to repeat. Tried once per page load: with a provider whose session is
+  // still good (a direct-OIDC one, whose SSO cookie lives at the provider) this comes straight back,
+  // so a reload - the version notice's, or a link - costs no click. "anonymous" only, so a session
+  // on its way or already found is not pre-empted.
+  const remembered = useRef(rememberedSignIn());
+  const rememberedTried = useRef(false);
+  useEffect(() => {
+    if (rememberedTried.current || !rememberEnabled()) return;
+    if (remembered.current === "") return;
+    if (status !== "anonymous") return;
+    const option = options.find((one) => one.id === remembered.current);
+    if (option === undefined) return;
+    rememberedTried.current = true;
+    void login(option.id);
+  }, [status, options, login]);
+
+  /** Whether to remember the choice made now, so the next visit signs in by itself. On by default;
+   *  clearing it (or signing out) forgets the choice. */
+  const [remember, setRemember] = useState(() => rememberEnabled());
+  /** Signs in with the chosen option, remembering it when asked. */
+  const signIn = (id: string) => {
+    rememberSignIn(remember ? id : "");
+    void login(id);
+  };
+
   // "signing-out" still counts as signed in: the profile stays on screen (with a
   // spinner in NdmspcUserInfo) until the provider round-trip finishes, instead of
   // flashing the sign-in card mid-flight.
@@ -130,7 +156,7 @@ export default function NdmspcLogin({
                 <button
                   key={option.id}
                   type="button"
-                  onClick={() => void login(option.id)}
+                  onClick={() => signIn(option.id)}
                   className="inline-flex items-center justify-center gap-2 rounded-md bg-primary px-3 py-2 text-sm font-medium text-primary-foreground transition-opacity hover:opacity-90"
                 >
                   <Icon className="h-4 w-4" />
@@ -144,6 +170,24 @@ export default function NdmspcLogin({
                 HTTPS.
               </p>
             ) : null}
+            {/* Signing in on the next visit: with a provider this deployment trusts, the browser is
+                sent to it and comes straight back, so a reload costs no click. Off, the card asks
+                every time. */}
+            <label
+              className="mt-1 flex cursor-pointer items-center justify-center gap-1.5 text-[11px] text-muted-foreground"
+              title="Keep this choice and sign in with it as this app loads — off, the card asks every time"
+            >
+              <input
+                type="checkbox"
+                className="h-3.5 w-3.5 accent-primary"
+                checked={remember}
+                onChange={(event) => {
+                  setRemember(event.target.checked);
+                  setRememberEnabled(event.target.checked);
+                }}
+              />
+              Sign in automatically next time
+            </label>
           </div>
         ) : (
           <p className="text-center text-xs text-muted-foreground">

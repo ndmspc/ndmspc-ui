@@ -232,6 +232,18 @@ export default function NdmspcExplorer({
         {...(shownSession === "" ? {} : { sessionId: shownSession })}
         {...(narrow ? { vertical: true } : {})}
         empty={padsEmpty}
+        // Clearing the pads clears them for the room as well: it keeps what each session has drawn, and a
+        // view that only cleared its own copy would be handed the same drawings on its next visit.
+        onClearAll={() => {
+          if (readOnly) return; // a read-only link may look at the pads, not empty them
+          void session
+            .invoke("ndmspc/pads", {
+              method: "DELETE",
+              ...(activeGroup === "" ? {} : { group: activeGroup }),
+              ...(shownSession === "" ? {} : { session: shownSession }),
+            })
+            .catch(() => undefined); // the view is already clear here either way
+        }}
         className="min-h-0 flex-1"
       />
     </div>

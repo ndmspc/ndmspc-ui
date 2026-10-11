@@ -7,7 +7,9 @@ import {
   advance,
   bindCombinationState,
   deeperThan,
+  dropStaleSessions,
   focusApplies,
+  forgetSavedSteps,
   getCombinationState,
   hasSavedState,
   newStep,
@@ -291,9 +293,109 @@ describe("save and load", () => {
     expect(hasSavedState("")).toBe(false);
   });
 
+  it("drops saved state for sessions the room no longer has", () => {
+    bindCombinationState("room-1");
+    saveDraft(A, 1, "ngnt/reshape", { binningName: "pt" });
+    saveDraft(B, 1, "ngnt/reshape", { binningName: "y" });
+    saveCombinationState();
+
+    // i4 is gone from the room; i1 is still there.
+    dropStaleSessions(["i1"]);
+
+    expect(getCombinationState().bySession["s:i1"]).toBeDefined();
+    expect(getCombinationState().bySession["s:i4"]).toBeUndefined();
+
+    // The stored document is clean too: what a later entry restores holds no stale session.
+    resetCombinationState();
+    bindCombinationState("room-1");
+    expect(getCombinationState().bySession["s:i1"]).toBeDefined();
+    expect(getCombinationState().bySession["s:i4"]).toBeUndefined();
+  });
+
+  it("keeps group-scoped records when pruning sessions", () => {
+    bindCombinationState("room-1");
+    saveDraft({ group: "ngnt", session: "" }, 1, "ngnt/reshape", { binningName: "pt" });
+    saveDraft(A, 1, "ngnt/reshape", { binningName: "y" });
+
+    dropStaleSessions([]);
+
+    expect(getCombinationState().bySession["g:ngnt"]).toBeDefined();
+    expect(getCombinationState().bySession["s:i1"]).toBeUndefined();
+  });
+
   it("ignores a saved document that is not the shape it should be", () => {
     store.set("ndmspc.state:bad", JSON.stringify({ v: 2, bySession: {} }));
     bindCombinationState("bad");
     expect(getCombinationState().bySession).toEqual({});
+  });
+});
+
+describe("following a room (a read-only link)", () => {
+  it("starts with no branch of its own, so the room's live chain is what it shows", () => {
+    bindCombinationState("room-1");
+    pick(A, ["i1", "i2"]);
+    saveDraft(A, 2, "ngnt/map", { binningName: "y" });
+    expect(saveCombinationState()).toBe(true);
+
+    // The same room, entered as a link that may only look: the stored pick and the stored step are the
+    // writing side's, and taking them would park this pane on a step the room has left.
+    resetCombinationState();
+    bindCombinationState("room-1", true);
+
+    const work = getCombinationState().bySession["s:i1"];
+    expect(work?.pick).toBeUndefined();
+    expect(work?.drafts).toEqual({});
+    // No pick is what `resolvePath` reads as "follow the room".
+    expect(resolvePath("i1", work?.pick, ROOTS, ["i1", "i2", "i3"])).toEqual(["i1", "i2", "i3"]);
+  });
+
+  it("keeps nothing of its own, so it cannot write over the writing side's state", () => {
+    bindCombinationState("room-1");
+    pick(A, ["i1", "i2"]);
+    expect(saveCombinationState()).toBe(true);
+
+    resetCombinationState();
+    bindCombinationState("room-1", true);
+    pick(A, ["i1"]); // looking around is allowed, and stays in memory
+    expect(saveCombinationState()).toBe(false);
+
+    // What the writing side stored is untouched.
+    resetCombinationState();
+    bindCombinationState("room-1");
+    expect(getCombinationState().bySession["s:i1"]?.pick).toEqual(["i1", "i2"]);
+  });
+});
+
+describe("forgetSavedSteps", () => {
+  it("drops every step saved, in every session, and keeps the picks and the views", () => {
+    bindCombinationState("room-1");
+    pick(A, ["i1", "i2"]);
+    saveDraft(A, 2, "ngnt/map", { binningName: "y" });
+    saveDraft(B, 1, "ngnt/reshape", { binningName: "x" });
+    saveDraft({ group: "ngnt", session: "" }, 1, "ngnt/reshape", { binningName: "pt" });
+    setView("tools");
+
+    forgetSavedSteps();
+
+    const state = getCombinationState();
+    expect(state.bySession["s:i1"]?.drafts).toEqual({});
+    expect(state.bySession["s:i4"]?.drafts).toEqual({});
+    expect(state.bySession["g:ngnt"]?.drafts).toEqual({});
+    // The branch picked and the view shown are not steps, so they stay where they were.
+    expect(state.bySession["s:i1"]?.pick).toEqual(["i1", "i2"]);
+    expect(state.view).toBe("tools");
+  });
+
+  it("is written out, so a reload does not bring them back", () => {
+    bindCombinationState("room-1");
+    saveDraft(A, 1, "ngnt/reshape", { binningName: "y" });
+
+    forgetSavedSteps();
+    const written = saveCombinationState();
+    expect(written).toBe(true);
+
+    resetCombinationState();
+    bindCombinationState("room-1");
+    expect(getCombinationState().bySession["s:i1"]?.drafts).toEqual({});
   });
 });

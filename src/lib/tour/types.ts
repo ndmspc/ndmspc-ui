@@ -33,6 +33,12 @@ export interface NdmspcTourContext {
   session: string;
   /** The groups the room holds a session for, so a tour knows whether one exists for its own group. */
   sessionGroups: string[];
+  /**
+   * Whether the open room is read-only. A tour *runs* things — it opens dialogs, fills forms and
+   * presses Save & Run — and a read-only link may not, so no tour is offered there; the reference the
+   * panel builds from the tools is still shown.
+   */
+  readOnly: boolean;
 }
 
 /** What a hands-on step runs when the user presses Run. */

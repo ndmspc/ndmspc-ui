@@ -11,6 +11,22 @@
 /** The entry bundle an index page names, e.g. `assets/index-Cq8nUkBA.js`. */
 const ENTRY = /assets\/index-[A-Za-z0-9_-]+\.js/;
 
+/**
+ * The entry bundle's own file name, so the two ways it is read are compared in one form: the page's
+ * `src` attribute is `/assets/index-….js` (a root-relative path, leading slash) while the served
+ * markup is matched as `assets/index-….js` (no leading slash) — comparing those directly would report
+ * every page as outdated.
+ */
+function entryName(path: string): string {
+  return path.slice(path.lastIndexOf("/") + 1);
+}
+
+/** Whether the served entry is one the page is not running — the page has been left behind. Both
+ *  sides may come as a path (`/assets/index-….js`) or a bare match (`assets/index-….js`). */
+export function entryMovedOn(served: string, running: string): boolean {
+  return served !== "" && entryName(served) !== entryName(running);
+}
+
 /** The entry bundle this page is running, as its own markup names it ("" when it cannot be told). */
 export function runningEntry(): string {
   const script = document.querySelector<HTMLScriptElement>('script[type="module"][src]');
@@ -49,7 +65,7 @@ export function watchForUpdate(
   let stopped = false;
   const check = (): void => {
     void servedEntry().then((served) => {
-      if (stopped || served === "" || served === running) return;
+      if (stopped || !entryMovedOn(served, running)) return;
       stopped = true;
       onUpdate();
     });
