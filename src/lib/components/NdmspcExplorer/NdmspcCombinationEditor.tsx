@@ -36,7 +36,7 @@ import {
   toolNameOf,
 } from "../../explorer/actions";
 import SchemaFields from "../../explorer/schemaFields";
-import type { StackElement } from "../../explorer/stack";
+import type { StackDraft, StackElement } from "../../explorer/stack";
 import { carriedDrafts, stackOf } from "../../explorer/stack";
 import type { NdmspcCombinationScope } from "../../explorer/state";
 import {
@@ -239,9 +239,25 @@ export default function NdmspcCombinationEditor({
   // The run dialog: the room bar owns it (so a combination can be run from there) when it passes `runOpen`,
   // otherwise the pane keeps its own.
   const [ownRunOpen, setOwnRunOpen] = useState(false);
-  const showRun = runOpen ?? ownRunOpen;
+  /**
+   * **Review & run**: whether a step's Save & Run holds its configuration and opens the run dialog,
+   * where the steps to (re)run are picked, instead of running it there and then. Off by default, and it
+   * stays where it was put - it is a way of working, not a property of one step.
+   */
+  const [reviewRun, setReviewRun] = useState(false);
+  /**
+   * The step **Review & run** was pressed on, as the dialog should read it. The store's own save and this
+   * pane's props are not ordered — the dialog can render before that update lands — so the configuration
+   * the button just held is handed to the dialog directly: reviewing what was replaced instead of what
+   * was just configured is what makes the button look like it did nothing.
+   */
+  const [reviewed, setReviewed] = useState<Record<number, StackDraft>>({});
+  // Either opener shows it: the caller's (the room bar, so a combination can be run from there) or the
+  // pane's own (Review & run).
+  const showRun = (runOpen ?? false) || ownRunOpen;
   const closeRun = () => {
     setOwnRunOpen(false);
+    setReviewed({});
     onRunClose?.();
   };
 
@@ -334,6 +350,13 @@ export default function NdmspcCombinationEditor({
                         saveStep(element.depth, element.action, values),
                     })}
                 onRan={(nodeId) => setRan((previous) => new Set(previous).add(nodeId))}
+                review={reviewRun}
+                onReview={(values) => {
+                  // The dialog reads this step as it is configured **now**, not as the room last ran it.
+                  setReviewed({ [element.depth]: { action: element.action, values } });
+                  setOwnRunOpen(true);
+                }}
+                onReviewChange={setReviewRun}
                 anchor={element.nodeId === "" && element.draft !== true}
               />
             ))}
@@ -355,8 +378,11 @@ export default function NdmspcCombinationEditor({
           {...(sessionIds === undefined || sessionIds.length === 0 ? {} : { sessionIds })}
           {...(path.length === 0 ? {} : { selectedId: path[path.length - 1] })}
           {...(path.length === 0 ? {} : { pickedPath: path })}
-          {...(Object.keys(work.drafts).length === 0 ? {} : { saved: work.drafts })}
+          {...(Object.keys(work.drafts).length === 0 && Object.keys(reviewed).length === 0
+            ? {}
+            : { saved: { ...work.drafts, ...reviewed } })}
           onSelect={select}
+          onRan={advanced}
           onClose={closeRun}
         />
       ) : null}
@@ -376,6 +402,9 @@ function NdmspcElement({
   onSelect,
   onNewStep,
   onSave,
+  review = false,
+  onReview,
+  onReviewChange,
   onAdvanced,
   onRan,
   anchor = false,
@@ -394,6 +423,15 @@ function NdmspcElement({
   onNewStep: () => void;
   /** Called with the fields' values before a run: hold the configuration so a refusal does not lose it. */
   onSave?: (values: Record<string, unknown>) => void;
+  /**
+   * Whether **Review & run** is on: Save & Run then holds the configuration and opens the run dialog
+   * instead of creating the step, so the steps to (re)run are picked there. Off unless the pane says so.
+   */
+  review?: boolean;
+  /** Called when Save & Run should open the run dialog instead of running the step (see `review`). */
+  onReview?: (values: Record<string, unknown>) => void;
+  /** Called when the Review & run box is changed: the pane keeps the choice for every step. */
+  onReviewChange?: (on: boolean) => void;
   /** Called with the path a successful run produced, so the pane can move on to the next step. */
   onAdvanced: (path: string[]) => void;
   /** Called with the node id a run produced, once it succeeded. */
@@ -445,6 +483,12 @@ function NdmspcElement({
   const commit = () => {
     if (element.tool === undefined) return;
     onSave?.(values);
+    // **Review & run**: the configuration is held and the run dialog opens, where the steps to (re)run
+    // are picked and its Execute runs them. Nothing runs here - reviewing first is the whole point.
+    if (review) {
+      onReview?.(values);
+      return;
+    }
     setBusy(true);
     setError("");
     const args = element.depth === 0 ? values : { ...values, path: parentPath };
@@ -693,21 +737,43 @@ function NdmspcElement({
             either: the room would refuse the run, so offering it would only promise what it cannot do. */}
           <div className="flex flex-wrap items-center gap-2">
             {readOnly || element.tool?.runButton === false ? null : (
-              <Button
-                type="button"
-                size="sm"
-                disabled={busy || element.tool === undefined}
-                onClick={commit}
-                title={`Save and run ${element.action}`}
-                {...(anchor ? { "data-tour": "save-run" } : {})}
-              >
-                {busy ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <Play className="h-3.5 w-3.5" />
-                )}
-                Save &amp; Run
-              </Button>
+              <>
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={busy || element.tool === undefined}
+                  onClick={commit}
+                  title={
+                    review
+                      ? `Hold ${element.action} and open the run dialog to choose the steps to run`
+                      : `Save and run ${element.action}`
+                  }
+                  {...(anchor ? { "data-tour": "save-run" } : {})}
+                >
+                  {busy ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Play className="h-3.5 w-3.5" />
+                  )}
+                  {review ? "Review & Run" : "Save & Run"}
+                </Button>
+                {/* Beside the button because that is exactly what it changes: on, Save & Run becomes
+                    Review & Run — it holds this step's configuration and opens the run dialog, where the
+                    steps to (re)run are picked, rather than running it there and then. Off by default:
+                    most runs want the step run and nothing else. */}
+                <label
+                  className="flex items-center gap-1.5 text-[10px] tracking-wide text-muted-foreground uppercase"
+                  title="Review before running: open the run dialog so the steps to (re)run can be picked"
+                >
+                  <input
+                    type="checkbox"
+                    className="h-3.5 w-3.5 accent-primary"
+                    checked={review}
+                    onChange={(event) => onReviewChange?.(event.target.checked)}
+                  />
+                  Review
+                </label>
+              </>
             )}
           </div>
 

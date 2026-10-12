@@ -11,3 +11,4 @@ export type {
   NdmspcActivityOptions,
   NdmspcActivityState,
 } from "./activity";
+export { activityHosted, hostActivity, subscribeActivityHost } from "./host";
