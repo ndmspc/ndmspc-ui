@@ -15,6 +15,17 @@ export type {
 } from "./NdmspcRoomSession";
 export { failureOf } from "./reply";
 export { defaultHandlers } from "./handlers";
+// The room's in-flight actions (what the app-wide overlay shows a viewer that did not start them).
+export {
+  busyActionsOf,
+  clearRoomBusy,
+  detailOf,
+  getRoomBusy,
+  publishRoomBusy,
+  remoteActivitiesOf,
+  subscribeRoomBusy,
+} from "./busy";
+export type { NdmspcBusyAction } from "./busy";
 export { roomApiBase, roomIdOf, roomMcpUrl, roomRouterBaseOf, roomWsUrl } from "./url";
 export type { NdmspcRoomUrlOptions } from "./url";
 export type {
