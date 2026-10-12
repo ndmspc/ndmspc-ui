@@ -11,8 +11,9 @@
  * without a second read.
  */
 import { Check, ChevronDown, ChevronRight, Circle, Loader2, Play, X } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
+import { hostActivity } from "../../activity";
 import { createdPathOf, failureOf, toolNameOf } from "../../explorer/actions";
 import type { RerunCombination, RerunStep } from "../../explorer/rerun";
 import { combinationsOf } from "../../explorer/rerun";
@@ -21,6 +22,7 @@ import type { NdmspcRoomSession } from "../../room/NdmspcRoomSession";
 import type { NdmspcCombinationNode } from "../../room/types";
 import { controlToolName, messageOf } from "../../tools";
 import { cn } from "../../utils";
+import { ActivityProgress, OVERLAY_DELAY_MS, useActivityWaits } from "../NdmspcActivityOverlay";
 import NdmspcCombinationTree from "../NdmspcCombinationTree";
 import JsonTree from "../common/JsonTree";
 import { Button } from "../ui/button";
@@ -62,6 +64,12 @@ export interface NdmspcRunDialogProps {
   saved?: Record<number, StackDraft>;
   /** Called with the path a run resolved to (or a node picked in the tree), so the pane lands on it. */
   onSelect: (path: string[]) => void;
+  /**
+   * Called with the deepest path a run resolved to, once it has run: the pane lands there **and moves on
+   * to the step after it**, exactly as a plain Save & Run does (see the pane's `advance`). Without it a
+   * run made here leaves the pane where it was, on the step that has just been run.
+   */
+  onRan?: (path: string[]) => void;
   /** Called to close the dialog. */
   onClose: () => void;
   className?: string;
@@ -78,6 +86,7 @@ export default function NdmspcRunDialog({
   pickedPath,
   saved,
   onSelect,
+  onRan,
   onClose,
   className,
 }: NdmspcRunDialogProps) {
@@ -88,6 +97,10 @@ export default function NdmspcRunDialog({
     ...(sessionIds === undefined ? {} : { sessions: sessionIds }),
     ...(saved === undefined ? {} : { saved }),
   });
+  // This dialog shows the waits itself, so the app-wide overlay stands down while it is open (see
+  // `activity/host`): a progress modal on top of the combination would cover the very steps being watched.
+  useEffect(() => hostActivity(), []);
+  const { shown: waiting, close: closeWaiting } = useActivityWaits(OVERLAY_DELAY_MS);
   // The runner is about the session/branch the pane is on: only that combination is listed, not every
   // session the room holds. It scopes by the picked branch's root (what the inspector is showing) so the
   // two always agree, falling back to the room's active session when nothing is picked.
@@ -165,6 +178,9 @@ export default function NdmspcRunDialog({
   const run = async (): Promise<boolean> => {
     setExecuting(true);
     let allOk = true;
+    // The deepest node the run created or refreshed, so the pane behind the dialog can move on to the
+    // step after it — a run made here is the same run as a plain Save & Run, and must land the same way.
+    let ranTo: string[] = [];
     for (const combo of combos) {
       const first = combo.steps.findIndex((one) => selected.has(stepKey(combo.rootId, one.depth)));
       if (first === -1) continue;
@@ -209,9 +225,12 @@ export default function NdmspcRunDialog({
         }
       }
       if (!allOk) break;
+      if (trail.length > 0) ranTo = [...trail];
       mark(combo.rootId, "success");
     }
     setExecuting(false);
+    // What the run resolved to, so the pane lands on it and moves on to the next step.
+    if (allOk && ranTo.length > 0) onRan?.(ranTo);
     return allOk;
   };
 
@@ -294,6 +313,27 @@ export default function NdmspcRunDialog({
               )}
             </div>
 
+            {/* What the room is running, read *here* rather than as a modal over the dialog: the run this
+                panel started is the run it watches, so its progress belongs beside the steps. */}
+            {waiting === null ? null : (
+              <div className="shrink-0 space-y-3 border-t border-border px-4 py-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-primary" />
+                  <span className="text-xs font-semibold">{waiting.activity.label}…</span>
+                  <span className="text-[11px] text-muted-foreground">
+                    {waiting.activity.describe !== ""
+                      ? waiting.activity.describe
+                      : "This can take a moment."}
+                  </span>
+                </div>
+                <ActivityProgress
+                  activity={waiting.activity}
+                  count={waiting.count}
+                  close={closeWaiting}
+                />
+              </div>
+            )}
+
             <DialogFooter className="mx-0 mb-0 border-t px-4 py-3 sm:flex-row sm:items-center sm:justify-end">
               {/* One action: run what needs running, then enter the combination. With nothing to run it is
                   just the select — entering switches the room's session for every client, re-publishes its
@@ -306,7 +346,7 @@ export default function NdmspcRunDialog({
                 title={
                   selected.size === 0
                     ? "Enter this combination — every websocket client follows it"
-                    : "Run the checked steps, then enter this combination"
+                    : `Run the ${selected.size} checked ${selected.size === 1 ? "step" : "steps"}, then enter this combination`
                 }
               >
                 {executing ? (
@@ -316,7 +356,11 @@ export default function NdmspcRunDialog({
                 ) : (
                   <Play className="h-3.5 w-3.5" />
                 )}
-                {selected.size === 0 ? "Select" : `Execute & Select (${selected.size})`}
+                {/* One button, two halves that are one action: it runs what is checked and enters the
+                    combination. The count lives in the title, not in the label — a dialog opened by
+                    Review & run arrives with the stale steps already checked, so "(1)" in the button read
+                    like a selection somebody had made rather than the state of the combination. */}
+                {selected.size === 0 ? "Select" : "Execute & Select"}
               </Button>
               <Button
                 type="button"

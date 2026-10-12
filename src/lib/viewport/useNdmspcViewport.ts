@@ -83,6 +83,8 @@ export function useNdmspcViewport(
   // has its draws remembered here, ready for when it is shown again. A request that named no session
   // is filed under its group, so a key is a session id or a group name.
   const padsBySession = useRef<Record<string, unknown[]>>({});
+  /** The session this view last showed, so a frame for the *same* one is told from a move to another. */
+  const showingSession = useRef("");
 
   useEffect(() => {
     if (!follow || session === undefined) return;
@@ -94,6 +96,7 @@ export function useNdmspcViewport(
     // `clear()` keeps a pad in its cell, so clearing alone would leave the previous session's cells and
     // add this session's on top (a session with one pad would show the last one's left behind).
     const show = (name: string) => {
+      showingSession.current = name;
       source.setLayout({ ...source.getState().layout, pads: [] });
       const kept = groupPads(padsBySession.current, name);
       if (kept.length > 0) source.handle({ pad: kept });
@@ -113,12 +116,30 @@ export function useNdmspcViewport(
 
         // A client that has just joined is sent every session's pads at once; keep them all and show
         // the session this view is on.
+        //
+        // The frame carries the room's **whole** map - the join, and every `ndmspc/pads` answer, which
+        // is what a Clear all is answered with - so it replaces this cache rather than merging into it:
+        // a room that has just forgotten its drawings answers an empty map, and merging would keep the
+        // ones it forgot, so the next `show()` would draw the cleared pads straight back.
         const all = payload["pads"];
         if (isRecord(all)) {
+          const next: Record<string, unknown[]> = {};
           for (const [name, list] of Object.entries(all)) {
-            if (Array.isArray(list)) padsBySession.current[name] = list;
+            if (Array.isArray(list)) next[name] = list;
           }
-          show(shown);
+          padsBySession.current = next;
+          // A frame that leaves nothing for the session already shown empties the pads **in their cells**
+          // (`clear`) rather than replacing the grid: what a Clear all should leave is empty pads to draw
+          // in, not the "nothing drawn yet" line, which is for a view that has no pads at all. A frame
+          // that moves this view to another session still replaces the grid (see `show`).
+          if (
+            showingSession.current === shown &&
+            groupPads(padsBySession.current, shown).length === 0
+          ) {
+            source.clear();
+          } else {
+            show(shown);
+          }
         }
 
         const delta = payload["pad"];
