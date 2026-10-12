@@ -36,8 +36,8 @@ import {
   expiryToneClass,
   formatDuration,
   meaningfulRoles,
-} from "../NdmspcUserInfo/profile";
-import { Ticker, UserAvatar } from "../NdmspcUserInfo/userParts";
+} from "../common/profile";
+import { Ticker, UserAvatar } from "../common/userParts";
 import NdmspcSettingsDialog from "../NdmspcSettings/NdmspcSettingsDialog";
 import { Button } from "../ui/button";
 import {

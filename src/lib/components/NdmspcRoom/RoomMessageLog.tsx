@@ -12,7 +12,7 @@ import type { NdmspcLogEntry } from "../../room";
 import { cn } from "../../utils";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "../ui/dialog";
 import { clock } from "./format";
-import JsonTree from "./JsonTree";
+import JsonTree from "../common/JsonTree";
 
 export interface RoomMessageLogProps {
   /** Capped, newest-last message log. */

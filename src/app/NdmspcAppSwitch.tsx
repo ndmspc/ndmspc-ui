@@ -105,7 +105,11 @@ export default function NdmspcAppSwitch() {
           menu (user, analytics, theme). The views keep their own toolbars below it, and the user is
           shown here only — `showUserInfo={false}` stops the views repeating it. */}
       <div className="flex h-full w-full flex-col">
-        <NdmspcAppBar authService={AUTH_SERVICE} showHelp={TOUR_ENABLED} />
+        <NdmspcAppBar
+          authService={AUTH_SERVICE}
+          showHelp={TOUR_ENABLED}
+          title={env("VITE_NDMSPC_BRAND")}
+        />
         <div className="relative min-h-0 flex-1">
           {/* A room link in the page URL is honored here, once for the whole app: a pending
               link takes the shell over with its room, whatever tab this build opens on

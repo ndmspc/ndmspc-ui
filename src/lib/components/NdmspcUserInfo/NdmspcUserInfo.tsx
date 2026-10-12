@@ -18,8 +18,8 @@ import {
   expiryToneClass,
   formatDuration,
   meaningfulRoles,
-} from "./profile";
-import { Ticker, UserAvatar } from "./userParts";
+} from "../common/profile";
+import { Ticker, UserAvatar } from "../common/userParts";
 
 export interface NdmspcUserInfoProps {
   className?: string;

@@ -298,6 +298,9 @@ export type { NdmspcTree as NdmspcTreeModel, NdmspcTreeNode, TreeRow } from "./t
 // schema names `format:"rootlatex"` uses, e.g. a `format:"table"` label built from an axis title.
 export { rootLatex, rootLatexTokens } from "./text/rootLatex";
 export type { RootLatexToken } from "./text/rootLatex";
+// The app bar's brand: the mark plus a configurable text, inline markdown (e.g. a docs link).
+export { NdmspcLogo } from "./components/NdmspcLogo";
+export type { NdmspcLogoProps } from "./components/NdmspcLogo";
 
 // Boot splash: an app-wide startup overlay driven by a small store, so any boot
 // work — the auth redirect round-trip among others — can cover the viewport.

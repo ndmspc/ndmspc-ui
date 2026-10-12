@@ -22,7 +22,7 @@ import type { NdmspcCombinationNode } from "../../room/types";
 import { controlToolName, messageOf } from "../../tools";
 import { cn } from "../../utils";
 import NdmspcCombinationTree from "../NdmspcCombinationTree";
-import JsonTree from "../NdmspcRoom/JsonTree";
+import JsonTree from "../common/JsonTree";
 import { Button } from "../ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "../ui/dialog";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "../ui/resizable";

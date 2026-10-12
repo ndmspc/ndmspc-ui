@@ -29,7 +29,7 @@ import type { NdmspcRoomSession } from "../../room/NdmspcRoomSession";
 import type { NdmspcCombinationNode, NdmspcWorkspace } from "../../room/types";
 import { defaultArguments, messageOf, splitToolName } from "../../tools";
 import { Button } from "../ui/button";
-import JsonTree from "../NdmspcRoom/JsonTree";
+import JsonTree from "../common/JsonTree";
 
 export interface NdmspcInspectorProps {
   /** The room's session; actions are invoked over its one websocket. */
