@@ -55,7 +55,7 @@ import type { NdmspcRoomSession } from "../../room/NdmspcRoomSession";
 import type { NdmspcCombinationNode, NdmspcWorkspace } from "../../room/types";
 import { defaultArguments, messageOf, splitToolName } from "../../tools";
 import { cn } from "../../utils";
-import JsonTree from "../NdmspcRoom/JsonTree";
+import JsonTree from "../common/JsonTree";
 import { Button } from "../ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select";
 import NdmspcRunDialog from "./NdmspcRunDialog";

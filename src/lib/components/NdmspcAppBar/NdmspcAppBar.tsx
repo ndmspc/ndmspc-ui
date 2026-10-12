@@ -9,7 +9,7 @@
  * the Help panel (the button opens the tutorial's Help panel). Give it the app's auth service so the
  * user menu shares the same session as the views.
  */
-import { Activity, Boxes, HelpCircle } from "lucide-react";
+import { Activity, HelpCircle } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import type { NdmspcAuthService } from "../../auth";
@@ -22,12 +22,17 @@ import {
   isAnalyticsGranted,
   openAnalyticsConsent,
 } from "../../utils/analytics";
+import NdmspcLogo from "../NdmspcLogo";
 import NdmspcUserMenu from "../NdmspcUserMenu/NdmspcUserMenu";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
 
 export interface NdmspcAppBarProps {
-  /** Brand shown on the left. Defaults to `"NDMSPC"`. */
+  /**
+   * Brand shown on the left, as inline markdown — `**bold**`, `*italic*`, `` `code` `` and
+   * `[label](url)`. A deployment sets it (the page's `VITE_NDMSPC_BRAND`); without it the logo's own
+   * default (the NDMSPC documentation link) is used.
+   */
   title?: string;
   /**
    * The app's auth service, shared with the views. Give it so the user menu shows the same session;
@@ -40,7 +45,7 @@ export interface NdmspcAppBarProps {
 }
 
 export default function NdmspcAppBar({
-  title = "NDMSPC",
+  title,
   authService,
   showHelp = true,
   className,
@@ -73,10 +78,7 @@ export default function NdmspcAppBar({
         className,
       )}
     >
-      <span className="flex items-center gap-1.5 text-sm font-semibold text-foreground">
-        <Boxes className="h-4 w-4 text-primary" />
-        <span className="hidden sm:inline">{title}</span>
-      </span>
+      <NdmspcLogo text={title} />
 
       <div className="ml-auto flex items-center gap-1">
         {/* The analytics choice, brought back to where a choice is shown: the pulse carried by the

@@ -32,7 +32,7 @@ import NdmspcPadView from "../NdmspcPadView";
 import { Button } from "../ui/button";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "../ui/resizable";
 import NdmspcCombinationEditor from "./NdmspcCombinationEditor";
-import { WorkAreaContext } from "./workArea";
+import { WorkAreaContext } from "../common/workArea";
 
 /** What counts as a narrow screen: two panes side by side do not fit, so the Explorer stacks them. */
 const NARROW_QUERY = "(max-width: 768px)";

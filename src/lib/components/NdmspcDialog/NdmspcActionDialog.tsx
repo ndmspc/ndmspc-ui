@@ -12,7 +12,7 @@ import { useState } from "react";
 import type { NdmspcDialog } from "../../dialog/types";
 import { failureOf, toolNameOf } from "../../explorer/actions";
 import SchemaFields from "../../explorer/schemaFields";
-import { useWorkArea } from "../NdmspcExplorer/workArea";
+import { useWorkArea } from "../common/workArea";
 import type { NdmspcRoomSession } from "../../room/NdmspcRoomSession";
 import { defaultArguments, messageOf } from "../../tools/schema";
 import { Button } from "../ui/button";

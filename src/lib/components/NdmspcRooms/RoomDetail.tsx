@@ -29,7 +29,7 @@ import type { NdmspcRoomEntry, NdmspcRoomInfo } from "../../rooms/types";
 import { roomPageUrl, roomServingUrl, roomServingWsUrl } from "../../rooms/url";
 import { cn } from "../../utils";
 import LinkChip from "./LinkChip";
-import JsonTree from "../NdmspcRoom/JsonTree";
+import JsonTree from "../common/JsonTree";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import {

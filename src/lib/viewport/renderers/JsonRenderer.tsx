@@ -4,7 +4,7 @@
  * Draws any JSON value with the same tree the message log and the Explorer use, so a payload reads
  * the same wherever it appears. `value` is the parsed value, or a JSON string (which is parsed).
  */
-import JsonTree from "../../components/NdmspcRoom/JsonTree";
+import JsonTree from "../../components/common/JsonTree";
 import type { NdmspcRendererProps } from "./index";
 
 export default function JsonRenderer({ object }: NdmspcRendererProps) {
