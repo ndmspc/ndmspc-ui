@@ -1650,7 +1650,6 @@ export default function NdmspcRoom({
             <RoomInfoPanel
               room={room$}
               apiUrl={activeUrl}
-              {...(authHeaders === undefined ? {} : { getAuthHeaders: authHeaders })}
               {...(image === undefined ? {} : { image })}
               onSignIn={onSignIn}
               onClose={() => setPanel("none")}
