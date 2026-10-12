@@ -9,30 +9,20 @@ import { Heart, Loader2, User, X } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 
 import type { NdmspcRoomApi } from "../../react/useNdmspcRoom";
-import { roomIdOf, roomRouterBaseOf } from "../../room";
 import type { NdmspcClientSample, NdmspcWsClientInfo } from "../../room";
-import { NdmspcRoomClient } from "../../rooms/NdmspcRoomClient";
-import type { NdmspcRoomInfo } from "../../rooms/types";
 import { Button } from "../ui/button";
 import { formatDuration, formatRelativeTime, heartbeatAge } from "./format";
-import { resourcesLabel } from "../NdmspcRooms/format";
 import RoomServerStats from "./RoomServerStats";
 
 export interface RoomInfoPanelProps {
   /** The room's live state and actions. */
   room: NdmspcRoomApi;
-  /**
-   * Supplies the `Authorization` header, so the panel can ask the **router** about this room. The room
-   * itself cannot answer what the rooms view shows - what it runs, its size, who owns it - since its own
-   * bootstrap carries only its build; the router holds the rest.
-   */
-  getAuthHeaders?: () => Record<string, string>;
   /** Room `/api` URL, for the server version probe. */
   apiUrl: string;
   /**
-   * The image this room runs, whole, when whoever entered it knew it (see `NdmspcRoomEntry.image`): the
-   * Version row names its tag and shows the reference on hover. Without it the row falls back to what the
-   * room says about itself, which is its ndmspc build rather than the image it was rolled onto.
+   * The image this room runs, whole, when whoever entered it knew it (see `NdmspcRoomEntry.image`). The
+   * Version row names the **ndmspc-server release** the room itself reports; this image's tag is what
+   * that row falls back to when the room has not answered.
    */
   image?: string;
   /** Opens the app's sign-in flow, when one is available (the status row offers it). */
@@ -51,7 +41,6 @@ export default function RoomInfoPanel({
   room,
   apiUrl,
   image,
-  getAuthHeaders,
   onSignIn,
   onClose,
 }: RoomInfoPanelProps) {
@@ -92,45 +81,24 @@ export default function RoomInfoPanel({
   // likely one out, so the panel offered Connect (which reconnects with the same dead token) instead.
   const signInRequired = room.phase === "auth_error";
 
-  // What the **router** knows about this room, read here because the room itself cannot say it: what it
-  // runs, its size, who owns it. Same record the rooms view shows, so the two read alike.
-  const roomId = roomIdOf(apiUrl);
-  const routerBase = roomRouterBaseOf(apiUrl);
-  const [facts, setFacts] = useState<NdmspcRoomInfo | null>(null);
-  useEffect(() => {
-    if (roomId === "" || routerBase === "") return;
-    let cancelled = false;
-    const client = new NdmspcRoomClient({
-      baseUrl: routerBase,
-      ...(getAuthHeaders === undefined ? {} : { getAuthHeaders }),
-    });
-    void client
-      .list()
-      .then((answer) => {
-        if (cancelled) return;
-        setFacts(answer.rooms.find((one) => one.room === roomId) ?? null);
-      })
-      .catch(() => {
-        // A router that cannot be read leaves the panel as it was: this is added detail, not the panel's
-        // reason to be.
-        if (!cancelled) setFacts(null);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [roomId, routerBase, getAuthHeaders]);
+  // The image this room runs, as whoever entered it knew it (see `NdmspcRoomEntry.image`): the Version
+  // row falls back to its tag when the room itself has not answered.
+  const runImage = image ?? "";
 
-  // The image this room runs: the router's own report when the panel could read it, else what the entry
-  // carried when the room was entered, and only failing both the room's build. The tag is what fits on the
-  // row; the whole reference is what a hover shows, with the room's build beside it.
-  const runImage = facts?.image ?? image ?? "";
-  const versionLabel = runImage === "" ? "" : imageTagOf(runImage);
+  // The Version row names the **ndmspc-server release** the room itself reports (its own build, from the
+  // `/api` root bootstrap) — what a "Server Info" panel is about — not the image it was rolled onto. The
+  // image reference is one hover away, and the Image row below shows it whole. Only when the room has not
+  // answered does the row fall back to the image's tag.
+  const serverVersion = server !== null && server.version !== "" ? server.version : "";
+  const reportedVersion = `${server !== null && server.name !== "" ? `${server.name} ` : ""}v${serverVersion}`;
+  const versionLabel =
+    serverVersion !== "" ? reportedVersion : runImage === "" ? "" : imageTagOf(runImage);
   const versionTitle =
-    runImage === ""
-      ? ""
-      : server === null
-        ? runImage
-        : `${runImage} — the room reports ${server.name ? `${server.name} ` : ""}v${server.version}`;
+    serverVersion !== ""
+      ? runImage === ""
+        ? `the room reports ${reportedVersion}`
+        : `${runImage} — the room reports ${reportedVersion}`
+      : runImage;
 
   return (
     <div className="absolute right-3 top-12 z-40 max-h-[calc(100%-4rem)] w-[28rem] max-w-[calc(100vw-1.5rem)] overflow-auto rounded-lg border-2 border-border bg-card p-4 shadow-2xl">
@@ -150,47 +118,16 @@ export default function RoomInfoPanel({
         <Section label="Version">
           <p className="font-mono text-[11px] leading-relaxed text-foreground">
             {versionLabel !== "" ? (
-              // What the room was rolled onto, which is the thing a viewer comparing rooms asks about; the
-              // whole reference is one hover away, since it is the tag alone that fits here. The room's own
-              // answer (its build) follows in the tooltip and stands in when nobody said which image.
+              // The ndmspc-server release the room reports. The image it was rolled onto is one hover away,
+              // and the Image row below shows it whole.
               <span className="truncate" title={versionTitle}>
                 {versionLabel}
               </span>
-            ) : server === null ? (
-              <span className="text-muted-foreground">Server Unknown</span>
             ) : (
-              <span className="truncate">
-                {server.name ? `${server.name} v${server.version}` : `v${server.version}`}
-              </span>
+              <span className="text-muted-foreground">Server Unknown</span>
             )}
           </p>
         </Section>
-
-        {/* The room as the router keeps it — the same record the rooms view's detail pane shows, minus the
-            session (this *is* the session; what is wanted here is what the room is, not what is in it). A
-            router that could not be read leaves these out rather than showing blanks. */}
-        {facts === null ? null : (
-          <>
-            {facts.profile === undefined || facts.profile === "" ? null : (
-              <Section label="Size">
-                <p className="text-[11px] text-foreground">
-                  {facts.profile}
-                  {facts.resources === undefined ? "" : ` — ${resourcesLabel(facts.resources)}`}
-                </p>
-              </Section>
-            )}
-            {facts.owner === undefined || facts.owner === "" ? null : (
-              <Section label="Owner">
-                <p className="text-[11px] text-foreground">{facts.owner}</p>
-              </Section>
-            )}
-            <Section label="Image">
-              <p className="font-mono text-[11px] leading-relaxed text-foreground" title={runImage}>
-                <span className="truncate">{runImage === "" ? "unknown" : runImage}</span>
-              </p>
-            </Section>
-          </>
-        )}
 
         <Section label="Status">
           <div className="flex items-center justify-between gap-3">
