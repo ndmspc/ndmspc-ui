@@ -24,14 +24,16 @@ import {
   NdmspcWsClient,
   NdmspcWsRequestError,
 } from "./NdmspcWsClient";
+import {
+  busyActionsOf,
+  clearRoomBusy,
+  detailOf,
+  publishRoomBusy,
+  remoteActivitiesOf,
+} from "./busy";
 import { publishRoomReadings } from "./readings";
 import { failureOf } from "./reply";
-import type {
-  NdmspcCombinationNode,
-  NdmspcMessageHandler,
-  NdmspcServerStats,
-  NdmspcWsState,
-} from "./types";
+import type { NdmspcMessageHandler, NdmspcServerStats, NdmspcWsState } from "./types";
 import { roomWsUrl } from "./url";
 
 /** The room's websocket state, plus its tool list and server stats. */
@@ -151,6 +153,12 @@ export class NdmspcRoomSession {
   private sync = true;
   /** The wait recorded while the connection is being established (see `syncConnectionActivity`). */
   private connectionActivity: NdmspcActivityHandle | null = null;
+  /**
+   * The ids of the requests this client has sent and the room may still be running. A remote `busy`
+   * entry carrying one of them is this client's own work (its `activity` shows it), so it is left out of
+   * the broadcast list; an id is dropped once the room stops listing it (see the heartbeat sampling).
+   */
+  private readonly inFlight = new Set<string>();
   /** The room's `/api` base, for the out-of-band cancel request. */
   private readonly apiUrl: string;
   /** Supplies the `Authorization` header for the cancel request. */
@@ -271,6 +279,9 @@ export class NdmspcRoomSession {
     this.stats = null;
     this.sampledHeartbeat = null;
     this.lastSample = null;
+    this.inFlight.clear();
+    // Nothing is connected, so no action is the room's to show (the overlay reads this, not the session).
+    clearRoomBusy();
   };
 
   connect = (): void => this.ws.connect();
@@ -359,6 +370,7 @@ export class NdmspcRoomSession {
         timeoutMs: this.timeoutMs,
         onRequestId: (id) => {
           requestId = id;
+          this.inFlight.add(id);
         },
       });
       // The server reporting that it stopped the action is a cancel, not a failure: raise it as the
@@ -759,6 +771,24 @@ export class NdmspcRoomSession {
     // tool runs, so it cannot reach a session's snapshot — and the readings are what one wants to see
     // while something takes a long time.
     publishRoomReadings({ stats: this.stats, heartbeat: heartbeat ?? null });
+
+    // The room's own in-flight actions, for the app-wide overlay: what a viewer that did not start them
+    // shows. This client's own requests are left out (its `activity` shows those), and an id the room has
+    // stopped listing is dropped - so a job that has just finished never flashes here for a heartbeat.
+    const busy = busyActionsOf(heartbeat?.["busy"]);
+    const listed = new Set(busy.map((entry) => entry.id));
+    for (const id of [...this.inFlight]) {
+      if (!listed.has(id)) this.inFlight.delete(id);
+    }
+    publishRoomBusy(
+      remoteActivitiesOf(
+        busy,
+        this.ws.getState().combinations?.roots ?? [],
+        this.inFlight,
+        this.readOnly,
+        (id) => this.cancelRequest(id),
+      ),
+    );
   }
 
   private rebuild(): void {
@@ -828,33 +858,6 @@ export function previousSampleOf(
   const system = objectOf(previous["system"]);
   if (afterMs === null || afterMs <= 0 || Object.keys(system).length === 0) return null;
   return { at: nowMs - afterMs, system };
-}
-
-/** A short one-line context for the wait overlay: the combination it acts on; "" when there is none. */
-function detailOf(payload: Record<string, unknown>, roots: NdmspcCombinationNode[]): string {
-  const path = Array.isArray(payload["path"])
-    ? (payload["path"] as unknown[]).filter((id): id is string => typeof id === "string")
-    : [];
-  // The wait names the combination it acts on by the steps' own names (the tree's labels), not by the
-  // server's node ids: "a.root / x ([[0,1]])" reads where "i1 / i3" does not. An id the tree does not
-  // hold is shown as it is, so nothing is lost.
-  return path.map((id) => labelOfNode(roots, id) ?? id).join(" / ");
-}
-
-/** A node's display name: its own label, or its action's short name. */
-function labelOfNode(nodes: NdmspcCombinationNode[], id: string): string | null {
-  for (const node of nodes) {
-    if (node.id === id) return node.label !== "" ? node.label : shortAction(node.action);
-    const found = labelOfNode(node.children, id);
-    if (found !== null) return found;
-  }
-  return null;
-}
-
-/** An action's short name (`ngnt/reshape` → `reshape`). */
-function shortAction(action: string): string {
-  const at = action.indexOf("/");
-  return at === -1 ? action : action.slice(at + 1);
 }
 
 /** Whether a resolved reply is the server saying the action was cancelled. */

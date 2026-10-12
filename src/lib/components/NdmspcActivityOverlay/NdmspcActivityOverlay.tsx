@@ -1,14 +1,19 @@
 /**
  * NDMSPC UI — `NdmspcActivityOverlay`.
  *
- * The app-wide block shown while the room is answering a websocket call. Every tool invocation the
- * session makes registers an activity (see `activity/`), and this renders the oldest one: a modal that
- * names the action, says the work is happening on the server and the answer arrives over the socket,
- * and counts the seconds since it started.
+ * The app-wide block shown while the room is answering a websocket call. It has two sources, and shows
+ * the first that has anything:
  *
- * It is deliberately hard to leave — no close button, outside presses and Escape are ignored — because
- * the point is that nothing can be done until the room answers (or the request times out). The one way
- * out is the **Cancel** button, offered for an operation that can be cancelled (see `activity/`).
+ *  - the client's own operations (see `activity/`), registered by every tool invocation the session
+ *    makes — it renders the oldest one; and
+ *  - the room's actions in flight (see `room/busy`), so a viewer who did **not** start the work sees the
+ *    same dialog — what is running and since when — rather than only the small "working" chip.
+ *
+ * Either way it is a modal that names the action, says the work is happening on the server and the answer
+ * arrives over the socket, and counts the seconds since it started. It is deliberately hard to leave —
+ * outside presses and Escape are ignored. The ways out are the **Cancel** button (offered for an
+ * operation that can be cancelled, i.e. the client's own, or a remote one seen by an owner) and, for a
+ * remote wait the viewer cannot cancel, a **Close** that hides it for the rest of that job.
  *
  * One block over the whole window, rather than one clipped to the panes: a screen that is only partly
  * dimmed reads as "the rest is still yours to click", whatever it actually does. What the room is doing
@@ -22,6 +27,7 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 
 import type { NdmspcActivity } from "../../activity";
 import { getActivityState, subscribeActivity } from "../../activity";
+import { getRoomBusy, subscribeRoomBusy } from "../../room/busy";
 import { getRoomReadings, subscribeRoomReadings } from "../../room/readings";
 import RoomServerStats from "../NdmspcRoom/RoomServerStats";
 import { Button } from "../ui/button";
@@ -33,6 +39,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "../ui/dialog";
+import { pickActivity } from "./pick";
 
 /**
  * How long an operation must run before the modal appears. A call that answers within this window
@@ -49,11 +56,16 @@ export interface NdmspcActivityOverlayProps {
 export default function NdmspcActivityOverlay({
   delayMs = OVERLAY_DELAY_MS,
 }: NdmspcActivityOverlayProps) {
-  const state = useSyncExternalStore(subscribeActivity, getActivityState, getActivityState);
-  const activeId = state.active?.id ?? null;
-  // The operation the dialog is currently on screen for, set by the delay timer below — so a call
-  // that answers within the window never shows one. When the oldest operation ends, the next takes
-  // over on its own timer.
+  const local = useSyncExternalStore(subscribeActivity, getActivityState, getActivityState);
+  const remote = useSyncExternalStore(subscribeRoomBusy, getRoomBusy, getRoomBusy);
+  // Remote waits the viewer closed. *Close sticks for that job*: the id stays dismissed until it leaves
+  // the broadcast, so the dialog does not come back on every heartbeat.
+  const [dismissed, setDismissed] = useState<ReadonlySet<string>>(() => new Set<string>());
+
+  const shown = pickActivity(local, remote, dismissed);
+  const activeId = shown?.activity.id ?? null;
+  // The operation the dialog is currently on screen for, set by the delay timer below — so a call that
+  // answers within the window never shows one. When the oldest operation ends, the next takes over.
   const [shownId, setShownId] = useState<string | null>(null);
 
   useEffect(() => {
@@ -62,14 +74,39 @@ export default function NdmspcActivityOverlay({
     return () => window.clearTimeout(timer);
   }, [activeId, delayMs]);
 
-  if (state.active === null || state.active.id !== shownId) return null;
+  if (shown === null || shown.activity.id !== shownId) return null;
+  // A remote wait with no Cancel is the viewer's own to close (a guest cannot stop the room's work).
+  // Closing also drops dismissals for jobs the room no longer lists, so the set stays small on its own.
+  const close =
+    shown.source === "remote" && shown.activity.cancel === undefined
+      ? () =>
+          setDismissed((current) => {
+            const live = new Set(remote.map((one) => one.id));
+            const kept = new Set([...current].filter((id) => live.has(id)));
+            kept.add(shown.activity.id);
+            return kept;
+          })
+      : undefined;
   // Keyed on the operation: a new one starts a fresh dialog (and a fresh elapsed count).
   return (
-    <BlockingDialog key={state.active.id} activity={state.active} count={state.operations.length} />
+    <BlockingDialog
+      key={shown.activity.id}
+      activity={shown.activity}
+      count={shown.count}
+      close={close}
+    />
   );
 }
 
-function BlockingDialog({ activity, count }: { activity: NdmspcActivity; count: number }) {
+function BlockingDialog({
+  activity,
+  count,
+  close,
+}: {
+  activity: NdmspcActivity;
+  count: number;
+  close?: (() => void) | undefined;
+}) {
   const elapsed = useElapsed(activity.startedAt);
   // The room's readings are published by its session (see room/readings): this dialog is app-wide, so
   // it cannot reach the session's snapshot to ask for them itself.
@@ -80,7 +117,7 @@ function BlockingDialog({ activity, count }: { activity: NdmspcActivity; count: 
       open
       modal
       disablePointerDismissal
-      // Escape is the other way a modal closes; keep it open until the operation ends.
+      // Escape is the other way a modal closes; keep it open until the operation ends (or Close).
       onOpenChange={(_open, details) => details.preventUnmountOnClose()}
     >
       <DialogContent
@@ -118,14 +155,21 @@ function BlockingDialog({ activity, count }: { activity: NdmspcActivity; count: 
           <p className="text-[11px] text-muted-foreground">+{count - 1} more waiting…</p>
         ) : null}
 
-        {/* Only an operation that can be cancelled offers the button; the rest is a pure wait. */}
-        {activity.cancel === undefined ? null : (
+        {/* Cancel when the wait can be stopped; else Close (a remote wait the viewer cannot cancel) —
+            hides it for the rest of that job. A wait with neither is a pure wait. */}
+        {activity.cancel !== undefined ? (
           <DialogFooter>
             <Button type="button" variant="outline" size="sm" onClick={() => activity.cancel?.()}>
               Cancel
             </Button>
           </DialogFooter>
-        )}
+        ) : close !== undefined ? (
+          <DialogFooter>
+            <Button type="button" variant="outline" size="sm" onClick={close}>
+              Close
+            </Button>
+          </DialogFooter>
+        ) : null}
       </DialogContent>
     </Dialog>
   );
