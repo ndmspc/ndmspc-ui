@@ -4,9 +4,10 @@
  * The room toolbar's actions, in the shape the app bar's account menu uses: the odd jobs that would
  * otherwise each take a button of the row. What stays in the row is what is used while working —
  * Storage, and the connection's own state beside it; everything that changes how the room is reached
- * (its access level, connecting, the message log) and what is done *to* it (editing it) lives here.
+ * (its access level, connecting, the message log, reading its tools again) and what is done *to* it
+ * (editing it) lives here.
  */
-import { MoreVertical, Plug, ScrollText, Settings, Unplug } from "lucide-react";
+import { Loader2, MoreVertical, Plug, RefreshCw, ScrollText, Settings, Unplug } from "lucide-react";
 
 import type { NdmspcRoomAccessLevel } from "../../rooms/types";
 import { cn } from "../../utils";
@@ -36,6 +37,10 @@ export interface RoomMenuProps {
   onLogs: () => void;
   /** Whether the message log is showing. */
   logsOpen?: boolean;
+  /** Read the room's tool list again; omitted hides the item. */
+  onRefreshTools?: () => void;
+  /** Whether the tool list is being read. */
+  toolsLoading?: boolean;
   /** Open the room's settings — what the room is, and what this view talks to. */
   onSettings: () => void;
   className?: string;
@@ -52,6 +57,8 @@ export default function RoomMenu({
   onDisconnect,
   onLogs,
   logsOpen = false,
+  onRefreshTools,
+  toolsLoading = false,
   onSettings,
   className,
 }: RoomMenuProps) {
@@ -117,6 +124,16 @@ export default function RoomMenu({
           <ScrollText className={cn(ICON, logsOpen && "text-primary")} />
           {logsOpen ? "Hide the messages" : "Messages"}
         </MenuItem>
+        {onRefreshTools === undefined ? null : (
+          <MenuItem onClick={onRefreshTools} disabled={toolsLoading}>
+            {toolsLoading ? (
+              <Loader2 className={cn(ICON, "animate-spin")} />
+            ) : (
+              <RefreshCw className={ICON} />
+            )}
+            Refresh tools
+          </MenuItem>
+        )}
 
         <MenuSeparator />
 

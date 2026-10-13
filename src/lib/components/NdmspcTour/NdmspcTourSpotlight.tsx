@@ -15,12 +15,13 @@
  * resizes.
  */
 import { PartyPopper, X } from "lucide-react";
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useLayoutEffect, useState, useSyncExternalStore } from "react";
 import type { CSSProperties } from "react";
 import { createPortal } from "react-dom";
 
-import { getTourState, startToolTour, subscribeTour, tourLabelOf } from "../../tour";
+import { getTourState, startToolTour, subscribeTour, tourLabelOf, tourTree } from "../../tour";
 import type { NdmspcTourPlacement, NdmspcTourStep } from "../../tour";
+import InlineMarkdown from "../common/InlineMarkdown";
 import { Button } from "../ui/button";
 
 /** How far the hole extends past the target's own edges. */
@@ -160,13 +161,13 @@ function Celebration() {
   );
 }
 
-/** The tool tours the room offers: one button per tool, which starts that tool's own tour. */
+/** The tours the room offers: one button each, which starts that tour (a tool may offer several). */
 function TourTools() {
   const context = useSyncExternalStore(subscribeTour, getTourState).context;
   // A read-only room has no tours to start (a tour runs tools, and the link may only look).
   if (context.readOnly) return null;
-  const withTours = context.tools.filter((tool) => (tool.tutorial?.steps.length ?? 0) > 0);
-  if (withTours.length === 0) return null;
+  const tours = tourTree(context.tools);
+  if (tours.length === 0) return null;
   return (
     <div className="mt-3">
       <p className="text-[10px] tracking-wide text-muted-foreground uppercase">Guided tours</p>
@@ -175,15 +176,15 @@ function TourTools() {
         behind the ? next to the session, inside the room, whenever you want them again.
       </p>
       <div className="mt-2 flex flex-wrap gap-1.5">
-        {withTours.map((tool) => (
+        {tours.map((entry) => (
           <Button
-            key={tool.name}
+            key={`${entry.tool.name}#${entry.index}`}
             type="button"
             size="sm"
             variant="secondary"
-            onClick={() => startToolTour(tool.name)}
+            onClick={() => startToolTour(entry.tool.name, entry.index)}
           >
-            {tourLabelOf(tool)}
+            {tourLabelOf(entry)}
           </Button>
         ))}
       </div>
@@ -235,7 +236,11 @@ function Callout({
           <X className="h-3.5 w-3.5" />
         </button>
       </div>
-      <p className="mt-1 text-[12px] leading-5 break-words text-muted-foreground">{step.body}</p>
+      {/* Authored as inline markdown, the way the rest of the app's copy is: `code` for a key or a file
+          name, **bold** for the control to press. */}
+      <p className="mt-1 text-[12px] leading-5 break-words text-muted-foreground">
+        <InlineMarkdown text={step.body} />
+      </p>
       {step.celebrate === true ? <TourTools /> : null}
       <div className="mt-3 flex items-center gap-2">
         <span className="text-[10px] tracking-wide text-muted-foreground uppercase tabular-nums">
@@ -278,6 +283,18 @@ function calloutStyle(rect: DOMRect | null, placement?: NdmspcTourPlacement): CS
   const height = window.innerHeight;
   const margin = 12;
   const box = Math.min(360, width - 16);
+  // Beside the target rather than over it or above/below: a target as tall as its pane (the pads) leaves
+  // no room below or above, and the card reads better next to what it is about than squeezed under it.
+  // The room it has is what the screen leaves on that side, so it is capped to it (with a floor, so it
+  // scrolls rather than disappearing).
+  if (placement === "left" || placement === "right") {
+    const beside = placement === "left" ? rect.left : width - rect.right;
+    const card = Math.max(160, Math.min(box, beside - margin * 2));
+    const top = Math.max(8, Math.min(rect.top, height - 168));
+    const anchor: CSSProperties =
+      placement === "left" ? { right: width - rect.left + margin } : { left: rect.right + margin };
+    return { ...anchor, top, width: card, maxHeight: height - top - 8, overflowY: "auto" };
+  }
   const left = Math.max(8, Math.min(rect.left + rect.width / 2 - box / 2, width - box - 8));
   const below = height - rect.bottom - margin - 8;
   const above = rect.top - margin - 8;
@@ -295,7 +312,11 @@ function calloutStyle(rect: DOMRect | null, placement?: NdmspcTourPlacement): CS
 function useElementRect(element: HTMLElement | null): DOMRect | null {
   const [rect, setRect] = useState<DOMRect | null>(null);
 
-  useEffect(() => {
+  // Measured before the browser paints, not after: a step whose target has just changed would otherwise
+  // be painted once where the previous step's was, and only then move — the flicker between steps. Called
+  // directly: a hook may not be passed around as a value (the React Compiler rejects it), and on the
+  // server a layout effect is a no-op anyway — effects do not run there.
+  useLayoutEffect(() => {
     // Nothing to measure (no target, or one that has unmounted): drop the reading. A detached element
     // reports an all-zero rectangle, which would otherwise place the card and the hole at the top-left.
     if (element === null || !element.isConnected) {
@@ -310,13 +331,23 @@ function useElementRect(element: HTMLElement | null): DOMRect | null {
         return;
       }
       const next = element.getBoundingClientRect();
-      setRect(next.width === 0 && next.height === 0 ? null : next);
+      const value = next.width === 0 && next.height === 0 ? null : next;
+      // Keep the reading when nothing moved: a fresh `DOMRect` each time is a new object, so it would
+      // re-render the card and the hole for nothing — and a busy page (a job running mid-tour) produces
+      // those measurements in bursts.
+      setRect((current) => (sameRect(current, value) ? current : value));
     };
     const update = () => {
       window.cancelAnimationFrame(frame);
       frame = window.requestAnimationFrame(measure);
     };
-    element.scrollIntoView({ block: "center", inline: "nearest" });
+    // Measure **now**, not on the next frame: a step whose target has just changed must not be drawn
+    // where the previous step's was and then jump — that reading, one frame late, is the flicker between
+    // steps (most visible moving between a table's columns, each a target of its own).
+    measure();
+    // `nearest` scrolls only as far as it takes to bring the target in. Centring re-scrolled the page on
+    // every step, which the card (positioned from the target) read as jumping about.
+    element.scrollIntoView({ block: "nearest", inline: "nearest" });
     update();
     window.addEventListener("resize", update);
     window.addEventListener("scroll", update, true);
@@ -331,4 +362,10 @@ function useElementRect(element: HTMLElement | null): DOMRect | null {
   }, [element]);
 
   return rect;
+}
+
+/** Whether two readings are the same rectangle (`DOMRect` is never the same object twice). */
+function sameRect(a: DOMRect | null, b: DOMRect | null): boolean {
+  if (a === null || b === null) return a === b;
+  return a.left === b.left && a.top === b.top && a.width === b.width && a.height === b.height;
 }

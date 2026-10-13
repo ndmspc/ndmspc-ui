@@ -2,14 +2,15 @@
  * NDMSPC UI — the room's own settings.
  *
  * The room from the inside: what it **is** — the size it runs at, and a config to put into it (the
- * same form the rooms view's Edit opens) — and what this *view* talks to, its `/api` URL and the tool
- * list it reads. Gathering them here is what keeps the room's bar down to what is used while working.
+ * same form the rooms view's Edit opens) — and what this *view* talks to, its `/api` URL. Gathering
+ * them here is what keeps the room's bar down to what is used while working.
  *
- * Changing the size is applied to the room itself: the cluster replaces its revision, so the dialog
- * says the room is preparing and reads the router until it is back, rather than closing on a change
- * whose outcome the user cannot see.
+ * Each is a **tab** of its own, so the dialog opens on the room without pushing the rest down the page.
+ * Saving the room hands the change to the cluster and **closes**: the room rolls its revision on its
+ * own, and the room pane behind the dialog is what shows it. A refusal keeps the dialog up with its
+ * reason, so the choice can be corrected.
  */
-import { Loader2, Plug, RefreshCw, Trash2, Unplug } from "lucide-react";
+import { Plug, Trash2, Unplug } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
 import { forgetSavedSteps } from "../../explorer/state";
@@ -17,15 +18,9 @@ import { NdmspcRoomClient } from "../../rooms/NdmspcRoomClient";
 import type { NdmspcRoomConfig, NdmspcRoomProfile } from "../../rooms/types";
 import { RoomForm } from "../NdmspcRooms/dialogs";
 import { Button } from "../ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "../ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "../ui/dialog";
 import { Input } from "../ui/input";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "../ui/tabs";
 
 export interface RoomSettingsDialogProps {
   open: boolean;
@@ -50,30 +45,21 @@ export interface RoomSettingsDialogProps {
   placeholder?: string;
   /** Whether a connection is live or being made — the URL is fixed while it is. */
   connectionActive: boolean;
-  /** Whether the socket is up. */
-  connected: boolean;
   onConnect: () => void;
   onDisconnect: () => void;
-  /** Read the tool list again. */
-  onRefreshTools: () => void;
-  /** Whether the tool list is being read. */
-  toolsLoading?: boolean;
 }
-
-/** What the dialog is doing after a change was sent. */
-type Outcome = { kind: "done" } | { kind: "failed"; error: string } | null;
 
 /**
  * The steps this browser has saved for the room.
  *
  * A saved step opens on the values it was written with, which outlive the default its tool declares, so
  * this is the way to let them all go at once. It is its own component so the confirmation goes with it:
- * mounting it is what starts a visit to the dialog, and unmounting is what ends one.
+ * mounting it is what starts a visit to the tab, and unmounting is what ends one.
  */
 function SavedSteps() {
   const [forgotten, setForgotten] = useState(false);
   return (
-    <section className="flex items-start justify-between gap-3 border-t border-border pt-3">
+    <section className="flex items-start justify-between gap-3">
       <div className="flex flex-col gap-0.5">
         <span className="text-xs font-medium text-foreground">Saved steps</span>
         <span className="text-[11px] leading-5 text-muted-foreground">
@@ -115,11 +101,8 @@ export default function RoomSettingsDialog({
   onApiUrlChange,
   placeholder,
   connectionActive,
-  connected,
   onConnect,
   onDisconnect,
-  onRefreshTools,
-  toolsLoading = false,
 }: RoomSettingsDialogProps) {
   const client = useMemo(
     () =>
@@ -136,7 +119,8 @@ export default function RoomSettingsDialog({
   const [defaultProfile, setDefaultProfile] = useState("");
   const [currentProfile, setCurrentProfile] = useState("");
   const [applying, setApplying] = useState(false);
-  const [outcome, setOutcome] = useState<Outcome>(null);
+  /** Why the last save was refused; "" while none was. */
+  const [applyError, setApplyError] = useState("");
 
   // Read the deployment's sizes and this room's own, so the form opens on what the room is now.
   useEffect(() => {
@@ -158,50 +142,30 @@ export default function RoomSettingsDialog({
     };
   }, [open, client, roomId]);
 
-  // The room was changed, so the cluster is rolling it. Read the router until it is up again, so the
-  // dialog says what is happening; bounded, so a room that never comes back does not leave it reading.
-  useEffect(() => {
-    if (outcome?.kind !== "done") return;
-    const read = () => {
-      client
-        .list()
-        .then((answer) => {
-          if (answer.rooms.find((room) => room.room === roomId)?.ready === true) setOutcome(null);
-        })
-        .catch(() => {});
-    };
-    const timer = window.setInterval(read, 3000);
-    const stop = window.setTimeout(() => setOutcome(null), 120_000);
-    return () => {
-      window.clearInterval(timer);
-      window.clearTimeout(stop);
-    };
-  }, [outcome, client, roomId]);
-
   const submit = (room: string, profile: string, config: NdmspcRoomConfig | null) => {
     setApplying(true);
+    setApplyError("");
     const applied =
       config === null
         ? client.open(room, { profile }).then(() => undefined)
         : client.importRoom(room, config, profile).then(() => undefined);
     void applied
       .then(() => {
-        setOutcome({ kind: "done" });
+        // The change is handed to the room, which rolls its revision on its own. The dialog's own work
+        // is done, so it closes rather than narrating what the room pane behind it already shows.
         onUpdated?.();
+        onOpenChange(false);
       })
       .catch((error: unknown) => {
-        setOutcome({
-          kind: "failed",
-          error: error instanceof Error ? error.message : "Could not update the room",
-        });
+        setApplyError(error instanceof Error ? error.message : "Could not update the room");
       })
       .finally(() => setApplying(false));
   };
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[85vh] overflow-auto">
-        <DialogHeader>
+      <DialogContent className="flex h-[70vh] flex-col gap-3">
+        <DialogHeader className="shrink-0">
           <DialogTitle>Room settings</DialogTitle>
           <DialogDescription>
             What the room is — the size it runs at, and a config to put into it — and what this view
@@ -209,121 +173,81 @@ export default function RoomSettingsDialog({
           </DialogDescription>
         </DialogHeader>
 
-        {outcome === null ? (
-          <div className="flex flex-col gap-4">
+        <Tabs defaultValue="room" className="flex min-h-0 flex-1 flex-col">
+          <TabsList className="shrink-0">
+            <TabsTrigger value="room">The room</TabsTrigger>
+            {showUrl ? <TabsTrigger value="view">This view</TabsTrigger> : null}
+            <TabsTrigger value="steps">Saved steps</TabsTrigger>
+          </TabsList>
+
+          {/* The tabs share one height, so switching them neither resizes nor re-centres the dialog; the
+              panel scrolls when what a tab holds is taller than the dialog. */}
+          <div className="min-h-0 flex-1 overflow-y-auto pr-1">
             {/* The room itself: the same fields, and the same operation, as the rooms view's Edit. */}
-            <section className="flex flex-col gap-2">
-              <span className="text-xs font-medium text-foreground">The room</span>
-              <span className="text-[11px] leading-5 text-muted-foreground">
-                Changing the size is applied to the room itself: the cluster rolls it onto a new
-                revision and it comes back with its session. A config put in here is imported into
-                it.
-              </span>
-              <RoomForm
-                room={roomId}
-                busy={applying}
-                busyLabel={`updating ${roomId}`}
-                profiles={profiles}
-                defaultProfile={currentProfile === "" ? defaultProfile : currentProfile}
-                onSubmit={submit}
-                onCancel={() => onOpenChange(false)}
-              />
-            </section>
+            <TabsContent value="room" className="pt-1">
+              <section className="flex flex-col gap-2">
+                <span className="text-[11px] leading-5 text-muted-foreground">
+                  Changing the size is applied to the room itself: the cluster rolls it onto a new
+                  revision and it comes back with its session. A config put in here is imported into
+                  it.
+                </span>
+                <RoomForm
+                  room={roomId}
+                  busy={applying}
+                  busyLabel={`updating ${roomId}`}
+                  profiles={profiles}
+                  defaultProfile={currentProfile === "" ? defaultProfile : currentProfile}
+                  onSubmit={submit}
+                  onCancel={() => onOpenChange(false)}
+                />
+                {applyError === "" ? null : (
+                  <p className="text-[11px] text-destructive">{applyError}</p>
+                )}
+              </section>
+            </TabsContent>
 
             {/* This view: where it points, and what the room offers through it. */}
             {showUrl ? (
-              <section className="flex flex-col gap-1.5 border-t border-border pt-3">
-                <span className="text-xs font-medium text-foreground">
-                  This view — the room API URL
-                </span>
-                <span className="text-[11px] leading-5 text-muted-foreground">
-                  The socket, the tools and the pads all go through it. Press Enter, or Connect, to
-                  apply it.
-                </span>
-                <div className="flex items-center gap-2">
-                  <Input
-                    value={apiUrl}
-                    disabled={connectionActive}
-                    onChange={(event) => onApiUrlChange(event.target.value)}
-                    onKeyDown={(event) => {
-                      if (event.key === "Enter") onConnect();
-                    }}
-                    placeholder={placeholder}
-                    aria-label="Room API URL"
-                  />
-                  {connectionActive ? (
-                    <Button type="button" variant="outline" size="sm" onClick={onDisconnect}>
-                      <Unplug className="h-3.5 w-3.5" />
-                      Disconnect
-                    </Button>
-                  ) : (
-                    <Button type="button" size="sm" onClick={onConnect}>
-                      <Plug className="h-3.5 w-3.5" />
-                      Connect
-                    </Button>
-                  )}
-                </div>
-              </section>
+              <TabsContent value="view" className="pt-1">
+                <section className="flex flex-col gap-1.5">
+                  <span className="text-[11px] leading-5 text-muted-foreground">
+                    The socket, the tools and the pads all go through it. Press Enter, or Connect,
+                    to apply it.
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <Input
+                      value={apiUrl}
+                      disabled={connectionActive}
+                      onChange={(event) => onApiUrlChange(event.target.value)}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter") onConnect();
+                      }}
+                      placeholder={placeholder}
+                      aria-label="Room API URL"
+                    />
+                    {connectionActive ? (
+                      <Button type="button" variant="outline" size="sm" onClick={onDisconnect}>
+                        <Unplug className="h-3.5 w-3.5" />
+                        Disconnect
+                      </Button>
+                    ) : (
+                      <Button type="button" size="sm" onClick={onConnect}>
+                        <Plug className="h-3.5 w-3.5" />
+                        Connect
+                      </Button>
+                    )}
+                  </div>
+                </section>
+              </TabsContent>
             ) : null}
 
-            <section className="flex items-start justify-between gap-3 border-t border-border pt-3">
-              <div className="flex flex-col gap-0.5">
-                <span className="text-xs font-medium text-foreground">Tool list</span>
-                <span className="text-[11px] leading-5 text-muted-foreground">
-                  Read what the room offers again — its tools are listed once when it connects.
-                </span>
-              </div>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="shrink-0"
-                disabled={!connected || toolsLoading}
-                onClick={onRefreshTools}
-                title="Refresh the tool list"
-              >
-                {toolsLoading ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <RefreshCw className="h-3.5 w-3.5" />
-                )}
-                Refresh
-              </Button>
-            </section>
-
             {/* The steps saved in this browser: a saved step opens on the values it was written with, which
-                can outlive the default its tool declares. This is the way to let them all go at once. */}
-            {open ? <SavedSteps /> : null}
+              can outlive the default its tool declares. This is the way to let them all go at once. */}
+            <TabsContent value="steps" className="pt-1">
+              <SavedSteps />
+            </TabsContent>
           </div>
-        ) : (
-          <>
-            <div className="flex flex-col gap-2">
-              <span className="text-xs font-medium text-foreground">
-                {outcome.kind === "failed" ? "Could not update the room" : "The room is preparing"}
-              </span>
-              <span className="text-[11px] leading-5 text-muted-foreground">
-                {outcome.kind === "failed"
-                  ? outcome.error
-                  : "What it runs at has changed, so the cluster is replacing its revision — it comes back on its own. This page is the one it served before, so reload to reconnect to it."}
-              </span>
-              {outcome.kind === "failed" ? null : (
-                <span className="flex items-center gap-1.5 text-[11px] text-amber-600">
-                  <Loader2 className="h-3 w-3 animate-spin" />
-                  Waiting for the room to come back…
-                </span>
-              )}
-            </div>
-            <DialogFooter>
-              {outcome.kind === "failed" ? null : (
-                <Button variant="outline" onClick={() => window.location.reload()}>
-                  <RefreshCw className="h-3.5 w-3.5" />
-                  Reload
-                </Button>
-              )}
-              <Button onClick={() => setOutcome(null)}>Close</Button>
-            </DialogFooter>
-          </>
-        )}
+        </Tabs>
       </DialogContent>
     </Dialog>
   );

@@ -73,7 +73,9 @@ export default function NdmspcSettingsDialog({ open, onOpenChange }: NdmspcSetti
 
   const resetTour = () => {
     forgetTour();
-    setDone("The tour will start again on its own the next time this app is opened.");
+    setDone(
+      "All tours are forgotten: the workflow tour starts on its own again the next time this app is opened, and no tour is ticked as finished.",
+    );
   };
 
   const clearAll = () => {
@@ -178,9 +180,11 @@ export default function NdmspcSettingsDialog({ open, onOpenChange }: NdmspcSetti
               <>
                 <section className="flex items-start justify-between gap-3">
                   <div className="flex flex-col gap-0.5">
-                    <span className="text-xs font-medium text-foreground">Guided tour</span>
+                    <span className="text-xs font-medium text-foreground">Guided tours</span>
                     <span className="text-[11px] text-muted-foreground">
-                      Forget that the tour has been shown, so it starts on its own again.
+                      Forget that the tours have been shown, and which ones you have finished: the
+                      workflow tour starts on its own again, and the tick beside every tour you have
+                      walked goes.
                     </span>
                   </div>
                   <Button
@@ -191,7 +195,7 @@ export default function NdmspcSettingsDialog({ open, onOpenChange }: NdmspcSetti
                     onClick={resetTour}
                   >
                     <RotateCcw className="h-3.5 w-3.5" />
-                    Reset tour
+                    Forget tours
                   </Button>
                 </section>
 

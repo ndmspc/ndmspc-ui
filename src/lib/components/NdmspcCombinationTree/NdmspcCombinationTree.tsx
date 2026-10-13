@@ -6,7 +6,7 @@
  * marked. It reads the tree the server pushes in an `ngnt` frame, so it shares the room's single
  * websocket and needs none of its own.
  */
-import { ChevronDown, ChevronRight, Network, Plus, X } from "lucide-react";
+import { Network, Plus, X } from "lucide-react";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import type { NdmspcRoomSession } from "../../room/NdmspcRoomSession";
@@ -14,6 +14,7 @@ import type { NdmspcCombinationNode } from "../../room/types";
 import { groupOfAction } from "../../explorer/group";
 import { controlToolName } from "../../tools";
 import { cn } from "../../utils";
+import TreeRow from "../common/TreeRow";
 import { Button } from "../ui/button";
 
 /**
@@ -289,49 +290,25 @@ function CombinationNode({
 
   return (
     <div>
-      <div ref={row} className="flex items-start gap-0.5" style={{ paddingLeft: depth * 12 }}>
-        {hasChildren ? (
-          <button
-            type="button"
-            onClick={() => onToggle(node.id)}
-            title={isCollapsed ? "Expand" : "Collapse"}
-            aria-expanded={!isCollapsed}
-            className="mt-1.5 shrink-0 rounded p-0.5 text-muted-foreground transition-colors hover:text-foreground"
-          >
-            {isCollapsed ? (
-              <ChevronRight className="h-3 w-3" />
-            ) : (
-              <ChevronDown className="h-3 w-3" />
-            )}
-          </button>
-        ) : (
-          <span className="mt-1.5 w-4 shrink-0" aria-hidden="true" />
-        )}
-        <button
-          type="button"
+      <div ref={row}>
+        <TreeRow
+          depth={depth}
+          label={node.label === "" ? action : node.label}
+          detail={
+            <>
+              <span className="font-mono">{action}</span>
+              {node.id === "" ? "" : ` · ${node.id}`}
+            </>
+          }
+          expandable={hasChildren}
+          expanded={!isCollapsed}
+          onToggle={() => onToggle(node.id)}
+          selected={selected === node.id}
+          onSelect={() => onSelect(node.id, nodePath)}
           title={node.action}
-          onClick={() => onSelect(node.id, nodePath)}
-          className={cn(
-            "block flex-1 rounded-md px-2 py-1.5 text-left text-xs transition-colors",
-            selected === node.id
-              ? "bg-primary/10 text-foreground"
-              : "text-muted-foreground hover:bg-muted hover:text-foreground",
-          )}
-        >
-          <span className="flex items-center gap-1.5">
-            <span className="truncate font-medium">{node.label === "" ? action : node.label}</span>
-            {isActive ? (
-              <span
-                className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500"
-                title="Live combination"
-              />
-            ) : null}
-          </span>
-          <span className="mt-0.5 block text-[10px] text-muted-foreground">
-            <span className="font-mono">{action}</span>
-            {node.id === "" ? "" : ` · ${node.id}`}
-          </span>
-        </button>
+          marker={isActive}
+          markerTitle="Live combination"
+        />
       </div>
       {hasChildren && !isCollapsed ? (
         <div>

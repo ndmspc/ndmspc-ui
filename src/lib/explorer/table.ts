@@ -20,6 +20,15 @@ export interface NdmspcTableColumn {
   format?: string;
   /** Whether the cell is shown but not editable (a label). */
   readOnly?: boolean;
+  /**
+   * For a read-only cell, the **row key** whose value is shown on hover instead of the cell's own text
+   * (a projection's axis, whose row carries the axis title beside its name).
+   */
+  hint?: string;
+  /** How a numeric cell's text sits: `center` by default, else `left`/`right`. */
+  align?: "left" | "center" | "right";
+  /** The width class a numeric column's cells share, when the default is not the right size. */
+  width?: string;
 }
 
 /** Whether a property is a table: `format:"table"` with at least one column. */
@@ -35,12 +44,16 @@ export function columnsOf(property: Record<string, unknown>): NdmspcTableColumn[
   for (const value of columns) {
     const column = asObject(value);
     if (column === undefined || typeof column["key"] !== "string") continue;
+    const align = column["align"];
     out.push({
       key: column["key"],
       ...(typeof column["title"] === "string" ? { title: column["title"] } : {}),
       ...(typeof column["type"] === "string" ? { type: column["type"] } : {}),
       ...(typeof column["format"] === "string" ? { format: column["format"] } : {}),
       ...(column["readOnly"] === true ? { readOnly: true } : {}),
+      ...(typeof column["hint"] === "string" ? { hint: column["hint"] } : {}),
+      ...(align === "left" || align === "center" || align === "right" ? { align } : {}),
+      ...(typeof column["width"] === "string" ? { width: column["width"] } : {}),
     });
   }
   return out;

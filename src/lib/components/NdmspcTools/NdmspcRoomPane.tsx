@@ -72,8 +72,9 @@ export interface NdmspcRoomPaneProps {
   explorerLabel?: string;
   /** Opens the room's server info; the memory chip uses it to explain a reading that is not ok. */
   onOpenInfo?: () => void;
-  /** Called with a tool's full name when the user picks one, to start its guided tour. */
-  onToolTour?: (tool: string) => void;
+  /** Called with a tool's full name when the user picks one, to start its guided tour (the first of the
+   *  tours it offers — the tools list names tools, not tours). */
+  onToolTour?: (tool: string, index: number) => void;
   /**
    * Opens Help (the room walkthrough and the tool reference) — offered as a `?` beside the group, so
    * what the room is looking at is where what it is looking at is explained.
@@ -287,10 +288,12 @@ export default function NdmspcRoomPane({
               onClick={() => {
                 if (saveCombinationState()) notify({ level: "success", title: "Room state saved" });
               }}
-              disabled={!combination.dirty}
+              // Nothing to press while auto-save writes for us: the button is how the state is written by
+              // hand, and with the setting on there is nothing for it to do.
+              disabled={autoSave || !combination.dirty}
               title={
                 autoSave
-                  ? "Saving automatically in this browser — press to write it now"
+                  ? "Saving automatically in this browser"
                   : "Save this room's state in this browser"
               }
               aria-label="Save the room's state"
@@ -359,14 +362,18 @@ export default function NdmspcRoomPane({
           title={toolsLabel}
           {...(group === undefined || group === "" ? {} : { group })}
           {...(onGroupChange === undefined ? {} : { onGroupChange })}
-          {...(onToolTour === undefined ? {} : { onSelectTool: onToolTour })}
+          {...(onToolTour === undefined
+            ? {}
+            : { onSelectTool: (name: string) => onToolTour(name, 0) })}
         />
       ) : (
         <NdmspcMcpTools
           apiUrl={apiUrl}
           session={session}
           title={toolsLabel}
-          {...(onToolTour === undefined ? {} : { onSelectTool: onToolTour })}
+          {...(onToolTour === undefined
+            ? {}
+            : { onSelectTool: (name: string) => onToolTour(name, 0) })}
         />
       )}
 

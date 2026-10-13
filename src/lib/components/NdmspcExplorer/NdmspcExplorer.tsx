@@ -25,10 +25,11 @@ import type { ReactNode } from "react";
 import { groupOfAction, shownGroupOf } from "../../explorer/group";
 import type { NdmspcRoomSession } from "../../room/NdmspcRoomSession";
 import { groupTools } from "../../tools";
-import { tourLabelOf } from "../../tour";
+import { finishedTours, subscribeFinishedTour, tourTree } from "../../tour";
 import { cn } from "../../utils";
 import NdmspcActionDialog from "../NdmspcDialog/NdmspcActionDialog";
 import NdmspcPadView from "../NdmspcPadView";
+import NdmspcTourTree from "../NdmspcTour/NdmspcTourTree";
 import { Button } from "../ui/button";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "../ui/resizable";
 import NdmspcCombinationEditor from "./NdmspcCombinationEditor";
@@ -58,8 +59,8 @@ export interface NdmspcExplorerProps {
   padsEmpty?: ReactNode;
   /** Called with a session id to switch the room to it (shared — every client follows). */
   onSessionChange?: (id: string) => void;
-  /** Starts a tool's tour; the no-session view lists the group's tools with a Tour each. */
-  onToolTour?: (tool: string) => void;
+  /** Starts one of a tool's tours; the no-session view lists the group's tours. */
+  onToolTour?: (tool: string, index: number) => void;
   /**
    * Whether the run dialog is open, when the caller (the room bar) owns that. Without one the pane keeps
    * its own — the dialog is the same either way; this is only who holds the open state.
@@ -140,7 +141,9 @@ export default function NdmspcExplorer({
   // group's guided tours below — each listed by what it does (its own name and description) rather than
   // by a tool's name, since a tour is a way in without a session.
   const noSession = activeGroup !== "" && !state.sessions.some((one) => one.group === activeGroup);
-  const groupTours = scoped.filter((tool) => (tool.tutorial?.steps.length ?? 0) > 0);
+  const groupTours = tourTree(scoped);
+  // Which of those tours have been walked to their end in this browser, so the list below can tick them.
+  const finished = useSyncExternalStore(subscribeFinishedTour, finishedTours, finishedTours);
   // The combination pane reads as one combination whose **first level is the session itself**: the root
   // step's picker is the room's sessions and its Delete closes one. With no session yet the pane shows the
   // fresh root form — filling it in and running it is how a session starts. Nothing here names a tool, so
@@ -168,32 +171,17 @@ export default function NdmspcExplorer({
         {...(runOpen === undefined ? {} : { runOpen })}
         {...(onRunClose === undefined ? {} : { onRunClose })}
       />
-      {/* A group with no session yet still offers its guided tours, under the form that starts one. */}
-      {noSession && groupTours.length > 0 ? (
-        <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-auto border-t border-border p-4">
-          {groupTours.map((tool) => (
-            <div key={tool.name} className="flex items-start gap-2 text-[11px]">
-              <div className="min-w-0">
-                <p className="truncate font-medium text-foreground">{tourLabelOf(tool)}</p>
-                {tool.tutorial?.description === undefined ||
-                tool.tutorial.description === "" ? null : (
-                  <p className="leading-4 text-muted-foreground">{tool.tutorial.description}</p>
-                )}
-              </div>
-              {onToolTour === undefined ? null : (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="xs"
-                  className="ml-auto shrink-0"
-                  title="It walks you through this, a step at a time"
-                  onClick={() => onToolTour(tool.name)}
-                >
-                  Start the tour
-                </Button>
-              )}
-            </div>
-          ))}
+      {/* The group's guided tours, under the form. With no session yet they are a way in, so they fill what
+          the pane has left; with one running they are kept there — a tour can be taken again, or found when
+          it is wanted — capped and scrolled, so the editor above keeps the pane. */}
+      {groupTours.length > 0 ? (
+        <div
+          className={cn(
+            "flex flex-col overflow-auto border-t border-border p-4",
+            noSession ? "min-h-0 flex-1" : "max-h-[40%] shrink-0",
+          )}
+        >
+          <NdmspcTourTree tools={scoped} onStart={onToolTour} finished={finished} />
         </div>
       ) : null}
     </div>

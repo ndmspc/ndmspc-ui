@@ -208,7 +208,7 @@ function toTool(value: unknown): NdmspcMcpTool {
   const dependsOn = dependsOnOf(tool["_meta"]);
   const runButton = runButtonOf(tool["_meta"]);
   const explorer = explorerOf(tool["_meta"]);
-  const tutorial = tutorialOf(tool["_meta"]);
+  const tutorials = tutorialsOf(tool["_meta"]);
   // What the tool says about itself beyond its name: its key, its group, what that group is called, and
   // the role of a platform control tool. Any of them absent means the room did not publish it.
   const action = metaString(tool["_meta"], "ndmspc.io/action");
@@ -223,7 +223,7 @@ function toTool(value: unknown): NdmspcMcpTool {
     ...(dependsOn.length === 0 ? {} : { dependsOn }),
     ...(runButton ? {} : { runButton: false }),
     ...(explorer ? {} : { explorer: false }),
-    ...(tutorial === undefined ? {} : { tutorial }),
+    ...(tutorials.length === 0 ? {} : { tutorials }),
     ...(action === "" ? {} : { action }),
     ...(group === "" ? {} : { group }),
     ...(groupLabel === "" ? {} : { groupLabel }),
@@ -238,22 +238,42 @@ function metaString(meta: unknown, key: string): string {
 }
 
 /**
- * The guided tour a tool declared under `_meta["ndmspc.io/tutorial"]`: what it is called, what it does,
- * and its steps in order. A tool that declares none (or declares one with no steps) offers no tour.
+ * The guided tours a tool declared: `_meta["ndmspc.io/tutorials"]` (an **array** — a tool may offer more
+ * than one), else the single `_meta["ndmspc.io/tutorial"]` that a tool with just one publishes. Each is
+ * what it is called, what it does, and its steps in order; one with no steps is not a tour and is left
+ * out, so a tool that declares none offers none.
  *
  * A room built before tours were named publishes its steps on their own, with no name or description to
  * offer them by. That shape is read too, so such a room still offers its tours — listed by the tool's
  * own name instead, until it runs a build that names them.
  */
-function tutorialOf(meta: unknown): NdmspcTutorial | undefined {
-  if (!isRecord(meta)) return undefined;
-  const declared = meta["ndmspc.io/tutorial"];
-  const named = isRecord(declared) ? declared : {};
-  const steps = tutorialStepsOf(Array.isArray(declared) ? declared : named["steps"]);
+function tutorialsOf(meta: unknown): NdmspcTutorial[] {
+  if (!isRecord(meta)) return [];
+  const declared = meta["ndmspc.io/tutorials"];
+  if (Array.isArray(declared)) {
+    const out: NdmspcTutorial[] = [];
+    for (const entry of declared) {
+      const one = tutorialOf(entry);
+      if (one !== undefined) out.push(one);
+    }
+    return out;
+  }
+  // The single form — and where the old "the steps are the array" shape arrives.
+  const single = meta["ndmspc.io/tutorial"];
+  const one = tutorialOf(Array.isArray(single) ? { steps: single } : single);
+  return one === undefined ? [] : [one];
+}
+
+/** One tour, as the object that declares it says it. */
+function tutorialOf(value: unknown): NdmspcTutorial | undefined {
+  const named = isRecord(value) ? value : {};
+  const steps = tutorialStepsOf(named["steps"]);
   if (steps.length === 0) return undefined;
+  const order = named["order"];
   return {
     name: asString(named["name"]),
     description: asString(named["description"]),
+    ...(typeof order === "number" && Number.isFinite(order) ? { order } : {}),
     steps,
   };
 }
@@ -269,6 +289,7 @@ function tutorialStepsOf(value: unknown): NdmspcTutorialStep[] {
     const params = raw["params"];
     const click = asString(raw["click"]);
     const expand = asString(raw["expand"]);
+    const advanceOn = asString(raw["advanceOn"]);
     const body = asString(raw["body"]);
     steps.push({
       ...(action === "" ? {} : { action }),
@@ -276,6 +297,8 @@ function tutorialStepsOf(value: unknown): NdmspcTutorialStep[] {
       ...(click === "" ? {} : { click }),
       ...(expand === "" ? {} : { expand }),
       ...(show === "" ? {} : { show }),
+      ...(advanceOn === "" ? {} : { advanceOn }),
+      ...(raw["next"] === false ? { next: false } : {}),
       ...(body === "" ? {} : { body }),
     });
   }

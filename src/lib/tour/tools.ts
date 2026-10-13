@@ -7,9 +7,9 @@
  * which the user presses. Nothing is run for them.
  */
 import type { NdmspcCombinationNode, NdmspcCombinations } from "../room";
-import type { NdmspcMcpTool } from "../mcp";
+import type { NdmspcMcpTool, NdmspcTutorial } from "../mcp";
 import { splitToolName } from "../tools";
-import type { NdmspcTourStep } from "./types";
+import type { NdmspcTourPlacement, NdmspcTourStep } from "./types";
 
 /** The group a tool belongs to, from its **name** (`ndmspc_ngnt_open` → `ndmspc_ngnt`). */
 export function groupOfTool(tool: string): string {
@@ -37,6 +37,28 @@ export function actionOfTool(tool: NdmspcMcpTool): string {
   return group === "" ? action : `${group}/${action}`;
 }
 
+/** One tour of one tool: the tool that declares it, the tour itself, and its place in that tool's list. */
+export interface NdmspcTourRef {
+  tool: NdmspcMcpTool;
+  tutorial: NdmspcTutorial;
+  /** Its place among its own tool's tours — what tells two tours of the same tool apart. */
+  index: number;
+}
+
+/** The tours a tool declares, in the order it declared them (empty when it declares none). */
+export function tourRefsOf(tool: NdmspcMcpTool): NdmspcTourRef[] {
+  return (tool.tutorials ?? []).map((tutorial, index) => ({ tool, tutorial, index }));
+}
+
+/**
+ * The name a tour is remembered by — what a finished mark is kept under, and what the tree keys its rows
+ * by. A tool may declare several tours, so the tool alone does not identify one: its place in that tool's
+ * list is part of the name.
+ */
+export function tourIdOf(tool: string, index: number): string {
+  return `${tool}#${index}`;
+}
+
 /**
  * How a tour is named for a user: the tour's own name (declared by the tool, in its own macro), else
  * the tool's title, else its action said the way a person would say it (`browser_browse` reads
@@ -44,13 +66,76 @@ export function actionOfTool(tool: NdmspcMcpTool): string {
  * no title and their tours no name — and they exist so such a room still has something to offer the
  * tour by; the real answer is for that room to run the build that declares the name.
  */
-export function tourLabelOf(tool: NdmspcMcpTool): string {
-  const named = tool.tutorial?.name ?? "";
+export function tourLabelOf(ref: NdmspcTourRef): string {
+  const named = ref.tutorial.name;
   if (named !== "") return named;
+  const { tool } = ref;
   if (tool.title !== undefined && tool.title !== "") return tool.title;
   const words = splitToolName(tool.name).action.replace(/[_-]+/g, " ").trim();
   if (words === "") return tool.name;
   return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+/**
+ * Where a tour sits among its group's tours: the place the tour itself declares (`order`, lowest first),
+ * else the end of the list — a tour that names no place keeps the order the tools came in.
+ */
+export function tourOrderOf(ref: NdmspcTourRef): number {
+  const order = ref.tutorial.order;
+  return typeof order === "number" && Number.isFinite(order) ? order : Number.POSITIVE_INFINITY;
+}
+
+/** One tour in the tours' tree: which tour it is, and how deep it sits. */
+export interface NdmspcTourEntry extends NdmspcTourRef {
+  /** 0 for a tour that starts a chain, 1 for one that builds on another, and so on. */
+  depth: number;
+}
+
+/**
+ * The tours a group offers, as a tree: a tour nests under the tours of the tool it **depends on** —
+ * `browse` dependsOn `open`, so the tours on `browse` sit under the browsing tour on `open`. The tools
+ * are already a tree; the tours are read out of it. The walk is depth-first, parents first: a tool's own
+ * tours in the order they name (`order`, then the order they were written in) — a tool may declare more
+ * than one — then the tours of the tools below it. `tools` should be one group's, so a chain is not cut
+ * in half; a cycle is never descended into twice.
+ */
+export function tourTree(tools: NdmspcMcpTool[]): NdmspcTourEntry[] {
+  const listed = tools.filter((tool) => (tool.tutorials?.length ?? 0) > 0);
+
+  // A tool's parent: the first of its prerequisites that itself offers a tour.
+  const byAction = new Map(listed.map((tool) => [actionOfTool(tool), tool]));
+  const children = new Map<string, NdmspcMcpTool[]>();
+  const roots: NdmspcMcpTool[] = [];
+  for (const tool of listed) {
+    const parent = (tool.dependsOn ?? [])
+      .map((one) => byAction.get(one))
+      .find((one) => one !== undefined);
+    if (parent === undefined) {
+      roots.push(tool);
+      continue;
+    }
+    const siblings = children.get(actionOfTool(parent)) ?? [];
+    siblings.push(tool);
+    children.set(actionOfTool(parent), siblings);
+  }
+
+  const out: NdmspcTourEntry[] = [];
+  const seen = new Set<string>();
+  const walk = (tool: NdmspcMcpTool, depth: number): void => {
+    const action = actionOfTool(tool);
+    if (seen.has(action)) return; // a cycle: do not descend into it again
+    seen.add(action);
+    // The tool's own tours, in the order they name.
+    const own = tourRefsOf(tool).sort(
+      (a, b) => tourOrderOf(a) - tourOrderOf(b) || a.index - b.index,
+    );
+    for (const ref of own) out.push({ ...ref, depth });
+    for (const child of children.get(action) ?? []) walk(child, depth + 1);
+  };
+  for (const root of roots) walk(root, 0);
+  // Anything left is inside a cycle: show it at the top rather than lose it.
+  for (const tool of listed) walk(tool, 0);
+  return out;
 }
 
 /**
@@ -93,6 +178,8 @@ const SHOW_SURFACE: Record<
     target: string;
     title: string;
     body: string;
+    /** Where the card sits relative to it; below the target unless the surface says otherwise. */
+    placement?: NdmspcTourPlacement;
     next?: boolean;
     advanceOn?: string;
     needsSession?: boolean;
@@ -119,7 +206,34 @@ const SHOW_SURFACE: Record<
     needsSession: true,
   },
   session: { target: "room-session", title: "The session", body: "Pick the session to work in." },
-  pads: { target: "room-pads", title: "The pads", body: "What the tool drew appears here." },
+  // The pads are the pane the drawing lands in — a full-height pane on the right, so the card sits
+  // beside it (on its left) rather than under it, where there is no room.
+  pads: {
+    target: "room-pads",
+    title: "The pads",
+    body: "What the tool drew appears here.",
+    placement: "left",
+  },
+  // A dialog a tool opened (`payload.dialog`) — a form the action asks for directly rather than through a
+  // step. The card sits over it while it is open and moves on by itself when it closes, so the step keeps
+  // no Next: submitting (or cancelling) the dialog is the way forward.
+  dialog: {
+    target: "action-dialog",
+    title: "The dialog",
+    body: "Fill in the form and submit it.",
+    next: false,
+  },
+  // The room's own Storage: a step points at its toolbar button and waits while the user opens it — the
+  // dialog's table appearing is what moves the tour on. Inside, the dialog is anchored by part
+  // (`field:storage:size`, `field:storage:add`), which the `field:` branch below resolves without an
+  // entry each.
+  storage: {
+    target: "field:storage",
+    title: "Storage",
+    body: "The room's files — open it.",
+    next: false,
+    advanceOn: "field:storage:table",
+  },
   // The open step, told one piece at a time: the step itself, the name it goes by, the argument it takes,
   // and finally the button - which the user presses, so that last card keeps no Next and moves on when
   // the run has produced the next step.
@@ -164,17 +278,18 @@ const SHOW_SURFACE: Record<
 };
 
 /**
- * The tour for one tool: the steps the tool itself declares (`_meta["ndmspc.io/tutorial"]`), each
- * opening that action's step with the declared arguments. A tool that declares no tutorial offers
- * none — the UI invents nothing.
+ * The tour a tool declares: the steps one of its tutorials owns (`_meta["ndmspc.io/tutorials"]`, `index`
+ * picking which when the tool offers more than one), each opening that action's step with the declared
+ * arguments. A tool that declares no such tour offers none — the UI invents nothing.
  */
 export function toolTourSteps(
   tools: NdmspcMcpTool[],
   target: string,
+  index = 0,
   hasSession = false,
 ): NdmspcTourStep[] {
   const tool = tools.find((candidate) => candidate.name === target);
-  const tutorial = tool?.tutorial?.steps ?? [];
+  const tutorial = tool?.tutorials?.[index]?.steps ?? [];
   if (tool === undefined || tutorial.length === 0) return [];
   // Which step a card is about carries to the cards that follow it: a card describing the step the previous
   // card opened says nothing about the step, and the tour stays on it rather than letting the step go
@@ -206,9 +321,11 @@ export function toolTourSteps(
           title: surface?.title ?? "The room",
           body: step.body ?? surface?.body ?? "",
           ...(surface === undefined ? {} : { target: surface.target }),
-          placement: "bottom",
+          placement: surface?.placement ?? "bottom",
           await: true,
-          ...(surface?.next === false ? { next: false } : {}),
+          // A surface may carry no Next (the interaction is the way on), and so may the step itself — a
+          // card about a control the user presses, like copying the path Storage closes on.
+          ...(surface?.next === false || step.next === false ? { next: false } : {}),
           ...(surface?.advanceOn === undefined ? {} : { advanceOn: surface.advanceOn }),
           ...(surface?.needsSession === true ? { needsSession: true } : {}),
           ...(surface?.waitForNext === true ? { waitForNext: true } : {}),
@@ -244,7 +361,9 @@ export function toolTourSteps(
       const clickName = click === undefined ? "" : click.slice(click.lastIndexOf("/") + 1);
       const tail =
         click !== undefined
-          ? `Click "${clickName}" to draw it — it appears in the pads.`
+          ? step.advanceOn === undefined
+            ? `Click "${clickName}" to draw it — it appears in the pads.`
+            : `Click "${clickName}" to open it.`
           : runs
             ? "Its arguments are filled in — press Save & Run."
             : "Its form is how it works — use it.";
@@ -260,6 +379,9 @@ export function toolTourSteps(
         // Any other step the user runs follows on its own too: running it is the interaction, and what it
         // produces is what the step after it points at.
         ...(click === undefined ? { next: false, waitForNext: true } : { draw: true, next: false }),
+        // A step that expects the click to open something (a dialog, say) moves on the moment it appears,
+        // rather than waiting for a drawing that a click into a dialog never produces.
+        ...(step.advanceOn === undefined ? {} : { advanceOn: step.advanceOn }),
         ...withFocus,
       };
     });
@@ -267,9 +389,10 @@ export function toolTourSteps(
   return hasSession ? steps.filter((step) => step.needsSession !== true) : steps;
 }
 
-/** A form field's name as a card title: `file` → `File`. */
+/** A field's name as a card title: `file` → `File`; a table's own column (`axes:bins`) → `Bins`. */
 function fieldTitle(field: string): string {
-  return field === "" ? "" : field.charAt(0).toUpperCase() + field.slice(1);
+  const last = field.slice(field.lastIndexOf(":") + 1);
+  return last === "" ? "" : last.charAt(0).toUpperCase() + last.slice(1);
 }
 
 /** An action's own name (`browser/open` → `open`). */

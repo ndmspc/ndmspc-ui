@@ -92,7 +92,8 @@ export function markHelpPointerSeen(): void {
 /**
  * Forgets everything the tour remembers, so it is a first visit again: the tour starts on its own the
  * next time the app is opened, the Help panel's tip is emphasised again the first time it is read, and
- * the one-time Help pointer may show again.
+ * the one-time Help pointer may show again. The marks of the tours that were walked to their end go with
+ * it — they are the same kind of memory, and a user asking to forget the tour means these too.
  *
  * Every key is removed by name - the tour's own prefix covers every version a tour has had, so a page
  * that was authored twice does not leave a stale "already seen" behind for either of them.
@@ -109,4 +110,79 @@ export function forgetTour(): void {
   } catch {
     // Storage unavailable: there was nothing remembered to forget.
   }
+  notifyFinished();
+}
+
+/** The prefix one tour's own "walked to its end" is remembered under — by tour, not by version. */
+const FINISHED_PREFIX = `${KEY_PREFIX}finished:`;
+
+/** The finished tours as last handed out: the same set goes back while it says the same thing. */
+let finishedCache: ReadonlySet<string> = new Set<string>();
+
+/** Who to tell when the finished marks change, so whatever shows them is drawn again. */
+const finishedListeners = new Set<() => void>();
+
+/**
+ * The tours this browser has walked to their **end** — skipping one does not count. One key each, named
+ * by the tour itself (`<tool>#<index>` for a tool's tour, `workflow` for the room's), so a tour finished
+ * in one room reads as finished in another.
+ *
+ * Read fresh, and the same set handed back while it says the same thing: a `useSyncExternalStore` reader
+ * compares what it is given, so an unchanging answer has to be the same object, while a change made
+ * anywhere — this tab, or another one — still shows up.
+ */
+export function finishedTours(): ReadonlySet<string> {
+  const found = readFinished();
+  if (sameIds(finishedCache, found)) return finishedCache;
+  finishedCache = found;
+  return found;
+}
+
+/** Every finished mark in storage, read now. */
+function readFinished(): ReadonlySet<string> {
+  const found = new Set<string>();
+  try {
+    const storage = window.localStorage;
+    for (let i = 0; i < storage.length; ++i) {
+      const key = storage.key(i);
+      if (key !== null && key.startsWith(FINISHED_PREFIX)) {
+        found.add(key.slice(FINISHED_PREFIX.length));
+      }
+    }
+  } catch {
+    // Storage unavailable: nothing is remembered, so nothing reads as finished.
+  }
+  return found;
+}
+
+/** Whether two sets of ids say the same thing. */
+function sameIds(one: ReadonlySet<string>, other: ReadonlySet<string>): boolean {
+  if (one.size !== other.size) return false;
+  for (const id of other) {
+    if (!one.has(id)) return false;
+  }
+  return true;
+}
+
+/** Remembers that a tour was walked to its end. */
+export function markTourFinished(id: string): void {
+  try {
+    window.localStorage.setItem(`${FINISHED_PREFIX}${id}`, "1");
+  } catch {
+    // Storage unavailable: the tour reads as unfinished the next time around.
+  }
+  notifyFinished();
+}
+
+/** Subscribes to the finished marks changing (a tour finished, or them all forgotten). */
+export function subscribeFinishedTour(listener: () => void): () => void {
+  finishedListeners.add(listener);
+  return () => {
+    finishedListeners.delete(listener);
+  };
+}
+
+/** Tells whoever shows the finished marks to read them again. */
+function notifyFinished(): void {
+  for (const listener of finishedListeners) listener();
 }

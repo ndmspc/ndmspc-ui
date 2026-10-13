@@ -35,10 +35,12 @@ export interface NdmspcMcpTool {
    */
   explorer?: boolean;
   /**
-   * A guided tour the tool declares (`_meta["ndmspc.io/tutorial"]`): what it is, in the tool's own
-   * words, and the steps to walk. Absent means the tool offers no tour.
+   * The guided tours the tool declares (`_meta["ndmspc.io/tutorials"]`, or the single
+   * `_meta["ndmspc.io/tutorial"]` a tool with just one publishes): each is what it is called, what it
+   * does, and the steps to walk — a tool may offer more than one (a browsing tour, then a projecting
+   * one). Absent means the tool offers none.
    */
-  tutorial?: NdmspcTutorial;
+  tutorials?: NdmspcTutorial[];
   /**
    * The tool's handler key (`_meta["ndmspc.io/action"]`, e.g. `ndmspc/ngnt/open`). The MCP name flattens
    * the key's `/` to `_`, which cannot be undone for a key with a subgroup, so a client that needs the
@@ -73,6 +75,11 @@ export interface NdmspcTutorial {
   name: string;
   /** What it does, in the tool's own words. */
   description: string;
+  /**
+   * Where the tour sits among its group's tours: the list offers them lowest first. Absent means the
+   * tour declares no place of its own and keeps the order the tools happen to be listed in.
+   */
+  order?: number;
   /** The steps to walk, in order. */
   steps: NdmspcTutorialStep[];
 }
@@ -98,6 +105,18 @@ export interface NdmspcTutorialStep {
    * on the result.
    */
   show?: string;
+  /**
+   * Move the tour on by itself as soon as this `data-tour` element appears — the dialog a click is
+   * expected to open, say. Set on a step that carries no Next, so the appearance of what it names is
+   * the only way forward.
+   */
+  advanceOn?: string;
+  /**
+   * Whether the card offers a **Next** button. True unless the step says otherwise; `false` on a step
+   * whose own control is the way forward — copying a path, say, where the press of that control (and what
+   * follows it) is the step, so nothing invites walking past the thing the step is about.
+   */
+  next?: boolean;
   /** The card's own text for this step, when the tool wants to say more than the default. */
   body?: string;
 }

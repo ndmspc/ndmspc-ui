@@ -30,12 +30,14 @@ import {
   ArrowUpCircle,
   Loader2,
   PenLine,
+  Plug,
   RefreshCw,
   Server,
   Copy,
   Database,
   Download,
   Trash2,
+  Unplug,
   Upload,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
@@ -49,6 +51,7 @@ import {
   subscribeCombinationState,
 } from "../../explorer/state";
 import { getAutoSave } from "../../explorer/autosave";
+import { notify } from "../../notifications";
 import { controlToolName, groupTools, messageOf } from "../../tools";
 import { clearTourContext, countDraw, openHelp, setTourContext, startToolTour } from "../../tour";
 import { useNdmspcRoom } from "../../react/useNdmspcRoom";
@@ -261,13 +264,25 @@ function FileSortHeader({
   );
 }
 
-/** Copies text to the clipboard, ignoring a refused one (an insecure context, or the user). */
-async function copyText(text: string): Promise<void> {
+/** Copies text to the clipboard, answering whether it was written (a refused one reports `false`). */
+async function copyText(text: string): Promise<boolean> {
   try {
     await navigator.clipboard.writeText(text);
+    return true;
   } catch {
-    // Nothing else to do: the clipboard is unavailable.
+    return false;
   }
+}
+
+/** Copies a file's path, and **says so**: the button gives no other sign that anything happened. */
+function copyPath(path: string): void {
+  void copyText(path).then((copied) =>
+    notify(
+      copied
+        ? { level: "success", title: "Path copied", description: path }
+        : { level: "error", title: "Could not copy the path", description: path },
+    ),
+  );
 }
 
 export default function NdmspcRoom({
@@ -651,6 +666,16 @@ export default function NdmspcRoom({
     setFilesOpen(true);
     loadFiles();
   };
+  /**
+   * Copies a file's path and closes Storage with it: the path is what a tool's `file` argument takes,
+   * resolved in the room's own working directory — so copying is the whole reason the dialog was opened,
+   * and having it there is nothing left to do in here. An upload result showing is closed with it.
+   */
+  const copyPathAndClose = (path: string) => {
+    copyPath(path);
+    setUploadResult(null);
+    setFilesOpen(false);
+  };
 
   /**
    * The Storage table's sort: which column, and which way. Name reads A→Z first; a numeric column
@@ -947,6 +972,8 @@ export default function NdmspcRoom({
             onDisconnect={disconnect}
             onLogs={() => setPanel((open) => (open === "logs" ? "none" : "logs"))}
             logsOpen={panel === "logs"}
+            onRefreshTools={() => void room$.refreshTools()}
+            toolsLoading={room$.toolsLoading}
             onSettings={() => setSettingsOpen(true)}
           />
 
@@ -954,6 +981,47 @@ export default function NdmspcRoom({
                 which of them this view is on. */}
           {access !== undefined || accessLevel !== undefined ? (
             <LevelControl level={level} />
+          ) : null}
+          {/* Where this view points, for a viewer who was not handed a room by the list (`showUrl`): the
+              `/api` URL can be typed and applied here, with the button to connect it. A room link carries
+              its own, so it shows neither — there is nothing left to point anywhere. */}
+          {showUrl ? (
+            <div className="flex items-center gap-1.5">
+              <Input
+                value={draftUrl}
+                disabled={connectionActive}
+                onChange={(event) => setDraftUrl(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") applyUrl();
+                }}
+                placeholder={NDMSPC_ROOM_DEFAULT_API_URL}
+                aria-label="Room API URL"
+                className="h-7 w-56 text-xs"
+              />
+              {connectionActive ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={disconnect}
+                  title="Disconnect from the room"
+                >
+                  <Unplug className="h-3.5 w-3.5" />
+                  Disconnect
+                </Button>
+              ) : (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={applyUrl}
+                  title="Connect to the room"
+                >
+                  <Plug className="h-3.5 w-3.5" />
+                  Connect
+                </Button>
+              )}
+            </div>
           ) : null}
           {/* Storage stays in the row — it is what the room holds, used while working. Connecting,
               the message log and the access level are the menu's, at the row's end. */}
@@ -968,6 +1036,7 @@ export default function NdmspcRoom({
                 ? "Storage — a read-only link may not change what the room holds"
                 : "Storage (until the room scales to zero)"
             }
+            data-tour="field:storage"
           >
             <Database className="h-3.5 w-3.5" />
             Storage
@@ -1125,11 +1194,8 @@ export default function NdmspcRoom({
           onApiUrlChange={setDraftUrl}
           placeholder={NDMSPC_ROOM_DEFAULT_API_URL}
           connectionActive={connectionActive}
-          connected={connected}
           onConnect={applyUrl}
           onDisconnect={disconnect}
-          onRefreshTools={() => void room$.refreshTools()}
-          toolsLoading={room$.toolsLoading}
         />
 
         {/* Stored correctly: where it landed, and that it does not outlive the pod. */}
@@ -1156,8 +1222,8 @@ export default function NdmspcRoom({
               <DialogFooter>
                 <Button
                   variant="outline"
-                  onClick={() => void copyText(uploadResult.path)}
-                  title="Copy the full path"
+                  onClick={() => copyPathAndClose(uploadResult.name)}
+                  title="Copy the path and close Storage"
                 >
                   <Copy className="h-3.5 w-3.5" />
                   Copy path
@@ -1207,6 +1273,7 @@ export default function NdmspcRoom({
                       (uploading || !connected) && "pointer-events-none opacity-50",
                     )}
                     title="Add a file to the room (until it scales to zero)"
+                    data-tour="field:storage:add"
                   >
                     {uploading ? (
                       <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -1258,7 +1325,10 @@ export default function NdmspcRoom({
               {filesError !== "" ? (
                 <p className="text-[11px] text-destructive">{filesError}</p>
               ) : null}
-              <div className="max-h-72 overflow-auto rounded border border-border/40 bg-muted/20 p-2">
+              <div
+                className="max-h-72 overflow-auto rounded border border-border/40 bg-muted/20 p-2"
+                data-tour="field:storage:table"
+              >
                 <table className="w-full table-fixed border-collapse">
                   <thead>
                     <tr className="text-[10px]">
@@ -1294,18 +1364,26 @@ export default function NdmspcRoom({
                       const active = downloading?.name === entry.name ? downloading : null;
                       return (
                         <tr key={entry.path} className="border-t border-border/30">
+                          {/* Each cell of a file's own row carries an anchor naming that file, so a tour
+                              can point at one file (`field:storage:cernstaff.root:size`, say) rather than
+                              at the table's columns. */}
                           <td
                             className="truncate px-2 py-1 text-[12px] text-foreground"
                             title={entry.name}
+                            data-tour={`field:storage:${entry.name}:file`}
                           >
                             {entry.name}
                           </td>
-                          <td className="px-2 py-1 text-right text-[11px] whitespace-nowrap text-muted-foreground tabular-nums">
+                          <td
+                            className="px-2 py-1 text-right text-[11px] whitespace-nowrap text-muted-foreground tabular-nums"
+                            data-tour={`field:storage:${entry.name}:size`}
+                          >
                             {active !== null ? transferLabel(active) : formatBytes(entry.size)}
                           </td>
                           <td
                             className="px-2 py-1 text-right text-[11px] whitespace-nowrap text-muted-foreground tabular-nums"
                             title={entry.modified > 0 ? formatClock(entry.modified) : ""}
+                            data-tour={`field:storage:${entry.name}:modified`}
                           >
                             {entry.modified > 0 ? formatAge(entry.modified, filesNow) : "–"}
                           </td>
@@ -1315,9 +1393,10 @@ export default function NdmspcRoom({
                                 type="button"
                                 variant="ghost"
                                 size="icon-sm"
-                                onClick={() => void copyText(entry.path)}
-                                title={`Copy ${entry.path}`}
-                                aria-label={`Copy the path of ${entry.name}`}
+                                onClick={() => copyPathAndClose(entry.name)}
+                                title={`Copy ${entry.name} — closes Storage`}
+                                aria-label={`Copy the path of ${entry.name} and close Storage`}
+                                data-tour={`field:storage:${entry.name}:copy`}
                               >
                                 <Copy className="h-3.5 w-3.5" />
                               </Button>
@@ -1329,6 +1408,7 @@ export default function NdmspcRoom({
                                 onClick={() => downloadFile(entry.name)}
                                 title={`Download ${entry.name}`}
                                 aria-label={`Download ${entry.name}`}
+                                data-tour={`field:storage:${entry.name}:download`}
                               >
                                 <Download className="h-3.5 w-3.5" />
                               </Button>
@@ -1341,6 +1421,7 @@ export default function NdmspcRoom({
                                   onClick={() => setPendingDelete(entry.name)}
                                   title={`Delete ${entry.name}`}
                                   aria-label={`Delete ${entry.name}`}
+                                  data-tour={`field:storage:${entry.name}:delete`}
                                 >
                                   <Trash2 className="h-3.5 w-3.5" />
                                 </Button>
