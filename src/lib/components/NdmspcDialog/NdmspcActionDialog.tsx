@@ -83,6 +83,9 @@ export default function NdmspcActionDialog({
     >
       <DialogContent
         className="sm:max-w-3xl"
+        // A tour can point at the dialog as a whole (a step's `show: "dialog"`); the field anchors inside
+        // it (`field:<name>`) let a step point at one argument instead.
+        data-tour="action-dialog"
         // Inside a work area the dialog belongs over the panes it is about, not over the window: it is
         // portalled into that box and covers only it (see workArea.ts).
         {...(workArea === null ? {} : { container: workArea, scoped: true })}

@@ -10,7 +10,7 @@
  */
 import type { NdmspcMcpTool } from "../mcp";
 import { groupTools } from "../tools";
-import { tourLabelOf } from "./tools";
+import { tourLabelOf, tourRefsOf } from "./tools";
 
 /** One argument a tool accepts, as its schema declares it. */
 export interface NdmspcTourToolField {
@@ -75,21 +75,26 @@ export function tourCatalogue(tools: NdmspcMcpTool[]): NdmspcTourToolGroup[] {
   return groupTools(tools).map((group) => ({
     name: group.name,
     label: group.label,
-    tools: group.tools.map((entry) => ({
-      name: entry.tool.name,
-      action: entry.action,
-      group: group.name,
-      title: entry.tool.title ?? entry.action,
-      description: entry.tool.description,
-      methods: methodsOf(entry.tool.inputSchema),
-      dependsOn: entry.tool.dependsOn ?? [],
-      internal: entry.tool.runButton === false,
-      hasTutorial: (entry.tool.tutorial?.steps.length ?? 0) > 0,
-      label: tourLabelOf(entry.tool),
-      tourName: entry.tool.tutorial?.name ?? "",
-      tourDescription: entry.tool.tutorial?.description ?? "",
-      fields: fieldsOf(entry.tool.inputSchema),
-    })),
+    tools: group.tools.map((entry) => {
+      // A tool may declare several tours; the reference sums it up by the first, and says whether it
+      // offers any at all.
+      const refs = tourRefsOf(entry.tool);
+      return {
+        name: entry.tool.name,
+        action: entry.action,
+        group: group.name,
+        title: entry.tool.title ?? entry.action,
+        description: entry.tool.description,
+        methods: methodsOf(entry.tool.inputSchema),
+        dependsOn: entry.tool.dependsOn ?? [],
+        internal: entry.tool.runButton === false,
+        hasTutorial: refs.length > 0,
+        label: refs.length === 0 ? (entry.tool.title ?? entry.action) : tourLabelOf(refs[0]!),
+        tourName: refs[0]?.tutorial.name ?? "",
+        tourDescription: refs[0]?.tutorial.description ?? "",
+        fields: fieldsOf(entry.tool.inputSchema),
+      };
+    }),
   }));
 }
 

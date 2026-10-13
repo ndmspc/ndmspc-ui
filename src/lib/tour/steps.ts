@@ -135,16 +135,20 @@ export function tourSteps(): NdmspcTourStep[] {
  */
 export const HELP_POINTER_GROUP = "__help";
 
+/** The name the room workflow's tour is remembered by, where a tool's tours name their own (see `tourIdOf`). */
+export const WORKFLOW_TOUR_ID = "workflow";
+
 /**
- * The single step that points at Help, run when someone skips the workflow tour: Help is then the only
- * way back to it, so say where it is. It targets the Help button (`data-tour="help"`).
+ * The single step that points at Help, run **last in every tour** (`startTour` appends it) and on its
+ * own when someone skips the workflow tour: Help is where a tour can be taken again, so wherever a tour
+ * ends, say where it is. It targets the Help button (`data-tour="help"`).
  */
 export function helpPointerStep(): NdmspcTourStep {
   return {
     id: "help.pointer",
     target: "help",
     title: "Find this again in Help",
-    body: "You can walk the room workflow whenever you like — open Help (the ? in the top bar) for this tour and the tools' own guided tours.",
+    body: "You can take this tour again whenever you like: open Help — the ? in the top bar — for it, and for the other guided tours.",
     placement: "bottom",
   };
 }

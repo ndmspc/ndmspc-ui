@@ -30,6 +30,7 @@ import {
   helpPointerSeen,
   helpPointerStep,
   markHelpPointerSeen,
+  markTourFinished,
   markTourSeen,
   nextTour,
   openHelp,
@@ -83,6 +84,35 @@ export interface NdmspcTourProps {
 /** How long to wait for a step's target to appear before giving up on it. */
 const TARGET_TRIES = 12;
 const TARGET_RETRY_MS = 50;
+
+/** The input types that hold text a caret can be put in. */
+const TEXT_FIELDS = ["text", "search", "url", "tel", "email", "password"];
+
+/**
+ * Hands a field the caret, with what it already holds **selected** — so a card that says "paste the path
+ * you copied" or "give this a name" can be followed by pressing paste or typing, with no hunting for the
+ * field and nothing to clear first.
+ *
+ * Only a text field is touched: a card pointing at a button, a table row or a pane is about looking at it,
+ * and a field the user is already in is left alone (the caret is where they put it).
+ */
+function lendCaret(element: HTMLElement): void {
+  const field = textFieldOf(element);
+  if (field === null || field === document.activeElement) return;
+  // The tour's own scrolling brings the field into view; focusing must not fight it.
+  field.focus({ preventScroll: true });
+  field.select();
+}
+
+/** The text field an element is, when it is one a user can type in. */
+function textFieldOf(element: HTMLElement): HTMLInputElement | HTMLTextAreaElement | null {
+  if (element instanceof HTMLTextAreaElement) {
+    return element.disabled || element.readOnly ? null : element;
+  }
+  if (!(element instanceof HTMLInputElement)) return null;
+  if (element.disabled || element.readOnly) return null;
+  return TEXT_FIELDS.includes(element.type) ? element : null;
+}
 
 /**
  * The tour, wrapped in the app's auth service when one is given.
@@ -159,6 +189,9 @@ function NdmspcTourBody({
   const [target, setTarget] = useState<HTMLElement | null>(null);
   const skipped = useRef<Set<number>>(new Set());
   const hadTarget = useRef(false);
+  // The step whose field has already been handed the caret. A card about a field is read *while* the caret
+  // sits there, so doing it again on every poll would undo whatever the user has typed in the meantime.
+  const lentCaret = useRef("");
   // `onNavigate` is read through a ref so the resolving effect does not restart (and forget it is
   // watching for a target to go away) when the host passes a new inline handler.
   const navigate = useRef(onNavigate);
@@ -175,13 +208,24 @@ function NdmspcTourBody({
   // nothing, so the pane returns to the user's own branch.
   const currentFocus = current?.focus ?? null;
   const focusGroup = state.context.group;
-  const focusSession = state.context.session;
+  // The session a step's form belongs to: the room's active one **only when the tour's own group has a
+  // session**. The room shares one active session across its groups, and that id can outlive the session
+  // it names (until the room settles after a clear), so a focus carrying it may not match the pane's
+  // scope — which drops the focus and opens the step on the tool's own defaults instead of the tour's
+  // arguments. Naming no session lets the step seed the form of the session it is about to start.
+  const focusSession = state.context.sessionGroups.includes(focusGroup)
+    ? state.context.session
+    : "";
+  // A tour lends the pane the step it is on **only while it is running**. Stopped — finished, skipped, or
+  // left behind by a view change — it lets go: `stopTour` keeps the steps and re-zeros the index, so a
+  // focus applied then would be the *first* step's, handed back as the pane's own. That is what kept the
+  // open step's form on screen at the end of a tour and stopped a run from moving on to the next step.
+  const running = state.running;
   useEffect(() => {
-    setTourFocus(currentFocus);
-    setFocus(
-      currentFocus === null ? null : { group: focusGroup, session: focusSession, ...currentFocus },
-    );
-  }, [currentFocus, focusGroup, focusSession]);
+    const focus = running ? currentFocus : null;
+    setTourFocus(focus);
+    setFocus(focus === null ? null : { group: focusGroup, session: focusSession, ...focus });
+  }, [running, currentFocus, focusGroup, focusSession]);
 
   // A step that named an object advances as soon as the drawing it asked for lands in the pads — the
   // click draws, so the tour follows to the result rather than waiting for Next. On the last step the
@@ -266,6 +310,12 @@ function NdmspcTourBody({
         if (element !== null) {
           hadTarget.current = true;
           setTarget(element);
+          // A card about a field hands it the caret (once), so the card's own instruction — paste the path
+          // you copied, name the step — can be followed without hunting for the field first.
+          if (lentCaret.current !== current.id) {
+            lentCaret.current = current.id;
+            lendCaret(element);
+          }
         } else {
           setTarget(null);
           pending = true;
@@ -320,13 +370,18 @@ function NdmspcTourBody({
   };
 
   /**
-   * Ends a tour. Only the workflow tour (no group) is first-access, and only *skipping* it — not
-   * finishing it — leaves Help as the way back, so a one-time pointer is worth showing there. Help is
-   * then pointed at once per browser, so it never becomes a fixture.
+   * Ends a tour. One that was walked to its **end** is remembered as finished, so the Help panel and the
+   * Explorer's tours card can mark it (and the settings can forget the lot); skipping one is not
+   * finishing it, and the finished mark is kept out of that path. Only the workflow tour (no group) is
+   * first-access, and only *skipping* it — not finishing it — leaves Help as the way back, so a one-time
+   * pointer is worth showing there. Help is then pointed at once per browser, so it never becomes a
+   * fixture.
    */
   const finish = (mark: boolean, skipped = false) => {
-    const workflow = getTourState().group === "";
+    const { group, tourId } = getTourState();
+    const workflow = group === "";
     if (mark && workflow) markTourSeen(version);
+    if (mark && !skipped && tourId !== "") markTourFinished(tourId);
     stopTour();
     if (skipped && workflow && !helpPointerSeen()) startHelpPointer();
   };
@@ -340,9 +395,9 @@ function NdmspcTourBody({
     startTour(steps);
   };
 
-  const startTool = (tool: string) => {
+  const startTool = (tool: string, index: number) => {
     closeHelp();
-    startToolTour(tool);
+    startToolTour(tool, index);
   };
 
   // Disabled, or on a view it is not for: neither the guided tour nor the corner button is offered.

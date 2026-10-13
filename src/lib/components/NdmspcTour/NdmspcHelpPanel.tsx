@@ -12,16 +12,21 @@
 import { Sparkles } from "lucide-react";
 import { useEffect, useState, useSyncExternalStore } from "react";
 
-import type { NdmspcTourTool } from "../../tour";
 import {
+  finishedTours,
   getTourState,
+  groupOfToolInfo,
   helpTipSeen,
   markHelpTipSeen,
+  subscribeFinishedTour,
   subscribeTour,
   tourCatalogue,
+  WORKFLOW_TOUR_ID,
 } from "../../tour";
+import FinishedTick from "../common/FinishedTick";
 import { Button } from "../ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "../ui/dialog";
+import NdmspcTourTree from "./NdmspcTourTree";
 
 export interface NdmspcHelpPanelProps {
   open: boolean;
@@ -33,11 +38,11 @@ export interface NdmspcHelpPanelProps {
    */
   onStartTour?: () => void;
   /**
-   * Starts a hands-on guided tour of a tool, by full name; omitted disables the Tour buttons. Only tools
-   * are offered beside it — in a room the room workflow's own tour has its single button in the rooms
-   * toolbar, and is not repeated here.
+   * Starts one of a tool's guided tours, by the tool's full name and the tour's place in that tool's
+   * list; omitted disables the Tour buttons. Only tools are offered beside it — in a room the room
+   * workflow's own tour has its single button in the rooms toolbar, and is not repeated here.
    */
-  onToolTour?: (tool: string) => void;
+  onToolTour?: (tool: string, index: number) => void;
 }
 
 export default function NdmspcHelpPanel({
@@ -47,6 +52,9 @@ export default function NdmspcHelpPanel({
   onToolTour,
 }: NdmspcHelpPanelProps) {
   const state = useSyncExternalStore(subscribeTour, getTourState, getTourState);
+  // Which tours have been walked to their end in this browser — ticked in the list below, so a user can
+  // see what they have already been through (and the settings can forget it all).
+  const finished = useSyncExternalStore(subscribeFinishedTour, finishedTours, finishedTours);
   const catalogue = tourCatalogue(state.context.tools);
   // A tour runs things, and a read-only link may not — so no tour is offered in one (the reference a
   // group does have is still shown; it is a read).
@@ -54,7 +62,14 @@ export default function NdmspcHelpPanel({
   // The group the room is on, and of its tools only the ones that declare a tour: this panel is opened
   // beside the group and session pickers, so it answers for what they show and for nothing else.
   const group = catalogue.find((one) => one.name === state.context.group);
+  // Of the group's tools, the ones that declare a tour: the tree below reads them out and nests each
+  // under the tour of the tool it builds on.
   const tours = (group?.tools ?? []).filter((tool) => tool.hasTutorial);
+  // The group's own tools, for the tree to read: the catalogue is the reader's view, not the tree's.
+  const scopedTools =
+    group === undefined
+      ? []
+      : state.context.tools.filter((tool) => groupOfToolInfo(tool) === group.name);
   // The tip below is emphasised the first time it is read and plain afterwards — noticed once, not
   // every time. Read once on mount (a browser's own memory), written when the panel is opened.
   const [tipIsNew] = useState(() => !helpTipSeen());
@@ -81,7 +96,10 @@ export default function NdmspcHelpPanel({
             <>
               <article className="flex items-start gap-3 rounded-lg border border-border/60 p-3">
                 <div className="min-w-0">
-                  <p className="text-[13px] font-medium text-foreground">The room tour</p>
+                  <p className="flex items-center gap-1.5 text-[13px] font-medium text-foreground">
+                    The room tour
+                    {finished.has(WORKFLOW_TOUR_ID) ? <FinishedTick /> : null}
+                  </p>
                   <p className="mt-0.5 text-[12px] leading-5 text-muted-foreground">
                     Create a room, watch it start, and go in — the whole workflow, step by step.
                   </p>
@@ -132,54 +150,11 @@ export default function NdmspcHelpPanel({
               {emptyHint(state.context.connected, group.tools.length)}
             </p>
           ) : (
-            <div className="flex flex-col gap-2">
-              {tours.map((tool) => (
-                <ToolCard key={tool.name} tool={tool} onToolTour={onToolTour} />
-              ))}
-            </div>
+            <NdmspcTourTree tools={scopedTools} onStart={onToolTour} finished={finished} />
           )}
         </div>
       </DialogContent>
     </Dialog>
-  );
-}
-
-/**
- * One tour, said the way a user reads it: what it is called, what it does, and a button to start it.
- * The tool's own plumbing — its action id, its HTTP methods, what it needs first and its arguments —
- * belongs in the room's output for whoever writes tools, not in front of someone who just wants to
- * draw a histogram.
- */
-function ToolCard({
-  tool,
-  onToolTour,
-}: {
-  tool: NdmspcTourTool;
-  onToolTour?: (tool: string) => void;
-}) {
-  return (
-    <article className="flex items-start gap-3 rounded-lg border border-border/60 p-3">
-      <div className="min-w-0">
-        <p className="text-[13px] font-medium text-foreground">{tool.label}</p>
-        {tool.tourDescription === "" ? null : (
-          <p className="mt-0.5 text-[12px] leading-5 text-muted-foreground">
-            {tool.tourDescription}
-          </p>
-        )}
-      </div>
-      {onToolTour === undefined || !tool.hasTutorial ? null : (
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          className="ml-auto shrink-0"
-          title="It walks you through this, a step at a time"
-          onClick={() => onToolTour(tool.name)}
-        >
-          Start the tour
-        </Button>
-      )}
-    </article>
   );
 }
 

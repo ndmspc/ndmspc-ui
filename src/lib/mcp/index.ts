@@ -9,5 +9,6 @@ export type {
   NdmspcMcpClientOptions,
   NdmspcMcpTool,
   NdmspcMcpToolResult,
+  NdmspcTutorial,
   NdmspcTutorialStep,
 } from "./types";

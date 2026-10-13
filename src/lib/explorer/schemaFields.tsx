@@ -199,7 +199,13 @@ function SchemaField({
           onAction={onAction}
         />
       ) : table ? (
-        <TableField property={property} value={value} disabled={disabled} onChange={onChange} />
+        <TableField
+          name={name}
+          property={property}
+          value={value}
+          disabled={disabled}
+          onChange={onChange}
+        />
       ) : isLevels(property) ? (
         <LevelsField property={property} value={value} disabled={disabled} onChange={onChange} />
       ) : multi ? (
@@ -419,11 +425,14 @@ function rowDisabled(row: Record<string, unknown>, columnKey: string): boolean {
 }
 
 function TableField({
+  name,
   property,
   value,
   disabled,
   onChange,
 }: {
+  /** The field's own key, so each column can carry an anchor of its own (`field:axes:bins`). */
+  name: string;
   property: Property;
   value: unknown;
   disabled: boolean;
@@ -436,24 +445,34 @@ function TableField({
   }
   return (
     <div className="overflow-hidden rounded-sm border border-border/20 bg-muted/10">
-      <div className="flex items-center gap-x-3 border-b border-border/20 px-2 py-1">
+      {/* Laid out by column, not by row: a column is one element — its heading over its cells — so it
+          can be sized as a whole and pointed at as a whole (a tour's `field:axes:bins`). */}
+      <div className="flex items-stretch gap-x-3 overflow-x-auto px-2">
         {columns.map((column) => (
-          <TableHeader key={column.key} column={column} />
-        ))}
-      </div>
-      <div className="divide-y divide-border/10">
-        {rows.map((row, index) => (
-          <div key={index} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-2 py-1">
-            {columns.map((column) => (
-              <TableCell
-                key={column.key}
-                column={column}
-                value={row[column.key]}
-                // A row may turn a cell off — the room knows things the form cannot (an axis ROOT will
-                // not rebin, say) — and it says so with a `disabled` list beside the row's values.
-                disabled={disabled || rowDisabled(row, column.key)}
-                onChange={(next) => onChange(setCell(rows, index, column.key, next))}
-              />
+          <div
+            key={column.key}
+            data-tour={`field:${name}:${column.key}`}
+            className={`flex flex-col ${columnWidth(column)}`}
+          >
+            <div className="border-b border-border/20 py-1">
+              <TableHeader column={column} />
+            </div>
+            {rows.map((row, index) => (
+              <div
+                key={index}
+                className={`py-1 ${index < rows.length - 1 ? "border-b border-border/10" : ""}`}
+              >
+                <TableCell
+                  column={column}
+                  value={row[column.key]}
+                  // A read-only cell may say more on hover than it shows (an axis' title beside its name).
+                  hint={column.hint === undefined ? undefined : row[column.hint]}
+                  // A row may turn a cell off — the room knows things the form cannot (an axis ROOT will
+                  // not rebin, say) — and it says so with a `disabled` list beside the row's values.
+                  disabled={disabled || rowDisabled(row, column.key)}
+                  onChange={(next) => onChange(setCell(rows, index, column.key, next))}
+                />
+              </div>
             ))}
           </div>
         ))}
@@ -462,63 +481,106 @@ function TableField({
   );
 }
 
-/**
- * A table's header cell: the column's title, sized like the body cell beneath it so the columns line up.
- * A boolean column's header is blank — the checkbox carries its own title, and a word over a box that
- * small would not line up with it.
- */
-function TableHeader({ column }: { column: NdmspcTableColumn }) {
+/** How wide a column is: a number as wide as its control (or what the column asks for, a small index
+ *  naming its own `w-8`), the read-only name as wide as the space that is left, and the rest as wide as
+ *  their widgets. */
+function columnWidth(column: NdmspcTableColumn): string {
   const type = cellType(column);
-  const label = "text-[10px] font-medium text-muted-foreground";
+  if (type === "boolean") return "w-4 shrink-0";
+  if (type === "number" || type === "integer") return `${column.width ?? "w-24"} shrink-0`;
+  if (column.readOnly === true) return "min-w-0 flex-1";
+  return "min-w-24 shrink-0";
+}
 
-  if (column.readOnly === true) {
-    return <span className={`min-w-0 flex-1 truncate ${label}`}>{column.title ?? column.key}</span>;
+/** How a numeric column's text sits: what the column asks for, else centred. Anything else reads left. */
+function columnAlign(column: NdmspcTableColumn): string {
+  const type = cellType(column);
+  if (type !== "number" && type !== "integer") return "text-left";
+  return column.align === "left"
+    ? "text-left"
+    : column.align === "right"
+      ? "text-right"
+      : "text-center";
+}
+
+/** The same alignment as a flex justification, for a read-only cell — whose content is a box, not text. */
+function cellJustify(column: NdmspcTableColumn): string {
+  const type = cellType(column);
+  if (type !== "number" && type !== "integer") return "justify-start";
+  return column.align === "left"
+    ? "justify-start"
+    : column.align === "right"
+      ? "justify-end"
+      : "justify-center";
+}
+
+/** A column's heading. A boolean column's is blank — the checkbox carries its own title. */
+function TableHeader({ column }: { column: NdmspcTableColumn }) {
+  if (cellType(column) === "boolean") {
+    return <span className="block text-[10px]">&nbsp;</span>;
   }
-  if (type === "boolean") {
-    return <span className="size-3.5 shrink-0" aria-hidden="true" />;
-  }
-  if (type === "number" || type === "integer") {
-    return (
-      <span className={`w-16 shrink-0 text-center ${label}`}>{column.title ?? column.key}</span>
-    );
-  }
-  return <span className={`min-w-24 shrink-0 ${label}`}>{column.title ?? column.key}</span>;
+  return (
+    <span
+      className={`block truncate text-[10px] font-medium text-muted-foreground ${columnAlign(column)}`}
+    >
+      {column.title ?? column.key}
+    </span>
+  );
 }
 
 /** One cell of a table line: the widget its column's type names; a read-only column is the label. */
 function TableCell({
   column,
   value,
+  hint,
   disabled,
   onChange,
 }: {
   column: NdmspcTableColumn;
   value: unknown;
+  /** What the cell's tooltip says when it differs from its text (see `column.hint`). */
+  hint?: unknown;
   disabled: boolean;
   onChange: (value: unknown) => void;
 }) {
   const type = cellType(column);
   const text = value === undefined || value === null ? "" : String(value);
   const title = column.title ?? column.key;
+  const tooltip = hint === undefined || hint === null || hint === "" ? text : String(hint);
 
   if (column.readOnly === true) {
+    const shown = column.format === "rootlatex" ? rootLatex(text) : text;
+    // Every cell is as tall as a control (`h-6`), so the rows of one column line up with the rows of
+    // the next — a read-only value that were only as tall as its text would drift out of the table.
+    if (type === "number" || type === "integer") {
+      return (
+        <span
+          className={`flex h-6 items-center text-[10px] tabular-nums text-foreground/90 ${cellJustify(column)}`}
+          title={tooltip}
+        >
+          {shown}
+        </span>
+      );
+    }
     return (
-      <span className="min-w-0 flex-1 break-words text-foreground/90" title={text}>
-        {column.format === "rootlatex" ? rootLatex(text) : text}
+      <span className="flex h-6 min-w-0 items-center text-foreground/90" title={tooltip}>
+        <span className="min-w-0 truncate">{shown}</span>
       </span>
     );
   }
   if (type === "boolean") {
     return (
-      <input
-        type="checkbox"
-        aria-label={title}
-        title={title}
-        className="size-3.5 shrink-0 accent-primary"
-        checked={value === true}
-        disabled={disabled}
-        onChange={(event) => onChange(event.target.checked)}
-      />
+      <span className="flex h-6 items-center">
+        <input
+          type="checkbox"
+          aria-label={title}
+          title={title}
+          className="size-3.5 shrink-0 accent-primary"
+          checked={value === true}
+          disabled={disabled}
+          onChange={(event) => onChange(event.target.checked)}
+        />
+      </span>
     );
   }
   if (type === "number" || type === "integer") {
@@ -529,7 +591,7 @@ function TableCell({
         step={stepForValue(value)}
         disabled={disabled}
         aria-label={title}
-        className="h-6 w-16 shrink-0 rounded-sm border-none bg-muted/40 px-1.5 text-[10px] outline-none focus-visible:ring-1 focus-visible:ring-ring/50 disabled:opacity-50"
+        className={`h-6 w-full rounded-sm border-none bg-muted/40 px-1.5 text-[10px] ${columnAlign(column)} outline-none focus-visible:ring-1 focus-visible:ring-ring/50 disabled:opacity-50`}
         onChange={(event) => onChange(numberOrZero(event.target.value))}
       />
     );
@@ -540,7 +602,7 @@ function TableCell({
       value={text}
       disabled={disabled}
       aria-label={title}
-      className="h-6 min-w-24 shrink-0 rounded-sm border-none bg-muted/40 px-1.5 text-[10px] outline-none focus-visible:ring-1 focus-visible:ring-ring/50 disabled:opacity-50"
+      className="h-6 w-full rounded-sm border-none bg-muted/40 px-1.5 text-[10px] outline-none focus-visible:ring-1 focus-visible:ring-ring/50 disabled:opacity-50"
       onChange={(event) => onChange(event.target.value)}
     />
   );

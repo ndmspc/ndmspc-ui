@@ -217,6 +217,10 @@ export class NdmspcWsClient {
       role: null,
       error: null,
       reconnecting: false,
+      // And the form defaults it published, which are the room's answer to "what does this step open on":
+      // the room comes back with them, so keeping a stale one is what would seed a form from a room in
+      // another state (a file that is no longer open).
+      workspaces: {},
     });
   };
 
@@ -434,7 +438,9 @@ export class NdmspcWsClient {
     this.logEntry("info", "close", "connection closed");
     // An authentication failure stays on screen; a plain close goes idle.
     if (this.snapshot.phase === "auth_error") return;
-    this.setPhase("idle", { username: "", role: null });
+    // The connection is gone, so the defaults it seeded a form with go with it: a room that comes back
+    // publishes its own, and a stale one would open a step on a value the room no longer has.
+    this.setPhase("idle", { username: "", role: null, workspaces: {} });
     // A connection that was asked for is asked for again: the router is restarted (a rollout
     // replaces its pod) or replaced, and a view that watched it has to come back without anyone
     // reloading the page. `wanted` is what tells a deliberate disconnect - which must stay down -
