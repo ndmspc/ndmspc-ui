@@ -144,6 +144,10 @@ export default function NdmspcPad({
 
   const content = (
     <div
+      // A pad goes by its own name here, so a tour can point at the one it is talking about (`pad:pad1`) —
+      // the element exists once a drawing has made the pad, which is exactly when there is something to
+      // point at.
+      data-tour={`pad:${pad.id}`}
       className={cn(
         "flex min-h-0 flex-col overflow-hidden rounded-lg border border-border bg-background",
         // Maximized: the same element, lifted over the window (`fixed` takes it out of the grid, so

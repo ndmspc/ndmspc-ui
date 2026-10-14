@@ -185,6 +185,8 @@ const SHOW_SURFACE: Record<
     needsSession?: boolean;
     /** Whether the step moves on by itself once the *next* step's target appears (a run, a click). */
     waitForNext?: boolean;
+    /** Whether it also holds until the room is quiet again, so a run's result is really there. */
+    waitForIdle?: boolean;
   }
 > = {
   // Choosing a tool is the interaction: the step keeps its Next, but only enables it once the room is
@@ -254,6 +256,9 @@ const SHOW_SURFACE: Record<
     title: "Which step this is",
     body: "This is the step's own identifier — not a file name, but a name made of the OPEN step's own properties. New step here starts a combination of your own.",
   },
+  // The whole form of the step in hand: for a tool whose form *says* something above its fields — the
+  // reshape's list of axes — a card can frame the settings as a whole before going into the fields.
+  stepForm: { target: "step-form", title: "The settings", body: "" },
   // The step a run created, framed as a whole before the tour goes into its tree: the step's own frame
   // (`step-block`), which belongs to whichever step the tour has in focus.
   browseStep: {
@@ -267,6 +272,10 @@ const SHOW_SURFACE: Record<
     body: "Its arguments are filled in — press Save & Run when you are ready.",
     next: false,
     waitForNext: true,
+    // And it waits for the run itself: pressing the button is not the step, the room finishing the work is
+    // — the room can take minutes, and a tool that draws as it goes sends its first pad long before it is
+    // done. The wire says when it is over, so the card after this one talks about a result that is there.
+    waitForIdle: true,
   },
   // The end of a tour: the room is the user's from here. The step points at the open step's own row;
   // another file is another session, started from the session element above, not from this row.
@@ -310,12 +319,21 @@ export function toolTourSteps(
       const withFocus = focus === undefined ? {} : { focus };
       // A step that shows a surface or control rather than opening an action.
       if (step.show !== undefined) {
-        // A named surface, or one of the form's own fields by name (`field:file`) - which is how a tour
-        // talks about an argument ("put any file name here") without knowing which widget it is.
+        // A named surface, one of the form's own fields by name (`field:file`, `field:axes:bins`), or one
+        // of the pads by name (`pad:pad1`) — which is how a tour talks about an argument, or about where a
+        // drawing lands, without knowing which widget it is.
         const field = step.show.startsWith("field:") ? step.show.slice("field:".length) : "";
+        const pad = step.show.startsWith("pad:") ? step.show.slice("pad:".length) : "";
         const surface =
           SHOW_SURFACE[step.show] ??
-          (field === "" ? undefined : { target: step.show, title: fieldTitle(field), body: "" });
+          (pad !== ""
+            ? // Beside the pad rather than over it, as the pads pane's own card is.
+              { target: step.show, title: padTitle(pad), body: "", placement: "left" as const }
+            : field === ""
+              ? undefined
+              : { target: step.show, title: fieldTitle(field), body: "" });
+        // A card that holds for a run: the step's own flag, or the surface's — every `saveAndRun` card does.
+        const idle = step.waitForIdle === true || surface?.waitForIdle === true;
         return {
           id: `toolTour:${index}:show:${step.show}`,
           title: surface?.title ?? "The room",
@@ -328,7 +346,10 @@ export function toolTourSteps(
           ...(surface?.next === false || step.next === false ? { next: false } : {}),
           ...(surface?.advanceOn === undefined ? {} : { advanceOn: surface.advanceOn }),
           ...(surface?.needsSession === true ? { needsSession: true } : {}),
-          ...(surface?.waitForNext === true ? { waitForNext: true } : {}),
+          ...(idle ? { waitForIdle: true } : {}),
+          // A card that holds for the run does not also move on at the first thing the run draws: the run
+          // can send several pads, and the card is about the result, not about the first one.
+          ...(surface?.waitForNext === true && !idle ? { waitForNext: true } : {}),
           // The group step is tied to the tool's own group: the user must land on it.
           ...(step.show === "group" ? { pickGroup: groupOfToolInfo(tool) } : {}),
           ...withFocus,
@@ -377,8 +398,11 @@ export function toolTourSteps(
         await: true,
         // A step naming an object draws when clicked, so the tour follows on its own — no Next to press.
         // Any other step the user runs follows on its own too: running it is the interaction, and what it
-        // produces is what the step after it points at.
-        ...(click === undefined ? { next: false, waitForNext: true } : { draw: true, next: false }),
+        // produces is what the step after it points at — or, when the step asks to hold for it, the end of
+        // the run itself.
+        ...(click === undefined ? { next: false } : { draw: true, next: false }),
+        ...(click === undefined && step.waitForIdle !== true ? { waitForNext: true } : {}),
+        ...(step.waitForIdle === true ? { waitForIdle: true } : {}),
         // A step that expects the click to open something (a dialog, say) moves on the moment it appears,
         // rather than waiting for a drawing that a click into a dialog never produces.
         ...(step.advanceOn === undefined ? {} : { advanceOn: step.advanceOn }),
@@ -392,7 +416,23 @@ export function toolTourSteps(
 /** A field's name as a card title: `file` → `File`; a table's own column (`axes:bins`) → `Bins`. */
 function fieldTitle(field: string): string {
   const last = field.slice(field.lastIndexOf(":") + 1);
-  return last === "" ? "" : last.charAt(0).toUpperCase() + last.slice(1);
+  return last === "" ? "" : fieldWords(last);
+}
+
+/** A pad's name as a card title: `pad1` → `Pad 1`. */
+function padTitle(pad: string): string {
+  const parts = /^([a-zA-Z]+)(\d+)$/.exec(pad);
+  return parts === null ? fieldWords(pad) : `${fieldWords(parts[1]!)} ${parts[2]!}`;
+}
+
+/**
+ * A schema key as a reader's words: the first letter up, and a camel hump read as a word break — so a card
+ * about `mappingPad` is titled the way the form labels it ("Mapping pad"), not "MappingPad".
+ */
+function fieldWords(key: string): string {
+  const humped = key.replace(/([a-z0-9])([A-Z])/g, "$1 $2");
+  const words = humped === key ? key : humped.toLowerCase();
+  return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
 /** An action's own name (`browser/open` → `open`). */

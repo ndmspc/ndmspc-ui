@@ -115,6 +115,13 @@ export interface NdmspcTourStep {
    */
   waitForNext?: boolean;
   /**
+   * Hold the step until the room is **quiet** — nothing in flight of ours, and none the room lists — once
+   * it has been busy. A run's own card waits on this, and while it holds **nothing on the screen moves it
+   * on**: the room reports the step as soon as it has taken it, minutes before the work is done, so the
+   * element the card points at can go away mid-run. The wire going quiet is the only thing that ends it.
+   */
+  waitForIdle?: boolean;
+  /**
    * A celebration step: the card throws a little party and lists the tool tours the room offers, each
    * a button that starts that tool's own tour. The room tour's climax.
    */

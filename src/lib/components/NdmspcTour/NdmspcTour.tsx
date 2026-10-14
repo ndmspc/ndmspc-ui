@@ -39,7 +39,9 @@ import {
   startTour,
   stopTour,
   subscribeTour,
+  subscribeWire,
   tourSeen,
+  wireIdle,
 } from "../../tour";
 import type { NdmspcTourStep } from "../../tour";
 import type { NdmspcAuthService } from "../../auth";
@@ -245,6 +247,34 @@ function NdmspcTourBody({
   const nextDisabled =
     current?.pickGroup !== undefined && state.context.group !== current.pickGroup;
 
+  // A step that holds for a run waits on the **wire**, not on the screen: the room has been busy and is
+  // quiet again, so the run this card started has finished and whatever it drew has arrived. Held by
+  // subscription rather than by the polling effect below, so that a run shorter than a poll is not missed
+  // — and a card that is not run's own moves on exactly as it did.
+  const waitsOnWire = current?.waitForIdle === true;
+  const wasBusy = useRef(false);
+  useEffect(() => {
+    wasBusy.current = false;
+    if (!waitsOnWire) return;
+    const check = () => {
+      if (!wireIdle()) {
+        // The run is on — the room has been busy, so its end is worth waiting for.
+        wasBusy.current = true;
+        return;
+      }
+      if (!wasBusy.current) return;
+      wasBusy.current = false;
+      // On the last step the run's end is the end of the tour.
+      if (state.index >= state.steps.length - 1) stopTour();
+      else nextTour();
+    };
+    check();
+    const stopWatchingWire = subscribeWire(check);
+    return () => {
+      stopWatchingWire();
+    };
+  }, [waitsOnWire, index, state.index, state.steps.length]);
+
   useEffect(() => {
     if (!state.running || current === undefined) return;
     let cancelled = false;
@@ -271,9 +301,15 @@ function NdmspcTourBody({
         return;
       }
 
+      // A step that holds for the wire is not moved on by the screen: the room reports the step as soon as
+      // it has taken it — which can be minutes before the work is done — so the thing this card points at
+      // may go away while the run is still going. Only the wire going quiet ends it (the effect above);
+      // everything the screen can say below is what moves every other card along.
+      const holds = current.waitForIdle === true;
+
       // A step may move on by itself once the element it is waiting for appears — the create dialog
       // the previous step asked the user to open.
-      if (current.advanceOn !== undefined) {
+      if (!holds && current.advanceOn !== undefined) {
         const appeared = document.querySelector<HTMLElement>(`[data-tour="${current.advanceOn}"]`);
         if (appeared !== null) {
           nextTour();
@@ -282,7 +318,7 @@ function NdmspcTourBody({
       }
 
       // An expand step moves on once the node's children appear.
-      if (current.expandChildrenOf !== undefined) {
+      if (!holds && current.expandChildrenOf !== undefined) {
         const child = document.querySelector<HTMLElement>(
           `[data-tour^="tree-node:${current.expandChildrenOf}/"]`,
         );
@@ -295,7 +331,12 @@ function NdmspcTourBody({
       // A step the user runs moves on once the step after it has something to point at: what the run
       // produces (the tree the file published, say) is what that step needs. Read once, when this step
       // is shown — a target already on screen was not produced by this run, so it is not the signal.
-      if (current.waitForNext === true && nextTarget !== undefined && nextTargetThen === false) {
+      if (
+        !holds &&
+        current.waitForNext === true &&
+        nextTarget !== undefined &&
+        nextTargetThen === false
+      ) {
         if (document.querySelector<HTMLElement>(`[data-tour="${nextTarget}"]`) !== null) {
           nextTour();
           return;
@@ -326,8 +367,10 @@ function NdmspcTourBody({
         tries += 1;
         if (current.await === true) {
           // It waited for something the user opened; once that goes away (the dialog was used), move
-          // on. Something that never appeared just keeps waiting — nothing is blocked meanwhile.
-          if (hadTarget.current) {
+          // on. Something that never appeared just keeps waiting — nothing is blocked meanwhile. A step
+          // holding for the wire is exempt: its target goes away the moment the room takes the step, and
+          // that is not the run being over.
+          if (!holds && hadTarget.current) {
             nextTour();
             return;
           }

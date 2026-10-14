@@ -117,6 +117,13 @@ export interface NdmspcTutorialStep {
    * follows it) is the step, so nothing invites walking past the thing the step is about.
    */
   next?: boolean;
+  /**
+   * Hold the card until the **room is quiet** again — nothing of this client's in flight, and none the
+   * room lists either. That is what a run's own card wants: the run it started has finished, and whatever
+   * it drew has been drawn, before the tour talks about the result. Carried by the `saveAndRun` surface,
+   * so every run card waits for its run; a step may declare it for a card of any other kind.
+   */
+  waitForIdle?: boolean;
   /** The card's own text for this step, when the tool wants to say more than the default. */
   body?: string;
 }
