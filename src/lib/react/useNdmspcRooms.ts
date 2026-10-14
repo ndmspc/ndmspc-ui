@@ -10,7 +10,11 @@
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 
 import { NdmspcRoomService } from "../rooms/NdmspcRoomService";
-import type { NdmspcRoomDeleteReport } from "../rooms/NdmspcRoomService";
+import type {
+  NdmspcRoomApplyReport,
+  NdmspcRoomChange,
+  NdmspcRoomDeleteReport,
+} from "../rooms/NdmspcRoomService";
 import type {
   NdmspcRoomBackup,
   NdmspcRoomConfig,
@@ -70,6 +74,16 @@ export interface NdmspcRoomsApi extends NdmspcRoomStateSnapshot {
   close: (room: string) => Promise<void>;
   /** Deletes several rooms one at a time; what went and what would not comes back in the report. */
   closeMany: (rooms: readonly string[]) => Promise<NdmspcRoomDeleteReport>;
+  /**
+   * Changes several rooms at once - their size, their image, or both - one at a time, and answers what
+   * became of each: `applied`, `skipped` for a room somebody is in (refused as `in_use` unless `force`),
+   * or `failed` with the router's reason.
+   */
+  applyMany: (
+    rooms: readonly string[],
+    change: NdmspcRoomChange,
+    options?: { force?: boolean },
+  ) => Promise<NdmspcRoomApplyReport>;
   backup: () => Promise<NdmspcRoomBackup | null>;
   /** Ensures and replays the rooms of a backup document; `replace` deletes the existing ones first. */
   restore: (
@@ -141,6 +155,7 @@ export function useNdmspcRooms(options: NdmspcRoomServiceOptions): NdmspcRoomsAp
     status: service.status,
     close: service.close,
     closeMany: service.closeMany,
+    applyMany: service.applyMany,
     backup: service.backup,
     restore: service.restore,
     exportRoom: service.exportRoom,

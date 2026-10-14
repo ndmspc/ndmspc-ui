@@ -68,6 +68,25 @@ export interface NdmspcRoomDeleteReport {
   failed: { room: string; error: string }[];
 }
 
+/** What several rooms are to be changed to at once; a field that is absent is left as it is. */
+export interface NdmspcRoomChange {
+  /** The pod profile to resize them to. */
+  profile?: string;
+  /** The image tag to roll them onto. */
+  tag?: string;
+  /** The rooms' own answer about their image - `false` locks them to what they are rolled onto, `true`
+   *  follows the deployment on the next entry. Absent leaves what each room already answered. */
+  autoUpdate?: boolean;
+}
+
+/** What changing several rooms came to: what was changed, what was left alone, and what would not. */
+export interface NdmspcRoomApplyReport {
+  applied: string[];
+  /** Rooms somebody is in, which the router refused as `in_use` because no `force` was given. */
+  skipped: string[];
+  failed: { room: string; error: string; code: string }[];
+}
+
 export class NdmspcRoomService {
   private readonly client: NdmspcRoomClient;
   private readonly refreshSeconds: number;
@@ -442,6 +461,68 @@ export class NdmspcRoomService {
               ? `deleted ${report.deleted.length} room(s)`
               : `deleted ${report.deleted.length} room(s); ${report.failed.length} could not be deleted`,
         });
+      },
+    );
+    return report;
+  };
+
+  /**
+   * Changes several rooms at once - their size, their image, or both.
+   *
+   * They are changed one at a time, for the same reason they are deleted one at a time: the router
+   * serves a single request at a time, so that is the order anyway. A room that would not change does
+   * not stop the rest, and what happened comes back per room: `applied`, `skipped` for one somebody is
+   * in (the router refuses it as `in_use` unless `force`), or `failed` with the reason and its code.
+   *
+   * The size goes through `room/open`, which resizes the room and rolls it onto a new revision, and the
+   * image through `room/upgrade`. A room given both is resized first, so it ends on the new size **and**
+   * the new image.
+   */
+  applyMany = async (
+    rooms: readonly string[],
+    change: NdmspcRoomChange,
+    options: { force?: boolean } = {},
+  ): Promise<NdmspcRoomApplyReport> => {
+    const report: NdmspcRoomApplyReport = { applied: [], skipped: [], failed: [] };
+    const profile = change.profile ?? "";
+    const tag = change.tag ?? "";
+    if (rooms.length === 0 || this.refuseWhileBusy()) return report;
+    // Nothing to change: not worth calling the router, and not worth a busy label either.
+    if (profile === "" && tag === "") return report;
+
+    await this.run(
+      rooms.length === 1 ? `updating ${rooms[0]}` : `updating ${rooms.length} rooms`,
+      async () => {
+        let done = 0;
+        for (const room of rooms) {
+          ++done;
+          this.setState({ busyLabel: `updating ${room} (${done} of ${rooms.length})` });
+          try {
+            // The size first, then the image: each is a roll of its own, and a room that gets both has
+            // to come out on both.
+            if (profile !== "") await this.client.open(room, { wait: false, profile });
+            if (tag !== "") {
+              await this.client.upgrade(room, {
+                tag,
+                force: options.force,
+                autoUpdate: change.autoUpdate,
+              });
+            }
+            report.applied.push(room);
+          } catch (error) {
+            const code = error instanceof NdmspcRoomError ? error.code : "";
+            // A room somebody is in: left alone rather than failed - the view offered that choice
+            // before anything ran, and this is only the room that woke since.
+            if (code === "in_use") report.skipped.push(room);
+            else report.failed.push({ room, error: messageOf(error), code });
+          }
+        }
+        const summary = [`changed ${report.applied.length} room(s)`];
+        if (report.skipped.length > 0) {
+          summary.push(`${report.skipped.length} in use and left alone`);
+        }
+        if (report.failed.length > 0) summary.push(`${report.failed.length} could not be changed`);
+        this.setState({ error: "", message: summary.join("; ") });
       },
     );
     return report;

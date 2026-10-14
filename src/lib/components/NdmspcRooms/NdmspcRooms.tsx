@@ -13,6 +13,7 @@
 import {
   Download,
   Loader2,
+  Pencil,
   Plus,
   RotateCw,
   Server,
@@ -27,6 +28,7 @@ import type { LayoutStorage } from "react-resizable-panels";
 
 import { useNdmspcRooms } from "../../react/useNdmspcRooms";
 import { useOptionalNdmspcAuth } from "../../react/useOptionalNdmspcAuth";
+import type { NdmspcRoomApplyReport, NdmspcRoomChange } from "../../rooms/NdmspcRoomService";
 import { needsUpdateOnEntry, roomAutoUpdate, setRoomAutoUpdate } from "../../rooms/autoUpdate";
 import { noteRoomUpdated } from "../../rooms/justUpdated";
 import type {
@@ -53,6 +55,7 @@ import {
   ConfirmClearSessionDialog,
   ConfirmCloseDialog,
   CreateRoomDialog,
+  EditRoomsDialog,
   RestoreRoomsDialog,
   UpdateRoomDialog,
 } from "./dialogs";
@@ -109,7 +112,16 @@ export interface NdmspcRoomsProps {
   className?: string;
 }
 
-type DialogKind = "none" | "create" | "edit" | "delete" | "clear" | "restore" | "import" | "update";
+type DialogKind =
+  | "none"
+  | "create"
+  | "edit"
+  | "editMany"
+  | "delete"
+  | "clear"
+  | "restore"
+  | "import"
+  | "update";
 
 /** How long the rings spread out of Create on an empty list before settling down: a couple of slow ones,
  *  then quiet. */
@@ -199,6 +211,10 @@ export default function NdmspcRooms({
   const [checked, setChecked] = useState<readonly string[]>([]);
   /** The rooms a delete was confirmed for, while the dialog asks: one from the pane, or the ticked rows. */
   const [deleteTargets, setDeleteTargets] = useState<readonly string[]>([]);
+  /** The rooms a bulk edit is asked for, while its dialog is open. */
+  const [editTargets, setEditTargets] = useState<readonly string[]>([]);
+  /** What the bulk edit came to, once the router has answered; `null` while it runs. */
+  const [editResult, setEditResult] = useState<NdmspcRoomApplyReport | null>(null);
   /** The room whose session a clear was asked for, while the dialog asks. */
   const [clearTarget, setClearTarget] = useState("");
   const [dialog, setDialog] = useState<DialogKind>("none");
@@ -344,6 +360,38 @@ export default function NdmspcRooms({
         );
       }
     });
+  };
+
+  /** Asks to change these rooms at once: the dialog takes their size, their image and the rooms in use. */
+  const askEdit = (targets: readonly string[]) => {
+    setNotice("");
+    setEditTargets(targets);
+    setEditResult(null);
+    setDialog("editMany");
+  };
+
+  /**
+   * Applies the dialog's change to the rooms it included. The dialog stays open while the batch runs and
+   * shows what became of each room, so nothing here closes it: a batch of rolls is the slow action of
+   * this view, and the outcome belongs where the choice was made.
+   */
+  const applyEdit = (change: NdmspcRoomChange, included: readonly string[], force: boolean) => {
+    setNotice("");
+    setEditResult(null);
+    // Kept on the browser too, for a router that does not carry `autoUpdate` on the room yet: the same
+    // thing `updateImage` does for a single room.
+    if (change.autoUpdate !== undefined) {
+      for (const room of included) setRoomAutoUpdate(room, change.autoUpdate);
+    }
+    void rooms.applyMany(included, change, { force }).then(setEditResult);
+  };
+
+  /** Closes the bulk edit. The rooms have been changed, so the ticks it was asked for go with it. */
+  const closeEdit = () => {
+    setDialog("none");
+    setEditTargets([]);
+    setEditResult(null);
+    setChecked([]);
   };
 
   /** Asks to forget a room's stored session, so entering it starts empty: the confirmation says so. */
@@ -654,9 +702,17 @@ export default function NdmspcRooms({
               }}
             />
             {/* What the table's ticks are for. They appear only while something is ticked, so the bar
-                says nothing about deleting when there is nothing to delete. */}
+                says nothing about editing or deleting when there is nothing to act on. */}
             {checkedRooms.length === 0 ? null : (
               <>
+                <ToolbarButton
+                  icon={<Pencil className="h-3.5 w-3.5" />}
+                  label={
+                    checkedRooms.length === 1 ? "Edit room" : `Edit ${checkedRooms.length} rooms`
+                  }
+                  disabled={rooms.busy || guest}
+                  onClick={() => askEdit(checkedRooms)}
+                />
                 <ToolbarButton
                   icon={<Trash2 className="h-3.5 w-3.5" />}
                   label={
@@ -860,6 +916,37 @@ export default function NdmspcRooms({
             getVersions={getVersions}
             onUpgrade={updateImage}
             onClose={() => setDialog("none")}
+          />
+        ) : null}
+
+        {/* Changing the ticked rooms at once: the fields the pane's Edit and Update lead to, applied to
+            every one of them, with what became of each room reported where the choice was made. */}
+        {dialog === "editMany" && editTargets.length > 0 ? (
+          <EditRoomsDialog
+            rooms={editTargets.flatMap((id) => {
+              const room = shownRooms.find((one) => one.room === id);
+              // A room that has gone since it was ticked is not one to change.
+              return room === undefined
+                ? []
+                : [
+                    {
+                      room: id,
+                      profile: room.profile,
+                      imageTag: room.imageTag,
+                      // Somebody is in it, or this view just entered it: the rule the pane's update
+                      // dialog uses, so the two cannot disagree about which rooms are in use.
+                      inUse: room.active === true || rooms.justUsed?.room === id,
+                    },
+                  ];
+            })}
+            profiles={rooms.profiles}
+            tags={rooms.imageTags ?? []}
+            currentDeploymentTag={rooms.currentTag}
+            busy={rooms.busy}
+            busyLabel={rooms.busyLabel}
+            result={editResult}
+            onApply={applyEdit}
+            onClose={closeEdit}
           />
         ) : null}
 
