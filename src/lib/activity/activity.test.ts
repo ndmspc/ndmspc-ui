@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { beginActivity, getActivityState, subscribeActivity } from "./activity";
+import { beginActivity, endAllActivity, getActivityState, subscribeActivity } from "./activity";
 
 describe("activity store", () => {
   it("registers an operation and removes it when ended", () => {
@@ -46,5 +46,25 @@ describe("activity store", () => {
     handle.end();
     expect(() => handle.end()).not.toThrow();
     expect(getActivityState().active?.label).not.toBe("once");
+  });
+
+  it("ends every operation at once, and leaves the store empty", () => {
+    beginActivity({ label: "reshape" });
+    beginActivity({ label: "map" });
+    const listener = vi.fn();
+    const unsubscribe = subscribeActivity(listener);
+
+    endAllActivity();
+
+    expect(getActivityState().operations).toHaveLength(0);
+    expect(getActivityState().active).toBeNull();
+    expect(listener).toHaveBeenCalled();
+
+    // Nothing in flight: calling it again changes nothing and wakes nobody.
+    const calls = listener.mock.calls.length;
+    endAllActivity();
+    expect(listener.mock.calls.length).toBe(calls);
+
+    unsubscribe();
   });
 });

@@ -243,6 +243,14 @@ export class NdmspcRoomSession {
   /** Close the dialog a tool opened (its submit and its cancel both do). */
   clearDialog = (): void => this.ws.clearDialog();
 
+  /**
+   * Stop waiting on every in-flight request (see {@link NdmspcWsClient.cancelAll}).
+   *
+   * The room's process is gone, so nothing sent to it can be answered; the callers are released as
+   * cancelled and the waits they were showing end with them.
+   */
+  cancelAll = (): void => this.ws.cancelAll();
+
   /** Connects the websocket (when `autoConnect`) and starts mirroring state. */
   start = (): void => {
     if (this.started) return;

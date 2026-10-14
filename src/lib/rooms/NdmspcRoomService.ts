@@ -388,15 +388,19 @@ export class NdmspcRoomService {
   clearSession = async (room: string): Promise<void> => {
     if (this.refuseWhileBusy()) return;
     await this.run(`clearing the session of ${room}`, async () => {
-      await this.client.clearSession(room);
+      const result = await this.client.clearSession(room);
       let session: unknown;
       try {
         session = await this.client.session(room);
       } catch {
         session = undefined;
       }
+      // The router clears the stored session and asks a running room to forget its own; when that
+      // second half fails it still answers success, with a warning, so the pane must say the live room
+      // kept its session rather than showing the clear as complete.
+      const warning = result.warning ?? "";
       this.setState({
-        error: "",
+        error: warning === "" ? "" : `The running room still holds its session (${warning})`,
         session,
         sessionRoom: room,
         message: `cleared the session of ${room}`,

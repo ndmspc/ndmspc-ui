@@ -328,6 +328,15 @@ export class NdmspcWsClient {
     return true;
   };
 
+  /**
+   * Stops waiting on every in-flight request, each rejected as cancelled (the same code {@link cancel}
+   * uses, so the caller's `invoke` finishes quietly rather than reporting a failure). Used when the
+   * room the requests were sent to is gone - they can never be answered.
+   */
+  cancelAll = (): void => {
+    for (const id of [...this.pending.keys()]) this.cancel(id);
+  };
+
   // -------------------------------------------------------------------------
   // Socket events
   // -------------------------------------------------------------------------

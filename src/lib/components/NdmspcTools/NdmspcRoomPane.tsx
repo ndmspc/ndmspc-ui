@@ -72,8 +72,11 @@ export interface NdmspcRoomPaneProps {
   explorerLabel?: string;
   /** Opens the room's server info; the memory chip uses it to explain a reading that is not ok. */
   onOpenInfo?: () => void;
-  /** Called with a tool's full name when the user picks one, to start its guided tour (the first of the
-   *  tours it offers — the tools list names tools, not tours). */
+  /**
+   * Forwarded to the Explorer's tour tree: starts one of the tours a tool offers, from the row's own
+   * "Start the tour" button. Picking a tool in the list only **selects** it (the invoke form follows);
+   * a tour is started where it is offered, not as a side effect of selecting a tool.
+   */
   onToolTour?: (tool: string, index: number) => void;
   /**
    * Opens Help (the room walkthrough and the tool reference) — offered as a `?` beside the group, so
@@ -362,19 +365,9 @@ export default function NdmspcRoomPane({
           title={toolsLabel}
           {...(group === undefined || group === "" ? {} : { group })}
           {...(onGroupChange === undefined ? {} : { onGroupChange })}
-          {...(onToolTour === undefined
-            ? {}
-            : { onSelectTool: (name: string) => onToolTour(name, 0) })}
         />
       ) : (
-        <NdmspcMcpTools
-          apiUrl={apiUrl}
-          session={session}
-          title={toolsLabel}
-          {...(onToolTour === undefined
-            ? {}
-            : { onSelectTool: (name: string) => onToolTour(name, 0) })}
-        />
+        <NdmspcMcpTools apiUrl={apiUrl} session={session} title={toolsLabel} />
       )}
 
       <div className={view === "explorer" ? "flex min-h-0 flex-1 flex-col" : "hidden"}>
