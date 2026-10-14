@@ -21,6 +21,7 @@
  * `NdmspcAuthProvider`, where the bearer token is supplied automatically.
  */
 import {
+  AlertTriangle,
   ArrowLeft,
   ArrowUpDown,
   ChevronDown,
@@ -42,12 +43,15 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
+import { endAllActivity } from "../../activity";
+import { clearRoomBusy } from "../../room/busy";
 import { toolNameOf } from "../../explorer/actions";
 import {
   bindCombinationState,
   dropStaleSessions,
   getCombinationState,
   saveCombinationState,
+  setFocus,
   subscribeCombinationState,
 } from "../../explorer/state";
 import { getAutoSave } from "../../explorer/autosave";
@@ -872,6 +876,105 @@ export default function NdmspcRoom({
     else leaveRoom();
   };
 
+  // --- The room's process died and came back ------------------------------------------------
+  // A room is one process. When it is killed - an OOM, most of the time - its socket drops and it
+  // returns as a new process, so a changed server start time *while we are connected* is a restart;
+  // the router's own account of the room says why (it reads the pod, which the room itself cannot).
+  // No polling: the restart is what this reacts to, not a timer.
+  const [killed, setKilled] = useState<{ reason: string; message: string } | null>(null);
+  /** Set once the session has been forgotten: the banner then asks for the reload, which is the user's. */
+  const [freshCleared, setFreshCleared] = useState(false);
+  /** Bumped to close the pane's own dialogs (the run dialog), which are local to it. */
+  const [paneCloseSignal, setPaneCloseSignal] = useState(0);
+  const seenStartedAt = useRef<string | null>(null);
+  const killBaseline = useRef("");
+  const serverStartedAt = room$.serverStartedAt;
+  const routerClient = useMemo(
+    () =>
+      routerBase === ""
+        ? null
+        : new NdmspcRoomClient({
+            baseUrl: routerBase,
+            ...(authHeaders === undefined ? {} : { getAuthHeaders: authHeaders }),
+          }),
+    [routerBase, authHeaders],
+  );
+
+  const roomSession = room$.session;
+
+  /**
+   * Starts over: forgets the room's stored session so the next entry is empty - which is what keeps a
+   * room that died of a heavy session from restoring it and dying again. The reload is the user's to
+   * press, so nothing navigates under them.
+   */
+  const startFresh = () => {
+    if (routerClient === null || roomId === "") {
+      setFreshCleared(true);
+      return;
+    }
+    void routerClient
+      .clearSession(roomId)
+      .then(() => setFreshCleared(true))
+      .catch((error: unknown) =>
+        notify({
+          level: "error",
+          title: "Could not clear the room's session",
+          description: messageOf(error),
+        }),
+      );
+  };
+
+  useEffect(() => {
+    if (serverStartedAt === null) return; // the room has not said yet
+    const current = String(serverStartedAt);
+    const previous = seenStartedAt.current;
+    seenStartedAt.current = current;
+    // First sight, or the same process: nothing to report.
+    if (previous === null || previous === current) return;
+    if (routerClient === null || roomId === "") return;
+    let cancelled = false;
+    void routerClient
+      .status(roomId)
+      .then((answer) => {
+        if (cancelled) return;
+        const error = answer.lastError;
+        // A graceful restart (an image roll) leaves no failure behind, so it is not a kill.
+        if (error === undefined) return;
+        // A death reported at a new time, or with another restart count, is a new death rather than
+        // the one already known about.
+        const signature = `${error.reason}:${error.at}:${error.restarts}`;
+        if (signature === killBaseline.current) return;
+        killBaseline.current = signature;
+        setKilled({ reason: error.reason, message: error.message });
+        // Everything the dead room left open belonged to it: the dialog a tool raised, every wait the
+        // app was showing (the requests behind them can never be answered), the Explorer's step focus,
+        // and this view's own dialogs. The pane is remounted by the bump below, closing the run dialog
+        // it holds. This runs off the status reply rather than in the effect body, so it is not a
+        // setState during an effect.
+        roomSession.clearDialog();
+        roomSession.cancelAll();
+        clearRoomBusy();
+        endAllActivity();
+        setFocus(null);
+        setPanel("none");
+        setSettingsOpen(false);
+        setUpdateAsked(false);
+        setFilesOpen(false);
+        setPendingDelete(null);
+        setPendingClearSession(null);
+        setPendingExit(false);
+        setPendingUpload(null);
+        setUploadResult(null);
+        setPaneCloseSignal((count) => count + 1);
+      })
+      .catch(() => {
+        // A router that cannot be read says nothing; the restart is still visible in the room itself.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [serverStartedAt, routerClient, roomId, roomSession]);
+
   return (
     <TooltipProvider delay={300}>
       <div
@@ -1173,6 +1276,67 @@ export default function NdmspcRoom({
             >
               <RefreshCw className="h-3 w-3" />
               Reload
+            </button>
+          </div>
+        ) : null}
+
+        {/* The room's process was killed and came back (an OOM, most of the time). What it was running
+            is gone with it, so say so plainly; starting over is offered, and the reload that follows
+            is the user's to press. A read-only room can reload but not clear (that is a router write). */}
+        {killed !== null ? (
+          <div
+            role="alert"
+            className="flex flex-wrap items-center gap-2 border-b border-destructive/40 bg-destructive/10 px-3 py-1.5 text-[11px] text-foreground"
+          >
+            <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-destructive" />
+            <span>
+              {freshCleared
+                ? "The room's session was cleared — reload to start from an empty room."
+                : killed.reason === "OOMKilled"
+                  ? "The room was killed: it ran out of memory and restarted, so whatever it was running is gone."
+                  : `The room was restarted (${killed.reason}) — whatever it was running is gone.`}
+              {!freshCleared && killed.message !== "" ? ` ${killed.message}` : ""}
+            </span>
+            {freshCleared || readOnly ? (
+              <button
+                type="button"
+                onClick={() => window.location.reload()}
+                className="ml-auto flex items-center gap-1 rounded-full bg-primary px-2.5 py-0.5 font-medium text-primary-foreground transition-colors hover:bg-primary/90"
+              >
+                <RefreshCw className="h-3 w-3" />
+                Reload
+              </button>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={startFresh}
+                  className="ml-auto flex items-center gap-1 rounded-full bg-destructive px-2.5 py-0.5 font-medium text-destructive-foreground transition-colors hover:bg-destructive/90"
+                >
+                  <Trash2 className="h-3 w-3" />
+                  Start new from scratch
+                </button>
+                <button
+                  type="button"
+                  onClick={() => window.location.reload()}
+                  className="flex items-center gap-1 rounded-full border border-border px-2.5 py-0.5 font-medium transition-colors hover:bg-accent"
+                >
+                  <RefreshCw className="h-3 w-3" />
+                  Reload
+                </button>
+              </>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setKilled(null);
+                setFreshCleared(false);
+              }}
+              className="rounded-full px-1.5 py-0.5 text-muted-foreground transition-colors hover:text-foreground"
+              aria-label="Dismiss"
+              title="Dismiss"
+            >
+              ✕
             </button>
           </div>
         ) : null}
@@ -1618,6 +1782,9 @@ export default function NdmspcRoom({
             what it holds and lose a drawing that arrives while the tools are in use. Its handler only
             watches, so the tree keeps reading the same frames. */}
         <NdmspcRoomPane
+          // Keyed on the reset signal: a killed room's pane is remounted, which is what closes the run
+          // dialog and any other dialog the pane itself holds (they belonged to the process that died).
+          key={`room-pane-${paneCloseSignal}`}
           apiUrl={activeUrl}
           session={room$.session}
           toolsView={toolsView}

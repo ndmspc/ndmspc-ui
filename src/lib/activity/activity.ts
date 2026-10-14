@@ -121,3 +121,17 @@ export function subscribeActivity(listener: Listener): () => void {
     listeners.delete(listener);
   };
 }
+
+/**
+ * Ends every operation in flight.
+ *
+ * What the operations belonged to is gone - the room's process died and came back - so waiting on
+ * them is waiting on nothing, and the app-wide overlay they drive has to be cleared with them. The
+ * callers are not told: their requests are rejected separately (see `NdmspcWsClient.cancelAll`),
+ * and each finishes by ending the activity it began.
+ */
+export function endAllActivity(): void {
+  if (operations.size === 0) return;
+  operations.clear();
+  rebuild();
+}

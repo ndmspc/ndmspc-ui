@@ -253,11 +253,18 @@ export class NdmspcRoomClient {
   /**
    * Forgets a room's stored session, so the next time it is entered it starts empty.
    *
-   * The room itself is untouched - only the session it would replay as it wakes. A room already
-   * running keeps what it holds; this is about entering it fresh.
+   * The room itself is untouched - only the session it would replay as it wakes. When the room is
+   * running it is told to forget its session too, so its objects and files go with it; if that could
+   * not be done the router answers `success` with a `warning` (and `live: false`), which the caller
+   * reports rather than showing a clean clear that did not happen.
    */
-  async clearSession(room: string): Promise<void> {
-    await this.callTool("ndmspc_room_clear", { method: "DELETE", room });
+  async clearSession(room: string): Promise<{ live?: boolean; warning?: string }> {
+    const payload = await this.callTool("ndmspc_room_clear", { method: "DELETE", room });
+    const warning = asString(payload["warning"]);
+    return {
+      ...(typeof payload["live"] === "boolean" ? { live: payload["live"] } : {}),
+      ...(warning === "" ? {} : { warning }),
+    };
   }
 
   /**
