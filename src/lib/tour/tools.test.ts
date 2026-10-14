@@ -159,10 +159,12 @@ describe("tool tour steps", () => {
     expect(steps[5]!.target).toBe("field:file");
     expect(steps[5]!.title).toBe("File");
     expect(steps[5]!.body).toBe("Put a file here.");
-    // The button the user presses: no Next, and it moves on when the run has produced the next step.
+    // The button the user presses: no Next, and it holds for the run itself — the room going busy and quiet
+    // again is what moves the tour on, not the first thing the run draws.
     expect(steps[6]!.target).toBe("save-run");
     expect(steps[6]!.next).toBe(false);
-    expect(steps[6]!.waitForNext).toBe(true);
+    expect(steps[6]!.waitForIdle).toBe(true);
+    expect(steps[6]!.waitForNext).toBeUndefined();
     expect(steps[6]!.focus).toEqual({ action: "browser/open", params: { file: "x.root" } });
     // The step the run created, framed as a whole: what the room did with the file. The step under the
     // tour's focus is the one framed, so this card is about the browse step, not the open one.
@@ -192,7 +194,7 @@ describe("tool tour steps", () => {
     expect(steps[16]!.focus).toEqual({ action: "browser/open", params: { file: "graph.root" } });
     expect(steps[17]!.target).toBe("save-run");
     expect(steps[17]!.next).toBe(false);
-    expect(steps[17]!.waitForNext).toBe(true);
+    expect(steps[17]!.waitForIdle).toBe(true);
     expect(steps[17]!.focus).toEqual({ action: "browser/open", params: { file: "graph.root" } });
     expect(steps[18]!.target).toBe("step-block");
     expect(steps[18]!.focus).toEqual({ action: "browser/browse" });
@@ -286,6 +288,43 @@ describe("tool tour steps", () => {
     expect(steps[0]!.next).toBe(false);
     // A step that says nothing keeps its Next.
     expect(steps[1]!.next).not.toBe(false);
+  });
+
+  it("addresses a pad by name, and titles a card as the form labels the field", () => {
+    /** One card, as a tool would declare it, built into the step it becomes. */
+    const card = (step: NdmspcTutorial["steps"][number]) =>
+      toolTourSteps(
+        [
+          {
+            name: "ngnt_spectra",
+            description: "",
+            inputSchema: {},
+            tutorials: [{ name: "The NGNT workflow", description: "", steps: [step] }],
+          },
+        ],
+        "ngnt_spectra",
+      )[0]!;
+
+    // A pad is addressed the way a field is: the card points at the pad's own element, and reads as the
+    // pad rather than as the pane it sits in — beside it, as the pads pane's own card is.
+    expect(card({ show: "pad:pad3" })).toMatchObject({
+      target: "pad:pad3",
+      title: "Pad 3",
+      placement: "left",
+    });
+    // The settings of the step in hand, for a form that says something above its fields.
+    expect(card({ show: "stepForm" })).toMatchObject({
+      target: "step-form",
+      title: "The settings",
+    });
+    // A schema key reads as the form labels it, camel hump and all.
+    expect(card({ show: "field:mappingPad" })).toMatchObject({
+      target: "field:mappingPad",
+      title: "Mapping pad",
+    });
+    expect(card({ show: "field:binningName" })).toMatchObject({ title: "Binning name" });
+    // A single-word key is untouched.
+    expect(card({ show: "field:file" })).toMatchObject({ title: "File" });
   });
 });
 

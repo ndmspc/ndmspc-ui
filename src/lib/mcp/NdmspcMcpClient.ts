@@ -299,6 +299,7 @@ function tutorialStepsOf(value: unknown): NdmspcTutorialStep[] {
       ...(show === "" ? {} : { show }),
       ...(advanceOn === "" ? {} : { advanceOn }),
       ...(raw["next"] === false ? { next: false } : {}),
+      ...(raw["waitForIdle"] === true ? { waitForIdle: true } : {}),
       ...(body === "" ? {} : { body }),
     });
   }

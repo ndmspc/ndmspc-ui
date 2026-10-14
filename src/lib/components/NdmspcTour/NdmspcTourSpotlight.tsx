@@ -19,8 +19,18 @@ import { useLayoutEffect, useState, useSyncExternalStore } from "react";
 import type { CSSProperties } from "react";
 import { createPortal } from "react-dom";
 
-import { getTourState, startToolTour, subscribeTour, tourLabelOf, tourTree } from "../../tour";
+import {
+  getTourState,
+  startToolTour,
+  subscribeTour,
+  subscribeWire,
+  tourLabelOf,
+  tourTree,
+  wireBusy,
+} from "../../tour";
 import type { NdmspcTourPlacement, NdmspcTourStep } from "../../tour";
+import { activityHosted, subscribeActivityHost } from "../../activity";
+import { OVERLAY_DELAY_MS, useActivityWaits } from "../NdmspcActivityOverlay";
 import InlineMarkdown from "../common/InlineMarkdown";
 import { Button } from "../ui/button";
 
@@ -64,7 +74,18 @@ export default function NdmspcTourSpotlight({
   onDone,
 }: NdmspcTourSpotlightProps) {
   const rect = useElementRect(target);
+  // While the app is answering a run, the tour steps aside rather than floating a card over a screen that
+  // is already being explained: nothing can be pointed at that the user may act on, and the app's own
+  // dialog says what is happening and offers Cancel.
+  //
+  // A card that **holds for the run** steps aside the moment it starts; every other card stands down only
+  // once the blocking dialog is really up (a wait past its own delay), so a quick call behind a card — a
+  // tree expansion, a session switch — does not make it blink.
+  const hosted = useSyncExternalStore(subscribeActivityHost, activityHosted, activityHosted);
+  const { shown } = useActivityWaits(OVERLAY_DELAY_MS);
+  const busy = useSyncExternalStore(subscribeWire, wireBusy, wireBusy);
   if (typeof document === "undefined") return null;
+  if ((!hosted && shown !== null) || (step.waitForIdle === true && busy)) return null;
   const last = index >= total - 1;
   // A step the user has to act on: one the card offers no Next for (or whose Next is waiting on a choice
   // to be made), or one that hands the user an action to run. A pointer marks where to click.

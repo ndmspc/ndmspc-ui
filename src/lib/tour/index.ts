@@ -38,6 +38,7 @@ export {
   tourTree,
 } from "./tools";
 export type { NdmspcTourEntry, NdmspcTourRef } from "./tools";
+export { subscribeWire, wireBusy, wireIdle } from "./wire";
 export {
   backTour,
   clearTourContext,
