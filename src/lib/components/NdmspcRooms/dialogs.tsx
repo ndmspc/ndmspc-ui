@@ -31,6 +31,7 @@ import {
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select";
+import type { NdmspcRoomApplyReport, NdmspcRoomChange } from "../../rooms/NdmspcRoomService";
 import type {
   NdmspcRoomBackup,
   NdmspcRoomConfig,
@@ -937,6 +938,368 @@ export function UpdateRoomDialog({
             <Button disabled={!canSubmit} onClick={() => submit(false)}>
               {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
               Update
+            </Button>
+          )}
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** One room a bulk edit would change, and what it is on now. */
+export interface EditRoomTarget {
+  room: string;
+  /** The size it runs at; absent when the router reports none. */
+  profile?: string;
+  /** The image tag it is on; absent when the router reports none. */
+  imageTag?: string;
+  /** Whether somebody is in it, which a roll would replace under them. */
+  inUse: boolean;
+}
+
+export interface EditRoomsDialogProps {
+  /** The ticked rooms, with what each is on now. */
+  rooms: readonly EditRoomTarget[];
+  /** The pod profiles the deployment offers, by name; empty (or absent) when it offers none. */
+  profiles?: Record<string, NdmspcRoomProfile>;
+  /** The tags the deployment offers (see {@link NdmspcRoomList.imageTags}). */
+  tags: string[];
+  /** The deployment's current tag: the roll target preselected when there is one. */
+  currentDeploymentTag?: string;
+  busy: boolean;
+  busyLabel: string;
+  /** What the router answered, once it has; `null` while it runs. */
+  result: NdmspcRoomApplyReport | null;
+  /**
+   * Applies the change to `included` (the rooms left after the choice about the ones in use); `force`
+   * says the rooms somebody is in are to be rolled anyway.
+   */
+  onApply: (change: NdmspcRoomChange, included: readonly string[], force: boolean) => void;
+  onClose: () => void;
+}
+
+/** What the rooms' own answer about their image is to become: each keeps what it has, is locked where it
+ *  lands, or follows the deployment. */
+type ImagePolicy = "none" | "keep" | "follow";
+
+/**
+ * Changes the size, the image, or both, of several rooms at once.
+ *
+ * Every field is opt-in - a checkbox says whether it is to be changed at all - so nothing is touched by
+ * accident, the lists of real sizes and tags stay free of a "leave it" entry, and what will change is
+ * readable before anything runs. Each change rolls the rooms onto a new revision, so a room somebody is
+ * in is left alone unless that is asked for here.
+ */
+export function EditRoomsDialog({
+  rooms,
+  profiles,
+  tags,
+  currentDeploymentTag,
+  busy,
+  busyLabel,
+  result,
+  onApply,
+  onClose,
+}: EditRoomsDialogProps) {
+  const one = rooms.length === 1;
+  // Smallest first, as everywhere a size is chosen: the list reads as a ramp.
+  const names = profilesBySize(profiles);
+  const showProfiles = names.length > 0;
+  const deploymentTag = currentDeploymentTag ?? "";
+  const offered = tags.filter((tag) => tag !== "");
+  // The deployment's current tag leads the list when the router does not already list it: moving the
+  // rooms onto what the deployment runs now is what a bulk roll is usually for.
+  const rollTargets = (
+    deploymentTag !== "" && !offered.includes(deploymentTag) ? [deploymentTag, ...offered] : offered
+  ).map((tag) => ({ value: tag, label: tag, current: tag === deploymentTag }));
+
+  const [resize, setResize] = useState(false);
+  const [size, setSize] = useState(() => names[0] ?? "");
+  const [roll, setRoll] = useState(false);
+  const [tag, setTag] = useState(() => rollTargets[0]?.value ?? "");
+  const [policy, setPolicy] = useState<ImagePolicy>("none");
+  const [includeInUse, setIncludeInUse] = useState(false);
+
+  const inUse = rooms.filter((room) => room.inUse);
+  // The rooms the change is actually applied to: one somebody is in is left alone unless asked for.
+  const included = includeInUse ? rooms : rooms.filter((room) => !room.inUse);
+  const resizeTo = resize && showProfiles ? size : "";
+  const rollTo = roll ? tag : "";
+  const finished = result !== null;
+  const canApply = !busy && included.length > 0 && (resizeTo !== "" || rollTo !== "");
+
+  // What became of each room, by id: `changed`, `left alone` (somebody was in it), or `failed` with the
+  // router's own reason - said where the room is, rather than counted in the footer alone.
+  const outcomes = new Map<string, "changed" | "skipped" | "failed">();
+  for (const room of result?.applied ?? []) outcomes.set(room, "changed");
+  for (const room of result?.skipped ?? []) outcomes.set(room, "skipped");
+  const reasons = new Map<string, { error: string; code: string }>();
+  for (const failure of result?.failed ?? []) {
+    outcomes.set(failure.room, "failed");
+    reasons.set(failure.room, failure);
+  }
+
+  const policyHint =
+    policy === "keep"
+      ? "Locked where they land: entering one does not roll it again."
+      : policy === "follow"
+        ? "Entering one from idle rolls it onto the deployment's image first."
+        : "Each room keeps the answer it already had.";
+
+  const submit = () => {
+    if (!canApply) return;
+    const change: NdmspcRoomChange = {};
+    if (resizeTo !== "") change.profile = resizeTo;
+    if (rollTo !== "") {
+      change.tag = rollTo;
+      // Asked for only when the image moves: it is an answer about the roll, and a room that is not
+      // rolled keeps the one it has.
+      if (policy !== "none") change.autoUpdate = policy === "follow";
+    }
+    onApply(
+      change,
+      included.map((room) => room.room),
+      includeInUse && inUse.length > 0,
+    );
+  };
+
+  return (
+    <Dialog
+      open
+      onOpenChange={(next) => {
+        if (!next) onClose();
+      }}
+    >
+      <DialogContent className="sm:max-w-2xl">
+        <DialogHeader>
+          <DialogTitle>{one ? "Edit the room" : `Edit ${rooms.length} rooms`}</DialogTitle>
+          <DialogDescription>
+            Change the size, the image, or both, of every room below. Each change is applied to the
+            room itself, so it rolls onto a new revision and comes back with its session.
+          </DialogDescription>
+        </DialogHeader>
+
+        <div className="flex max-h-40 flex-col gap-1 overflow-auto rounded border border-border/40 bg-muted/20 p-2">
+          {rooms.map((room) => {
+            const outcome = outcomes.get(room.room) ?? null;
+            const reason = reasons.get(room.room) ?? null;
+            return (
+              <div
+                key={room.room}
+                className="flex items-start justify-between gap-3 rounded bg-muted/30 px-2 py-1 text-[12px]"
+              >
+                <div className="min-w-0">
+                  <p className="truncate font-medium text-foreground">{room.room}</p>
+                  <p className="truncate text-[11px] text-muted-foreground">
+                    {room.profile !== undefined && room.profile !== "" ? room.profile : "no size"}
+                    {" · "}
+                    {room.imageTag !== undefined && room.imageTag !== ""
+                      ? room.imageTag
+                      : "an unknown image"}
+                  </p>
+                  {/* Why it failed, where the room is: it is the only thing here worth acting on. */}
+                  {reason !== null ? (
+                    <p className="truncate text-[11px] text-destructive" title={reason.error}>
+                      {reason.error}
+                      {reason.code !== "" ? ` (${reason.code})` : ""}
+                    </p>
+                  ) : null}
+                </div>
+                {outcome === "changed" ? (
+                  <span className="shrink-0 text-[11px] font-medium text-emerald-600">changed</span>
+                ) : outcome === "skipped" ? (
+                  <span className="shrink-0 text-[11px] text-amber-600">left alone (in use)</span>
+                ) : outcome === "failed" ? (
+                  <span className="shrink-0 text-[11px] font-medium text-destructive">failed</span>
+                ) : room.inUse ? (
+                  <span className="shrink-0 text-[11px] text-amber-600">in use</span>
+                ) : null}
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Each field is a choice to change it or not: ticking the box is what makes the value below
+            count, so opening the dialog and pressing Apply cannot change anything by surprise. */}
+        {showProfiles ? (
+          <div className="flex flex-col gap-1.5">
+            <label className="flex items-center gap-2 text-xs font-medium">
+              <input
+                type="checkbox"
+                className="h-3.5 w-3.5 accent-primary"
+                checked={resize}
+                disabled={busy || finished}
+                onChange={(event) => setResize(event.target.checked)}
+              />
+              Change the size of these rooms
+            </label>
+            <Select
+              value={size}
+              onValueChange={(next) => {
+                if (next !== null) setSize(next);
+              }}
+            >
+              <SelectTrigger
+                id="ndmspc-rooms-size"
+                aria-label="Room size"
+                disabled={!resize || busy || finished}
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {names.map((name) => (
+                  <SelectItem key={name} value={name} label={name}>
+                    {name}
+                    {profileResources(profiles, name) !== "" ? (
+                      <span className="ml-2 text-muted-foreground">
+                        {profileResources(profiles, name)}
+                      </span>
+                    ) : null}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            {resize && profileResources(profiles, size) !== "" ? (
+              <p className="text-[11px] text-muted-foreground">
+                {size}: {profileResources(profiles, size)}
+              </p>
+            ) : null}
+          </div>
+        ) : null}
+
+        <div className="flex flex-col gap-1.5">
+          <label className="flex items-center gap-2 text-xs font-medium">
+            <input
+              type="checkbox"
+              className="h-3.5 w-3.5 accent-primary"
+              checked={roll}
+              disabled={busy || finished || rollTargets.length === 0}
+              onChange={(event) => setRoll(event.target.checked)}
+            />
+            Roll these rooms onto another image
+          </label>
+          {rollTargets.length === 0 ? (
+            <p className="text-xs text-muted-foreground">
+              This deployment offers no image to roll a room onto.
+            </p>
+          ) : (
+            <Select
+              value={tag}
+              onValueChange={(next) => {
+                if (next !== null) setTag(next);
+              }}
+            >
+              <SelectTrigger
+                id="ndmspc-rooms-image"
+                aria-label="Image"
+                disabled={!roll || busy || finished}
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {rollTargets.map((option) => (
+                  <SelectItem key={option.value} value={option.value} label={option.label}>
+                    <span className="font-mono">{option.label}</span>
+                    {/* The only thing worth saying about one of these: it is what the deployment runs
+                        now. The rest are earlier ones, and their place in the list says so already. */}
+                    {option.current ? (
+                      <span className="ml-2 text-muted-foreground">current</span>
+                    ) : null}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          )}
+          {/* Asked only when the image moves: it is an answer about the roll that follows it. */}
+          {roll && rollTargets.length > 0 ? (
+            <div className="flex flex-col gap-1.5 pt-1">
+              <Label htmlFor="ndmspc-rooms-policy">After the roll</Label>
+              <Select
+                value={policy}
+                onValueChange={(next) => {
+                  if (next !== null) setPolicy(next as ImagePolicy);
+                }}
+              >
+                <SelectTrigger
+                  id="ndmspc-rooms-policy"
+                  aria-label="After the roll"
+                  disabled={busy || finished}
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="none" label="leave as is">
+                    leave as is
+                  </SelectItem>
+                  <SelectItem value="keep" label="keep on this revision">
+                    keep on this revision
+                  </SelectItem>
+                  <SelectItem value="follow" label="follow the deployment">
+                    follow the deployment
+                  </SelectItem>
+                </SelectContent>
+              </Select>
+              <p className="text-[11px] text-muted-foreground">{policyHint}</p>
+            </div>
+          ) : null}
+        </div>
+
+        {/* A room somebody is in: what a roll does to them is the one consequence worth stating, and the
+            choice about it belongs before anything runs rather than in a refusal afterwards. */}
+        {inUse.length > 0 && !finished ? (
+          <div className="flex flex-col gap-1.5">
+            <p className="rounded border border-amber-500/40 bg-amber-500/5 px-2 py-1.5 text-xs text-amber-700">
+              {one ? "Somebody is in this room." : `Somebody is in ${inUse.length} of these rooms.`}{" "}
+              Rolling or resizing one replaces its revision under them, so an open websocket is
+              dropped.
+            </p>
+            <label className="flex items-center gap-2 text-xs">
+              <input
+                type="checkbox"
+                className="h-3.5 w-3.5 accent-primary"
+                checked={includeInUse}
+                disabled={busy}
+                onChange={(event) => setIncludeInUse(event.target.checked)}
+              />
+              Change {inUse.length === 1 ? "it" : `them (${inUse.length})`} anyway — left alone
+              otherwise
+            </label>
+          </div>
+        ) : null}
+
+        {!canApply && !busy && !finished ? (
+          <p className="text-[11px] text-muted-foreground">
+            {included.length === 0
+              ? "Every room here is in use: include them to change them."
+              : "Choose a size, an image, or both."}
+          </p>
+        ) : null}
+
+        {busy ? (
+          <p className="flex items-center gap-2 text-xs text-amber-600">
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            {busyLabel === "" ? "updating" : busyLabel} — each room is rolled and waits for its
+            revision, so this takes a while.
+          </p>
+        ) : null}
+
+        {finished && result !== null ? (
+          <p className="text-xs text-muted-foreground">
+            Changed {result.applied.length} room(s)
+            {result.skipped.length > 0 ? `, ${result.skipped.length} in use and left alone` : ""}
+            {result.failed.length > 0 ? `, ${result.failed.length} could not be changed` : ""}.
+          </p>
+        ) : null}
+
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose}>
+            {finished ? "Close" : "Cancel"}
+          </Button>
+          {/* The action goes away once it has run: what is left to do is read the outcome. */}
+          {finished ? null : (
+            <Button onClick={submit} disabled={!canApply}>
+              {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+              {included.length === 1 ? "Apply to 1 room" : `Apply to ${included.length} rooms`}
             </Button>
           )}
         </DialogFooter>
