@@ -3,6 +3,8 @@
 Generic, reusable building blocks, shared across the library's features:
 
 - `JsonTree` — a collapsible, type-coloured JSON viewer.
+- `Disclosure` — a titled section that starts closed (its title is the button). Used for a step's
+  **state**, in the working pane and the Inspector.
 - `TreeRow` — the chrome one row of an indented tree is drawn with (an indent, a fold chevron, a label
   and a muted line under it). Shared by the combination tree and the tours tree.
 - `FinishedTick` — the tick a subject walked to its end carries. Shared by the tree rows and the Help

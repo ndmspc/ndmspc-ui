@@ -28,8 +28,9 @@ import type { NdmspcMcpTool } from "../../mcp";
 import type { NdmspcRoomSession } from "../../room/NdmspcRoomSession";
 import type { NdmspcCombinationNode, NdmspcWorkspace } from "../../room/types";
 import { defaultArguments, messageOf, splitToolName } from "../../tools";
-import { Button } from "../ui/button";
+import Disclosure from "../common/Disclosure";
 import JsonTree from "../common/JsonTree";
+import { Button } from "../ui/button";
 
 export interface NdmspcInspectorProps {
   /** The room's session; actions are invoked over its one websocket. */
@@ -340,7 +341,7 @@ function ActionForm({
   );
 }
 
-/** The node's own account: its arguments, its state, and a **Delete**. */
+/** The node's own account: its arguments, its state, the **Run**, and a **Delete**. */
 function NodeDetails({
   session,
   node,
@@ -447,27 +448,33 @@ function NodeDetails({
             disabled={busy}
             onAction={(action) => dispatchFieldAction(session, action, path)}
           />
-          <div className="flex flex-wrap items-center gap-2">
-            <Button type="button" size="sm" disabled={busy} onClick={run}>
-              {busy ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <Play className="h-3.5 w-3.5" />
-              )}
-              Run
-            </Button>
-            <span className="text-[10px] text-muted-foreground">
-              Same arguments refresh this step; changed ones create a sibling.
-            </span>
-          </div>
         </div>
       )}
+      {/* What the step recorded for itself — the layer a drill landed on, the object a browser step picked —
+          above the Run, as in the working pane: it is read before deciding to run the step, and behind its
+          own heading so it costs one line when it is not being read. */}
       {node.state !== undefined ? (
-        <div>
-          <p className="text-[10px] tracking-wide text-muted-foreground uppercase">State</p>
+        <Disclosure title="State">
           <JsonTree value={node.state} />
-        </div>
+        </Disclosure>
       ) : null}
+      {/* The Run is only offered when the step's own tool is known: without one there are no fields to run
+          it with, and the arguments above are shown as a plain tree instead. */}
+      {schema === undefined ? null : (
+        <div className="flex flex-wrap items-center gap-2">
+          <Button type="button" size="sm" disabled={busy} onClick={run}>
+            {busy ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Play className="h-3.5 w-3.5" />
+            )}
+            Run
+          </Button>
+          <span className="text-[10px] text-muted-foreground">
+            Same arguments refresh this step; changed ones create a sibling.
+          </span>
+        </div>
+      )}
       {canDelete ? (
         <div className="flex flex-wrap items-center gap-2">
           {confirming ? (

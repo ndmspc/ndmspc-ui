@@ -55,6 +55,7 @@ import type { NdmspcRoomSession } from "../../room/NdmspcRoomSession";
 import type { NdmspcCombinationNode, NdmspcWorkspace } from "../../room/types";
 import { defaultArguments, messageOf, splitToolName } from "../../tools";
 import { cn } from "../../utils";
+import Disclosure from "../common/Disclosure";
 import JsonTree from "../common/JsonTree";
 import { Button } from "../ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select";
@@ -727,11 +728,20 @@ function NdmspcElement({
         ) : null}
       </div>
 
-      {/* What a step *does* sits under the same rule but outside the step the tour frames (`step-block`
-          above): a click meant for the tour's card must not be able to land on Save & Run while a tour is
-          still explaining the step. */}
+      {/* What the step recorded, and what running it does, sit under the same rule but outside the step the
+          tour frames (`step-block` above): a click meant for the tour's card must not be able to land on
+          Save & Run while a tour is still explaining the step. */}
       {open ? (
         <div className="ml-1 space-y-3 border-l border-primary/10 pb-2 pl-3">
+          {/* What the step recorded for itself — the layer a drill landed on, the object a browser step
+              picked — above the run control: it is read before deciding to run the step, and it is kept
+              behind its own heading so it costs one line when it is not being read. */}
+          {element.state === undefined ? null : (
+            <Disclosure title="State">
+              <JsonTree value={element.state} />
+            </Disclosure>
+          )}
+
           {/* A step that works through its own form has nothing to run: its tool says so, and the button
             and its note stay out (a click in the form is what does the work). A read-only link has none
             either: the room would refuse the run, so offering it would only promise what it cannot do. */}
@@ -776,13 +786,6 @@ function NdmspcElement({
               </>
             )}
           </div>
-
-          {element.state === undefined ? null : (
-            <div>
-              <p className="text-[10px] tracking-wide text-muted-foreground uppercase">State</p>
-              <JsonTree value={element.state} />
-            </div>
-          )}
 
           {error !== "" ? <p className="text-[10px] text-destructive">{error}</p> : null}
         </div>

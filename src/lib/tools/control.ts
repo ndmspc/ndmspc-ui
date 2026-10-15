@@ -1,10 +1,10 @@
 /**
  * NDMSPC UI — the platform's own control tools.
  *
- * A room's control tools — the ones that set its group, open a session, read or reset its state — are
- * named by the server like any other tool, and its naming rule lets a tool say **what it is for** rather
- * than making a client know a name: `_meta["ndmspc.io/control"]` carries the role (`"session"`,
- * `"group"`, `"state"`, `"heartbeat"`, `"health"`).
+ * A room's control tools — the ones that set its group, open a session, read or reset its state, write a
+ * combination out as a macro — are named by the server like any other tool, and its naming rule lets a tool
+ * say **what it is for** rather than making a client know a name: `_meta["ndmspc.io/control"]` carries the
+ * role (`"session"`, `"group"`, `"state"`, `"heartbeat"`, `"health"`, `"macro"`).
  *
  * So the app asks for the role, not the name — a room that renames its control tools (or namespaces them
  * differently) keeps working, and nothing here is written per tool.
@@ -12,7 +12,7 @@
 import type { NdmspcMcpTool } from "../mcp";
 
 /** The roles a platform control tool may declare. */
-export type NdmspcControlRole = "group" | "session" | "state" | "heartbeat" | "health";
+export type NdmspcControlRole = "group" | "session" | "state" | "heartbeat" | "health" | "macro";
 
 /**
  * The tool that plays a control role, by its name — what {@link NdmspcRoomSession.invoke} takes.

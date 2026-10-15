@@ -3,8 +3,9 @@
  *
  * Draws markdown as styled HTML. `value` is the markdown text; `options.options` is passed to
  * `marked`. LaTeX in the text — `$…$` inline, `$$…$$` on its own lines — is rendered with KaTeX, so a
- * message can carry formulas, and a ```mermaid fence is drawn as a diagram. `marked`, KaTeX and
- * mermaid are imported lazily, like jsroot.
+ * message can carry formulas, a ```mermaid fence is drawn as a diagram, and a ```cpp fence is
+ * highlighted as the code it is (see `components/common/highlight`). `marked`, KaTeX and mermaid are
+ * imported lazily, like jsroot; the highlighter is this library's own and costs no import.
  *
  * The HTML is **sanitized** before it is shown, because the text comes from a server and markdown
  * can carry raw HTML: elements that can execute or load are dropped, anything outside a small
@@ -18,6 +19,7 @@ import "katex/dist/katex.min.css";
 
 import { useEffect, useRef, useState } from "react";
 
+import { highlightToHtml, isCpp } from "../../components/common/highlight";
 import { messageOf } from "../../tools";
 import { drawDiagram } from "./mermaid";
 import type { NdmspcRendererProps } from "./index";
@@ -47,7 +49,7 @@ function loadMarked(): Promise<MarkedLike> {
       // A formula that does not parse is left as the text it was written as, rather than throwing the
       // whole message away.
       marked.use(katex({ throwOnError: false }));
-      marked.use({ renderer: { code: mermaidFence } });
+      marked.use({ renderer: { code: codeFence } });
       return marked;
     },
   );
@@ -58,13 +60,18 @@ function loadMarked(): Promise<MarkedLike> {
 const MERMAID_FENCE = "ndmspc-mermaid";
 
 /**
- * Leave a ```mermaid fence as a placeholder rather than a code block. Mermaid can only draw into an
- * element that is already in the document, so the diagram is drawn after the HTML is shown.
- * `false` means "not mine" and lets `marked` draw the code block as it normally would.
+ * A fence that is not a diagram: C++ is highlighted (a combination's macro is C++, and a message that
+ * carries code should read as code), anything else is left to `marked`. `false` means "not mine".
  */
-function mermaidFence(token: { text: string; lang?: string }): string | false {
-  if ((token.lang ?? "").trim().toLowerCase() !== "mermaid") return false;
-  return `<pre class="${MERMAID_FENCE}">${escapeHtml(token.text)}</pre>`;
+function codeFence(token: { text: string; lang?: string; escaped?: boolean }): string | false {
+  const language = (token.lang ?? "").trim().toLowerCase();
+  if (language === "mermaid") {
+    // Mermaid can only draw into an element that is already in the document, so the fence is left as a
+    // placeholder for `drawDiagrams` to find.
+    return `<pre class="${MERMAID_FENCE}">${escapeHtml(token.text)}</pre>`;
+  }
+  if (!isCpp(language)) return false;
+  return `<pre><code>${highlightToHtml(token.text, token.escaped === true)}</code></pre>`;
 }
 
 /** Escape for a placeholder's text; the sanitizer would otherwise read the diagram as markup. */
