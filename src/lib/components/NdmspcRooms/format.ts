@@ -305,3 +305,14 @@ export function downloadJson(filename: string, document: unknown): void {
   anchor.click();
   URL.revokeObjectURL(url);
 }
+
+/** Triggers a browser download of a text document — a combination written out as a macro, say. */
+export function downloadText(filename: string, text: string, type = "text/plain"): void {
+  const blob = new Blob([text], { type });
+  const url = URL.createObjectURL(blob);
+  const anchor = window.document.createElement("a");
+  anchor.href = url;
+  anchor.download = filename;
+  anchor.click();
+  URL.revokeObjectURL(url);
+}

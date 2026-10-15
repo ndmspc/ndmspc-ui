@@ -9,9 +9,25 @@
  * Opened from the combination pane's own toolbar. Which steps are live follows the room's live chain
  * (`combinations.active`), which is pushed over the websocket, so "on server" always means the room's now
  * without a second read.
+ *
+ * The combination the pane is on is also shown as **the code it is**: the room writes it out as a ROOT
+ * macro (`ndmspc/macro`), which is read whenever the picked branch changes and can be downloaded — what
+ * was done in the room, to run locally. That read is the app's one automatic request, and it is tied to
+ * the user's own selection rather than to a render (see the no-fetch-on-mount rule); the room writes the
+ * macro read-only, so nothing moves when it is asked for.
  */
-import { Check, ChevronDown, ChevronRight, Circle, Loader2, Play, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import {
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Circle,
+  Download,
+  FileCode,
+  Loader2,
+  Play,
+  X,
+} from "lucide-react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 
 import { hostActivity } from "../../activity";
 import { createdPathOf, failureOf, toolNameOf } from "../../explorer/actions";
@@ -20,11 +36,13 @@ import { combinationsOf } from "../../explorer/rerun";
 import type { StackDraft } from "../../explorer/stack";
 import type { NdmspcRoomSession } from "../../room/NdmspcRoomSession";
 import type { NdmspcCombinationNode } from "../../room/types";
-import { controlToolName, messageOf } from "../../tools";
+import { controlToolName, hasMacroTool, macroOf, messageOf } from "../../tools";
 import { cn } from "../../utils";
 import { ActivityProgress, OVERLAY_DELAY_MS, useActivityWaits } from "../NdmspcActivityOverlay";
 import NdmspcCombinationTree from "../NdmspcCombinationTree";
+import CodeBlock from "../common/CodeBlock";
 import JsonTree from "../common/JsonTree";
+import { downloadText } from "../NdmspcRooms/format";
 import { Button } from "../ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "../ui/dialog";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "../ui/resizable";
@@ -135,6 +153,62 @@ export default function NdmspcRunDialog({
   const [response, setResponse] = useState<Record<string, unknown>>({});
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [executing, setExecuting] = useState(false);
+
+  // The picked combination, as the macro the room writes for it (`ndmspc/macro`): the code that
+  // combination *is*, to read here and to take away with the Download button. The picked branch is the
+  // combination it is written for — its own node ids, root first — so the macro is exactly the steps the
+  // pane is on rather than whatever the room happens to have live.
+  const pickedIds = (pickedPath ?? []).filter((id) => id !== "");
+  // The path is an array, so its identity changes with every render: the read follows what it *says*.
+  const pickedKey = pickedIds.join("/");
+  // The room's own state, not only its combinations: which tools it has arrives with it, and whether it
+  // can write a macro at all is one of them (see `hasMacroTool`) — so this pane has to notice when they do.
+  const room = useSyncExternalStore(session.subscribe, session.getState, session.getState);
+  const canWriteMacro = hasMacroTool(room.tools);
+  const macroTool = controlToolName(room.tools, "macro");
+  /** The last macro the room wrote, and the pick it was written for. */
+  const [written, setWritten] = useState<{
+    key: string;
+    name: string;
+    text: string;
+    error: string;
+  } | null>(null);
+  // Only the macro written for the branch picked *now* is shown: one written for the previous pick must
+  // not sit under a new one while the room writes the next.
+  const macro = written !== null && written.key === pickedKey ? written : null;
+  // Read when the pick changes — a selection is a lifecycle the user drives, which is the one case the
+  // app reads on its own (see the no-fetch-on-mount rule) — and never written back: the export only reads,
+  // so asking for a macro costs the room nothing.
+  useEffect(() => {
+    if (pickedKey === "" || !canWriteMacro) return;
+    let live = true;
+    void session
+      .invoke(macroTool, { method: "GET", combination: pickedKey.split("/") })
+      .then((answer) => {
+        if (!live) return;
+        // The reply is the handler's whole envelope, so the macro is read *out of* it (see `macroOf`): a
+        // refusal comes back as a value carrying the room's own reason rather than as a rejection.
+        const result = macroOf(answer);
+        setWritten({
+          key: pickedKey,
+          name: result.name,
+          text: result.text,
+          error: result.reason,
+        });
+      })
+      .catch((reason: unknown) => {
+        if (!live) return;
+        setWritten({ key: pickedKey, name: "", text: "", error: messageOf(reason) });
+      });
+    return () => {
+      live = false;
+    };
+  }, [session, macroTool, canWriteMacro, pickedKey]);
+
+  /** Hand the written macro to the browser, under the name the room gave it. */
+  const downloadMacro = () => {
+    if (macro !== null && macro.error === "") downloadText(macro.name, macro.text, "text/x-c++src");
+  };
 
   const mark = (rootId: string, value: StepStatus) =>
     setStatus((current) => ({ ...current, [rootId]: value }));
@@ -289,26 +363,86 @@ export default function NdmspcRunDialog({
             minSize="30%"
             className="flex min-h-0 flex-col"
           >
-            <div className="min-h-0 flex-1 overflow-auto p-3">
-              {combos.length === 0 ? (
-                <p className="text-[11px] text-muted-foreground">No combinations to run.</p>
-              ) : (
-                <div className="space-y-2">
-                  {combos.map((combo) => (
-                    <CombinationBlock
-                      key={combo.rootId}
-                      combo={combo}
-                      selected={selected}
-                      status={status[combo.rootId] ?? "pending"}
-                      running={running[combo.rootId] ?? -1}
-                      response={response}
-                      expanded={expanded}
-                      disabled={executing}
-                      onToggleCombo={() => toggleCombo(combo)}
-                      onToggleStep={(index) => toggleStep(combo, index)}
-                      onToggleExpand={toggleExpand}
-                    />
-                  ))}
+            {/* The steps and the code, stacked: the steps take the height they need up to half the pane,
+                and the macro fills what is left of it, scrolling inside — so the pane reads as one thing
+                from top to bottom rather than leaving a gap under a fixed-height box. Nothing picked means
+                no macro to fill it, so the steps keep the whole pane. */}
+            <div className="flex min-h-0 flex-1 flex-col gap-2 p-3">
+              <div
+                className={cn(
+                  "min-h-0 overflow-auto",
+                  pickedKey === "" ? "flex-1" : "max-h-[50%] shrink-0",
+                )}
+              >
+                {combos.length === 0 ? (
+                  <p className="text-[11px] text-muted-foreground">No combinations to run.</p>
+                ) : (
+                  <div className="space-y-2">
+                    {combos.map((combo) => (
+                      <CombinationBlock
+                        key={combo.rootId}
+                        combo={combo}
+                        selected={selected}
+                        status={status[combo.rootId] ?? "pending"}
+                        running={running[combo.rootId] ?? -1}
+                        response={response}
+                        expanded={expanded}
+                        disabled={executing}
+                        onToggleCombo={() => toggleCombo(combo)}
+                        onToggleStep={(index) => toggleStep(combo, index)}
+                        onToggleExpand={toggleExpand}
+                      />
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* The picked combination as the code it is: the macro the room writes for the branch the
+                  pane is on (`ndmspc/macro`), to read here and to take away. Its steps are the ones listed
+                  above it, so this sits with them — and it is offered only once a combination is picked,
+                  since the macro is written for a particular branch. What is written is read-only: no step
+                  is run again and nothing is recorded. */}
+              {pickedKey === "" ? null : (
+                <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border border-border/40">
+                  <div className="flex shrink-0 items-center gap-2 border-b border-border/40 px-2 py-1.5">
+                    <FileCode className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                    <span className="text-xs font-medium">Macro</span>
+                    <span className="min-w-0 flex-1 truncate font-mono text-[10px] text-muted-foreground">
+                      {macro?.name ?? ""}
+                    </span>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="h-6 shrink-0 gap-1 rounded-sm px-2 text-[10px]"
+                      disabled={!canWriteMacro || macro === null || macro.error !== ""}
+                      onClick={downloadMacro}
+                      title={
+                        canWriteMacro
+                          ? "Download this combination as a ROOT macro you can run locally"
+                          : "This room's image predates the macro export"
+                      }
+                    >
+                      <Download className="h-3 w-3" />
+                      Download
+                    </Button>
+                  </div>
+                  <div className="min-h-32 flex-1 overflow-auto px-3 py-2">
+                    {/* A room that offers no macro tool is not asked for one: its image is older than the
+                        feature, and saying so is the whole answer (see `hasMacroTool`). */}
+                    {!canWriteMacro ? (
+                      <p className="text-[11px] text-muted-foreground">
+                        This room&apos;s image has no macro export — it predates{" "}
+                        <code>ndmspc/macro</code>.
+                      </p>
+                    ) : macro === null ? (
+                      <p className="text-[11px] text-muted-foreground">Writing the macro…</p>
+                    ) : macro.error !== "" ? (
+                      <p className="text-[11px] text-muted-foreground">{macro.error}</p>
+                    ) : (
+                      <CodeBlock code={macro.text} />
+                    )}
+                  </div>
                 </div>
               )}
             </div>
@@ -525,6 +659,14 @@ function StepRow({
             <p className="text-[10px] tracking-wide text-muted-foreground uppercase">Arguments</p>
             <JsonTree value={step.params} />
           </div>
+          {/* What the step recorded for itself, when it recorded anything: the layer a drill landed on, the
+              object a browser step picked. Expanding the step is already the click that asks for it. */}
+          {step.state === undefined ? null : (
+            <div>
+              <p className="text-[10px] tracking-wide text-muted-foreground uppercase">State</p>
+              <JsonTree value={step.state} />
+            </div>
+          )}
           {response === undefined ? null : (
             <div>
               <p className="text-[10px] tracking-wide text-muted-foreground uppercase">Response</p>

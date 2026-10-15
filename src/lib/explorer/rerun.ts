@@ -30,6 +30,11 @@ export interface RerunStep {
   label: string;
   /** The node's stored arguments — what a rerun sends. */
   params: Record<string, unknown>;
+  /**
+   * What the step recorded for itself — the layer a drill landed on, the object a browser step picked.
+   * Absent for a step that recorded nothing, and for a saved step, which the room has not run.
+   */
+  state?: Record<string, unknown>;
   /** Whether it must (re)run: off the branch's live prefix. */
   stale: boolean;
   /** Whether the room reports this step live at this position. */
@@ -95,6 +100,9 @@ export function rerunStepsOf({
       short,
       label: node.label,
       params: savedHere === undefined ? { ...(node.params ?? {}) } : { ...savedHere.values },
+      // The state is the room's own recording of what the step did, so a saved edit to its arguments does
+      // not replace it: editing a step's form does not undo where it last landed.
+      ...(node.state === undefined ? {} : { state: node.state }),
       stale: false,
       onServer: false,
     });

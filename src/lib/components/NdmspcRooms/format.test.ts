@@ -1,7 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { NdmspcRoomInfo } from "../../rooms/types";
-import { roomExpiry, roomExpiryTitle } from "./format";
+import { downloadText, roomExpiry, roomExpiryTitle } from "./format";
 
 /** A room as `room/list` reports it, with only what a case cares about changed. */
 function room(over: Partial<NdmspcRoomInfo> = {}): NdmspcRoomInfo {
@@ -70,5 +70,35 @@ describe("a room that is not in use", () => {
   it("reports a room being created by how long its creation has run", () => {
     const creating = room({ preparing: true, lastSeen: SINCE });
     expect(roomExpiryTitle(creating, NOW)).toBe("creating");
+  });
+});
+
+describe("a downloaded document", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("hands the browser the text under the name and type it was given", async () => {
+    // The helper is the one place a download is made, so this pins what the browser is handed: the
+    // room's own file name for the macro, and its source as the text.
+    const saved: Blob[] = [];
+    const anchor = { href: "", download: "", click: vi.fn() };
+    vi.stubGlobal("window", { document: { createElement: () => anchor } });
+    vi.stubGlobal("URL", {
+      createObjectURL: (blob: Blob) => {
+        saved.push(blob);
+        return "blob:macro";
+      },
+      revokeObjectURL: vi.fn(),
+    });
+
+    downloadText("ngnt_1.C", "void ngnt_1() {}\n", "text/x-c++src");
+
+    expect(anchor.download).toBe("ngnt_1.C");
+    expect(anchor.href).toBe("blob:macro");
+    expect(anchor.click).toHaveBeenCalledTimes(1);
+    expect(saved).toHaveLength(1);
+    expect(saved[0]!.type).toBe("text/x-c++src");
+    await expect(saved[0]!.text()).resolves.toBe("void ngnt_1() {}\n");
   });
 });

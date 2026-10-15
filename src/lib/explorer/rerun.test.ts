@@ -103,6 +103,29 @@ describe("rerunStepsOf", () => {
     // A saved step runs again, and so does everything below it.
     expect(steps.map((one) => one.stale)).toEqual([false, true, true]);
   });
+
+  it("carries a step's own state, and keeps it through a saved edit", () => {
+    const roots = [
+      { ...node("i1", "ngnt/open", "a.root", { file: "a.root" }), state: { point: [1] } },
+    ];
+
+    const steps = rerunStepsOf({
+      roots,
+      path: ["i1"],
+      active: ["i1"],
+      saved: { 0: { action: "ngnt/open", values: { file: "b.root" } } },
+    });
+
+    expect(steps[0].state).toEqual({ point: [1] });
+    // Editing the form does not undo where the step last landed: the state is the room's recording.
+    expect(steps[0].params).toEqual({ file: "b.root" });
+  });
+
+  it("leaves state undefined for the steps that recorded nothing", () => {
+    const steps = rerunStepsOf({ roots: [branch], path: PATH, active: PATH });
+
+    expect(steps.every((one) => one.state === undefined)).toBe(true);
+  });
 });
 
 describe("preselected", () => {
