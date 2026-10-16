@@ -70,6 +70,62 @@ describe("readTree", () => {
     });
     expect(tree?.nodes[0]?.action).toBeUndefined();
   });
+
+  it("carries the `root` flag a tool marks on an action that starts its own combination", () => {
+    const tree = readTree({
+      nodes: [
+        {
+          id: "ngnt",
+          label: "ngnt;1",
+          action: {
+            type: "http",
+            method: "POST",
+            path: "ndmspc/ngnt/open",
+            payload: { file: "f.root" },
+            root: true,
+          },
+        },
+      ],
+    });
+    expect(tree?.nodes[0]?.action?.root).toBe(true);
+    // A plain action carries no flag.
+    expect(readTree(TREE)?.nodes[0]?.action?.root).toBeUndefined();
+  });
+
+  it("reads a node's badge — a label and the action a click on it carries out", () => {
+    const tree = readTree({
+      nodes: [
+        {
+          id: "ngnt",
+          label: "ngnt;1",
+          expandable: true,
+          action: { type: "http", method: "POST", path: "ndmspc/rbrowser/draw" },
+          badge: {
+            label: "ngnt",
+            action: {
+              type: "http",
+              method: "POST",
+              path: "ndmspc/ngnt/open",
+              payload: { file: "f.root" },
+              root: true,
+            },
+          },
+        },
+      ],
+    });
+    expect(tree?.nodes[0]?.badge?.label).toBe("ngnt");
+    expect(tree?.nodes[0]?.badge?.action.path).toBe("ndmspc/ngnt/open");
+    expect(tree?.nodes[0]?.badge?.action.root).toBe(true);
+  });
+
+  it("drops a badge with no label or no action, and leaves plain nodes without one", () => {
+    const badgeOf = (badge: unknown) => readTree({ nodes: [{ id: "a", label: "a", badge }] });
+    expect(badgeOf({ label: "x" })?.nodes[0]?.badge).toBeUndefined();
+    expect(
+      badgeOf({ action: { type: "http", method: "POST", path: "p" } })?.nodes[0]?.badge,
+    ).toBeUndefined();
+    expect(readTree(TREE)?.nodes[0]?.badge).toBeUndefined();
+  });
 });
 
 describe("nodesOf", () => {

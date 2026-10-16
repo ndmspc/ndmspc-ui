@@ -6,7 +6,7 @@
  * that needs something extra registers its own {@link NdmspcMessageHandler},
  * which is consulted before the built-ins (see {@link NdmspcWsClientOptions}).
  */
-import type { NdmspcDialog } from "../dialog/types";
+import type { NdmspcDialog, NdmspcDialogTab } from "../dialog/types";
 import type { NdmspcRenderAction } from "../viewport/types";
 import type {
   NdmspcClientSample,
@@ -198,24 +198,65 @@ function dialogOf(payload: Record<string, unknown>): NdmspcDialog | null {
   if (!isRecord(dialog)) return null;
   const schema = dialog["schema"];
   if (!isRecord(schema)) return null;
-  const raw = dialog["action"];
-  if (!isRecord(raw) || typeof raw["path"] !== "string") return null;
+  const action = renderActionOf(dialog["action"]);
+  if (action === null) return null;
 
-  const action: NdmspcRenderAction = {
-    type: "http",
-    method: typeof raw["method"] === "string" ? raw["method"] : "POST",
-    path: raw["path"],
-    ...(typeof raw["contentType"] === "string" ? { contentType: raw["contentType"] } : {}),
-    ...(isRecord(raw["payload"]) ? { payload: raw["payload"] } : {}),
-  };
   const title = typeof dialog["title"] === "string" ? dialog["title"] : undefined;
   const options = isRecord(dialog["options"]) ? dialog["options"] : undefined;
+  // What the dialog offers when it offers more than one thing to do; none means one form, as before.
+  const tabs = tabsOf(dialog["tabs"]);
+  // The action that previews the dialog's macro, when it names one: a tab may name its own instead.
+  const macro =
+    typeof dialog["macro"] === "string" && dialog["macro"] !== "" ? dialog["macro"] : undefined;
+  // The combination it was opened from: the session its form belongs to, whatever the room is showing now.
+  const path = Array.isArray(dialog["path"])
+    ? dialog["path"].filter((id): id is string => typeof id === "string")
+    : undefined;
   return {
     ...(title === undefined ? {} : { title }),
     schema,
     action,
+    ...(tabs === undefined ? {} : { tabs }),
     ...(options === undefined ? {} : { options }),
+    ...(macro === undefined ? {} : { macro }),
+    ...(path === undefined || path.length === 0 ? {} : { path }),
   };
+}
+
+/** One click-style action (`{method, path, contentType?, payload?}`), or null when it is not one. */
+function renderActionOf(value: unknown): NdmspcRenderAction | null {
+  if (!isRecord(value) || typeof value["path"] !== "string") return null;
+  return {
+    type: "http",
+    method: typeof value["method"] === "string" ? value["method"] : "POST",
+    path: value["path"],
+    ...(typeof value["contentType"] === "string" ? { contentType: value["contentType"] } : {}),
+    ...(isRecord(value["payload"]) ? { payload: value["payload"] } : {}),
+  };
+}
+
+/** A dialog's `tabs`: each a label, and optionally its own form, submit and submit label. */
+function tabsOf(value: unknown): NdmspcDialogTab[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const tabs: NdmspcDialogTab[] = [];
+  for (const entry of value) {
+    if (!isRecord(entry) || typeof entry["label"] !== "string" || entry["label"] === "") continue;
+    const schema = isRecord(entry["schema"]) ? entry["schema"] : undefined;
+    const action = renderActionOf(entry["action"]) ?? undefined;
+    const submit = typeof entry["submit"] === "string" ? entry["submit"] : undefined;
+    // What the tab asks to preview its macro: an action of its own, so the dialog needs to know nothing
+    // about what makes one (see `NdmspcDialogTab.macro`).
+    const macro =
+      typeof entry["macro"] === "string" && entry["macro"] !== "" ? entry["macro"] : undefined;
+    tabs.push({
+      label: entry["label"],
+      ...(schema === undefined ? {} : { schema }),
+      ...(action === undefined ? {} : { action }),
+      ...(submit === undefined ? {} : { submit }),
+      ...(macro === undefined ? {} : { macro }),
+    });
+  }
+  return tabs.length > 0 ? tabs : undefined;
 }
 
 /**

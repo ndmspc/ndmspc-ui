@@ -71,7 +71,10 @@ export function dispatchFieldAction(
   path: string[],
 ): Promise<unknown> {
   const args: Record<string, unknown> = { method: action.method, ...(action.payload ?? {}) };
-  if (path.length > 0) args["path"] = path;
+  // An action that starts a combination of its own (`root`) must not inherit the one it was clicked
+  // in: the server refuses a path a root action cannot nest under, and the reply names the group and
+  // session to follow instead.
+  if (path.length > 0 && action.root !== true) args["path"] = path;
   // The reply is handed back rather than dropped: a click on a tree node (expanding a folder, drawing
   // an object) that the room refuses has to be able to say why - otherwise it looks like the control
   // is dead, and the reason is only in the message log.

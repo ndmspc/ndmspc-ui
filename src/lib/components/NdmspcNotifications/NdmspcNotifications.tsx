@@ -12,6 +12,7 @@ import { ndmspcToasts } from "../../notifications";
 import { cn } from "../../utils";
 import {
   Toast,
+  ToastAction,
   ToastClose,
   ToastDescription,
   ToastPortal,
@@ -47,9 +48,16 @@ function ToastList() {
             <div className="min-w-0 flex-1">
               {toast.title === undefined ? null : <ToastTitle>{toast.title}</ToastTitle>}
               {toast.description === undefined ? null : (
-                <ToastDescription className="mt-1">{toast.description}</ToastDescription>
+                <ToastDescription className="mt-1 break-all">{toast.description}</ToastDescription>
               )}
             </div>
+            {/* What the notice offers to do about itself — a run that wrote a file offering the step that
+                opens it. It carries its own label, so the notice layer stays ignorant of what it means. */}
+            {toast.data?.action === undefined ? null : (
+              <ToastAction onClick={toast.data.action.onClick}>
+                {toast.data.action.label}
+              </ToastAction>
+            )}
             <ToastClose />
           </Toast>
         ))}

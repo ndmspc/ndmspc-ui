@@ -25,3 +25,16 @@ export function failureOf(payload: unknown): string {
   }
   return "";
 }
+
+/**
+ * The macro a preview asked for, or "" when the reply carries none.
+ *
+ * A dialog's preview is a call of its own (`{"macro":"…"}`), and one that failed or came back empty reads
+ * as **no preview** rather than as a failure: the dialog shows nothing rather than a message about the
+ * preview of a form the user has not run yet.
+ */
+export function macroOf(payload: unknown): string {
+  if (typeof payload !== "object" || payload === null || Array.isArray(payload)) return "";
+  const macro = (payload as Record<string, unknown>)["macro"];
+  return typeof macro === "string" ? macro : "";
+}

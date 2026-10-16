@@ -223,10 +223,24 @@ function NdmspcTourBody({
   // focus applied then would be the *first* step's, handed back as the pane's own. That is what kept the
   // open step's form on screen at the end of a tour and stopped a run from moving on to the next step.
   const running = state.running;
+  // Whether the pane is holding a focus **the tour** lent it. Only that one is let go when the tour
+  // stops or its scope moves: a focus somebody else set — a badge's redirect (`openToolStep`), whose
+  // whole point is to seed a form in another tool — is not the tour's to clear. Clearing it left a
+  // redirect's form on the tool's own defaults (the sample file) instead of the file it was opened for.
+  const lentFocus = useRef(false);
   useEffect(() => {
     const focus = running ? currentFocus : null;
+    if (focus === null) {
+      setTourFocus(null);
+      if (lentFocus.current) {
+        lentFocus.current = false;
+        setFocus(null);
+      }
+      return;
+    }
+    lentFocus.current = true;
     setTourFocus(focus);
-    setFocus(focus === null ? null : { group: focusGroup, session: focusSession, ...focus });
+    setFocus({ group: focusGroup, session: focusSession, ...focus });
   }, [running, currentFocus, focusGroup, focusSession]);
 
   // A step that named an object advances as soon as the drawing it asked for lands in the pads — the

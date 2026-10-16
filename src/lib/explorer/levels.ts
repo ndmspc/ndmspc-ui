@@ -12,6 +12,13 @@ export const LEVELS_INTEGER_MAX_ITEMS = 3;
 /** The bound for levels of anything else. */
 export const LEVELS_MAX_ITEMS = 10;
 
+/**
+ * A bin nothing is chosen for yet: a row added to a levels field starts on it, so the form marks it rather
+ * than picking an axis nobody asked for. It names no index — a reader that takes indices skips it — and
+ * the editor shows it as "not chosen" (a red cross) until the user picks something.
+ */
+export const LEVELS_UNSET = -1;
+
 /** A level: the bins one navigator level projects onto. */
 export type Levels = number[][];
 
@@ -40,9 +47,10 @@ export function toLevels(value: unknown): Levels {
   return levels;
 }
 
-/** Add a level, starting it with one bin — the legacy's `[0]`. */
-export function addLevel(levels: Levels): Levels {
-  return [...levels, [0]];
+/** Add a level, starting it with one bin — the value the caller gives, or not-chosen (see
+ *  {@link LEVELS_UNSET}). */
+export function addLevel(levels: Levels, value: number = 0): Levels {
+  return [...levels, [value]];
 }
 
 /** Drop a level. */
@@ -55,11 +63,34 @@ export function addItem(
   levels: Levels,
   level: number,
   maxItems: number = LEVELS_MAX_ITEMS,
+  value: number = 0,
 ): Levels {
   return toLevels(
     levels.map((items, at) =>
-      at === level && items.length < maxItems ? [...items, 0] : [...items],
+      at === level && items.length < maxItems ? [...items, value] : [...items],
     ),
+  );
+}
+
+/** The first index nothing holds yet: what a new bin takes where the indices are **unique** across the
+ *  levels (a navigator's axes are — one axis is one level's — while a projection's may repeat). */
+export function freeIndex(levels: Levels): number {
+  const used = new Set<number>();
+  for (const level of levels) for (const item of level) used.add(item);
+  let at = 0;
+  while (used.has(at)) at++;
+  return at;
+}
+
+/**
+ * The levels with `taken` removed from every row but `keep` — what makes an index **unique** across the
+ * rows: picking an axis for one level takes it off the others, as a navigator needs. A row left with
+ * nothing goes, as the editor's own cleaning does.
+ */
+export function withoutTaken(levels: Levels, keep: number, taken: number[]): Levels {
+  const off = new Set(taken);
+  return toLevels(
+    levels.map((items, at) => (at === keep ? items : items.filter((one) => !off.has(one)))),
   );
 }
 

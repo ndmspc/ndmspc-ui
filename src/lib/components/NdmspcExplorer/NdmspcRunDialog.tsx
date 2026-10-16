@@ -16,17 +16,7 @@
  * the user's own selection rather than to a render (see the no-fetch-on-mount rule); the room writes the
  * macro read-only, so nothing moves when it is asked for.
  */
-import {
-  Check,
-  ChevronDown,
-  ChevronRight,
-  Circle,
-  Download,
-  FileCode,
-  Loader2,
-  Play,
-  X,
-} from "lucide-react";
+import { Check, ChevronDown, ChevronRight, Circle, FileCode, Loader2, Play, X } from "lucide-react";
 import { useEffect, useState, useSyncExternalStore } from "react";
 
 import { hostActivity } from "../../activity";
@@ -40,7 +30,7 @@ import { controlToolName, hasMacroTool, macroOf, messageOf } from "../../tools";
 import { cn } from "../../utils";
 import { ActivityProgress, OVERLAY_DELAY_MS, useActivityWaits } from "../NdmspcActivityOverlay";
 import NdmspcCombinationTree from "../NdmspcCombinationTree";
-import CodeBlock from "../common/CodeBlock";
+import MacroView from "../common/MacroView";
 import JsonTree from "../common/JsonTree";
 import { downloadText } from "../NdmspcRooms/format";
 import { Button } from "../ui/button";
@@ -410,39 +400,31 @@ export default function NdmspcRunDialog({
                     <span className="min-w-0 flex-1 truncate font-mono text-[10px] text-muted-foreground">
                       {macro?.name ?? ""}
                     </span>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      className="h-6 shrink-0 gap-1 rounded-sm px-2 text-[10px]"
-                      disabled={!canWriteMacro || macro === null || macro.error !== ""}
-                      onClick={downloadMacro}
-                      title={
-                        canWriteMacro
-                          ? "Download this combination as a ROOT macro you can run locally"
-                          : "This room's image predates the macro export"
-                      }
-                    >
-                      <Download className="h-3 w-3" />
-                      Download
-                    </Button>
                   </div>
-                  <div className="min-h-32 flex-1 overflow-auto px-3 py-2">
-                    {/* A room that offers no macro tool is not asked for one: its image is older than the
-                        feature, and saying so is the whole answer (see `hasMacroTool`). */}
-                    {!canWriteMacro ? (
-                      <p className="text-[11px] text-muted-foreground">
-                        This room&apos;s image has no macro export — it predates{" "}
-                        <code>ndmspc/macro</code>.
-                      </p>
-                    ) : macro === null ? (
-                      <p className="text-[11px] text-muted-foreground">Writing the macro…</p>
-                    ) : macro.error !== "" ? (
-                      <p className="text-[11px] text-muted-foreground">{macro.error}</p>
-                    ) : (
-                      <CodeBlock code={macro.text} />
-                    )}
-                  </div>
+                  <MacroView
+                    code={macro?.text ?? ""}
+                    // A room that offers no macro tool is not asked for one: its image is older than the
+                    // feature, and saying so is the whole answer (see `hasMacroTool`).
+                    note={
+                      !canWriteMacro
+                        ? "This room's image has no macro export — it predates ndmspc/macro."
+                        : macro === null
+                          ? "Writing the macro…"
+                          : macro.error
+                    }
+                    onDownload={
+                      canWriteMacro && macro !== null && macro.error === ""
+                        ? downloadMacro
+                        : undefined
+                    }
+                    downloadLabel="Download"
+                    downloadHint={
+                      canWriteMacro
+                        ? "Download this combination as a ROOT macro you can run locally"
+                        : "This room's image predates the macro export"
+                    }
+                    className="min-h-32 px-3 py-2"
+                  />
                 </div>
               )}
             </div>

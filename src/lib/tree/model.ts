@@ -30,6 +30,18 @@ export interface NdmspcTreeNode {
   action?: NdmspcRenderAction;
   /** What expanding a (childless) node dispatches to load its children. */
   loadAction?: NdmspcRenderAction;
+  /**
+   * A short label shown **beside** the node, with an action a click on it carries out. It leaves the
+   * row's own click alone, so an object can stay what it is (a tree that expands) and still offer a
+   * second thing to do with it — open it in another tool, say.
+   */
+  badge?: NdmspcTreeBadge;
+}
+
+/** A small label a node carries beside it, and the action a click on that label carries out. */
+export interface NdmspcTreeBadge {
+  label: string;
+  action: NdmspcRenderAction;
 }
 
 /** A tree: an optional root name, and the top-level nodes. */
@@ -141,7 +153,18 @@ function readNode(value: unknown): NdmspcTreeNode | undefined {
   if (action !== undefined) node.action = action;
   const loadAction = readAction(value["loadAction"]);
   if (loadAction !== undefined) node.loadAction = loadAction;
+  const badge = readBadge(value["badge"]);
+  if (badge !== undefined) node.badge = badge;
   return node;
+}
+
+/** Read a node's badge — a label and the action it carries out — or undefined. */
+function readBadge(value: unknown): NdmspcTreeBadge | undefined {
+  if (!isRecord(value)) return undefined;
+  const label = value["label"];
+  const action = readAction(value["action"]);
+  if (typeof label !== "string" || label === "" || action === undefined) return undefined;
+  return { label, action };
 }
 
 /** Read an action in the shape the viewport carries out (`type: "http"`), or undefined. */
@@ -153,6 +176,12 @@ function readAction(value: unknown): NdmspcRenderAction | undefined {
   const action: NdmspcRenderAction = { type: "http", method, path };
   if (typeof value["contentType"] === "string") action.contentType = value["contentType"];
   if (isRecord(value["payload"])) action.payload = value["payload"];
+  // A root action starts a combination of its own: carried through so the caller can leave the
+  // combination it was clicked in off the request (see `dispatchFieldAction`).
+  if (value["root"] === true) action.root = true;
+  // A tool may say its action's reply is worth waiting for however long it takes (`timeoutMs: 0`); the
+  // number is carried through as it stands, so the caller decides what it means.
+  if (typeof value["timeoutMs"] === "number") action.timeoutMs = value["timeoutMs"];
   return action;
 }
 

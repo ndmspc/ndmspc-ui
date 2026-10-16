@@ -263,7 +263,10 @@ export interface NdmspcWsRequestOptions {
   payload?: unknown;
   /** Extra request headers (string values). */
   headers?: Record<string, string>;
-  /** Reply timeout in milliseconds. */
+  /**
+   * Reply timeout in milliseconds. `0` or less means **no limit**: the request is waited for until it
+   * answers, which is what a run of unknown length asks for (an import over a real sparse).
+   */
   timeoutMs?: number;
   /**
    * Called with the id the request was sent under, before its reply. It is what lets a caller stop

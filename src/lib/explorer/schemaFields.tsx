@@ -20,7 +20,7 @@
  * | anything else array/object | a JSON box |
  * | string/number | an input |
  */
-import { Plus, Trash2 } from "lucide-react";
+import { Plus, Trash2, X } from "lucide-react";
 import { useState } from "react";
 
 import { Button } from "../components/ui/button";
@@ -28,7 +28,7 @@ import { Input } from "../components/ui/input";
 import { Label } from "../components/ui/label";
 import NdmspcTree from "../components/NdmspcTree/NdmspcTree";
 import { nodesOf } from "../tree/model";
-import type { NdmspcTreeNode } from "../tree/model";
+import type { NdmspcTreeBadge, NdmspcTreeNode } from "../tree/model";
 import type { NdmspcRenderAction } from "../viewport/types";
 import {
   Select,
@@ -40,12 +40,16 @@ import {
 import {
   addItem,
   addLevel,
+  freeIndex,
   isLevels,
+  LEVELS_UNSET,
   maxItemsFor,
   removeItem,
   removeLevel,
   setItem,
+  toBin,
   toLevels,
+  withoutTaken,
 } from "./levels";
 import {
   addItem as addListItem,
@@ -56,6 +60,7 @@ import {
   toList,
 } from "./lists";
 import { rootLatex } from "../text/rootLatex";
+import { cn } from "../utils";
 import { stepForValue } from "./stepper";
 import { cellType, columnsOf, isTable, setCell, toRows } from "./table";
 import type { NdmspcTableColumn } from "./table";
@@ -77,6 +82,12 @@ export interface SchemaFieldsProps {
    * carries it out. A plain form ignores it; the Inspector sends it over the room session.
    */
   onAction?: (action: NdmspcRenderAction) => void;
+  /**
+   * Report the **badge** a tree node carries, which is a different thing from its action: a badge names
+   * a step to *open* in another tool (the pane switches to it), not a request to make now. A form with
+   * no pane to open it in ignores it.
+   */
+  onBadge?: (badge: NdmspcTreeBadge) => void;
 }
 
 /** The transport's `method` and the node `path` are the panel's to set, not the user's. */
@@ -113,6 +124,7 @@ export default function SchemaFields({
   onChange,
   disabled,
   onAction,
+  onBadge,
 }: SchemaFieldsProps) {
   const properties = propertiesOf(schema);
   const names = Object.keys(properties).filter((name) => !isHidden(name, properties[name]));
@@ -142,8 +154,10 @@ export default function SchemaFields({
           property={properties[name]}
           value={values[name]}
           disabled={disabled ?? false}
+          values={values}
           onChange={(value) => onChange({ ...values, [name]: value })}
           onAction={onAction}
+          onBadge={onBadge}
         />
       ))}
     </div>
@@ -154,16 +168,21 @@ function SchemaField({
   name,
   property,
   value,
+  values,
   disabled,
   onChange,
   onAction,
+  onBadge,
 }: {
   name: string;
   property: Property;
   value: unknown;
+  /** Every field's value, for the widgets that follow another field (a filtered table). */
+  values: Record<string, unknown>;
   disabled: boolean;
   onChange: (value: unknown) => void;
   onAction?: (action: NdmspcRenderAction) => void;
+  onBadge?: (badge: NdmspcTreeBadge) => void;
 }) {
   const id = `ndmspc-field-${name}`;
   const type = typeof property["type"] === "string" ? (property["type"] as string) : "string";
@@ -181,6 +200,11 @@ function SchemaField({
   const single = format === "select" || (format === "" && type !== "array" && options.length > 0);
   const isTree = format === "tree";
   const table = isTable(property);
+  // A list may spell its options out (`axisLabels`) while what a chosen one is **worth** stays the enum's
+  // own word — the Axes picker reads "[2] Age: 65 bins" in the list and holds "Age" — and `axisNames` is
+  // what a chosen one reads as where the list's text is longer than its name.
+  const optionWords = multi ? listLabels(property, options) : options;
+  const chosenWords = multi ? listDisplay(property, options) : undefined;
 
   return (
     // The field carries its own name as a tour anchor, so a tour can talk about an argument by name
@@ -197,12 +221,14 @@ function SchemaField({
           disabled={disabled}
           onChange={onChange}
           onAction={onAction}
+          onBadge={onBadge}
         />
       ) : table ? (
         <TableField
           name={name}
           property={property}
           value={value}
+          values={values}
           disabled={disabled}
           onChange={onChange}
         />
@@ -211,7 +237,9 @@ function SchemaField({
       ) : multi ? (
         <MultiSelectField
           id={id}
-          options={options}
+          options={optionWords}
+          values={options}
+          {...(chosenWords === undefined ? {} : { display: chosenWords })}
           multiple={property["render"] !== "checkbox"}
           value={value}
           disabled={disabled}
@@ -265,21 +293,33 @@ function SchemaField({
 function SelectField({
   id,
   options,
+  values,
+  display,
   value,
   disabled,
   onChange,
 }: {
   id: string;
+  /** What each choice reads as in the list. */
   options: string[];
+  /** What each choice is worth, when that differs from what it reads as (an axis' index, say). */
+  values?: string[];
+  /** What a **chosen** choice reads as, when that differs from the list's text (an axis' name, where
+   *  the list spells out its number and bins). */
+  display?: string[];
   value: unknown;
   disabled: boolean;
   onChange: (value: unknown) => void;
 }) {
   const selected = value === undefined || value === null || value === "" ? null : String(value);
+  const worthOf = (at: number): string => values?.[at] ?? options[at];
+  const chosenOf = (at: number): string => display?.[at] ?? options[at];
   return (
-    // The pattern this repo's own form select uses (`NdmspcTools/GroupSelect`): no `items` map, and a
-    // `label` on every option, so base-ui resolves what a value reads as.
+    // The pattern this repo's own form select uses (`NdmspcTools/GroupSelect`): a `items` map and a
+    // `label` on every option, so base-ui resolves what a value reads as — here the **chosen** word,
+    // while the list keeps the fuller text.
     <Select
+      items={itemsOf(options, values, display)}
       value={selected}
       disabled={disabled}
       onValueChange={(next: string | null) => {
@@ -290,8 +330,13 @@ function SelectField({
         <SelectValue />
       </SelectTrigger>
       <SelectContent>
-        {options.map((option) => (
-          <SelectItem key={option} value={option} label={option} className={OPTION_CLASS}>
+        {options.map((option, at) => (
+          <SelectItem
+            key={option}
+            value={worthOf(at)}
+            label={chosenOf(at)}
+            className={OPTION_CLASS}
+          >
             {option}
           </SelectItem>
         ))}
@@ -304,35 +349,47 @@ function SelectField({
 function MultiSelectField({
   id,
   options,
+  values,
+  display,
   multiple,
   value,
   disabled,
   onChange,
 }: {
   id: string;
+  /** What each choice reads as in the list. */
   options: string[];
+  /**
+   * What each choice is **worth**, when that differs from what it reads as — the levels editor shows an
+   * axis' name but holds its index. Absent means each option is worth itself.
+   */
+  values?: string[];
+  /** What a **chosen** choice reads as, when that differs from the list's text. */
+  display?: string[];
   multiple: boolean;
   value: unknown;
   disabled: boolean;
   onChange: (value: unknown) => void;
 }) {
   const selected = Array.isArray(value) ? value.map(String) : [];
+  const worthOf = (at: number): string => values?.[at] ?? options[at];
+  const chosenOf = (at: number): string => display?.[at] ?? options[at];
 
   if (!multiple) {
     return (
       <div className="flex flex-wrap gap-x-3 gap-y-1">
-        {options.map((option) => (
+        {options.map((option, at) => (
           <label key={option} className="flex items-center gap-1.5 text-[10px] text-foreground">
             <input
               type="checkbox"
               className="size-3.5 accent-primary"
-              checked={selected.includes(option)}
+              checked={selected.includes(worthOf(at))}
               disabled={disabled}
               onChange={(event) =>
                 onChange(
                   event.target.checked
-                    ? [...selected, option]
-                    : selected.filter((one) => one !== option),
+                    ? [...selected, worthOf(at)]
+                    : selected.filter((one) => one !== worthOf(at)),
                 )
               }
             />
@@ -346,7 +403,7 @@ function MultiSelectField({
   return (
     <Select
       multiple
-      items={itemsOf(options)}
+      items={itemsOf(options, values, display)}
       value={selected}
       disabled={disabled}
       onValueChange={(next: string[] | null) => {
@@ -357,8 +414,13 @@ function MultiSelectField({
         <SelectValue />
       </SelectTrigger>
       <SelectContent>
-        {options.map((option) => (
-          <SelectItem key={option} value={option} label={option} className={OPTION_CLASS}>
+        {options.map((option, at) => (
+          <SelectItem
+            key={option}
+            value={worthOf(at)}
+            label={chosenOf(at)}
+            className={OPTION_CLASS}
+          >
             {option}
           </SelectItem>
         ))}
@@ -380,12 +442,14 @@ function TreeField({
   disabled,
   onChange,
   onAction,
+  onBadge,
 }: {
   property: Property;
   value: unknown;
   disabled: boolean;
   onChange: (value: unknown) => void;
   onAction?: (action: NdmspcRenderAction) => void;
+  onBadge?: (badge: NdmspcTreeBadge) => void;
 }) {
   const nodes = nodesOf(property);
   if (nodes.length === 0) {
@@ -402,6 +466,7 @@ function TreeField({
           onChange(node.id);
           if (node.action !== undefined) onAction?.(node.action);
         }}
+        onBadgeClick={onBadge}
         onToggle={(node: NdmspcTreeNode, open: boolean) => {
           if (open && node.children === undefined && node.loadAction !== undefined) {
             onAction?.(node.loadAction);
@@ -428,6 +493,7 @@ function TableField({
   name,
   property,
   value,
+  values,
   disabled,
   onChange,
 }: {
@@ -435,16 +501,25 @@ function TableField({
   name: string;
   property: Property;
   value: unknown;
+  /** Every field's value: a table may follow another one (see `filterBy`). */
+  values: Record<string, unknown>;
   disabled: boolean;
   onChange: (value: unknown) => void;
 }) {
   const columns = columnsOf(property);
-  const rows = toRows(property, value);
-  if (rows.length === 0) {
+  // The rows kept are the ones a table that follows another field shows; a row that is hidden keeps its
+  // place in the value, so editing a visible cell still edits the row it belongs to.
+  const all = toRows(property, value);
+  const shown = all
+    .map((row, index) => ({ row, index }))
+    .filter(({ row }) => rowShown(row, property, values));
+  if (shown.length === 0) {
     return <p className="text-[10px] text-muted-foreground">No rows.</p>;
   }
   return (
-    <div className="overflow-hidden rounded-sm border border-border/20 bg-muted/10">
+    // `text-[10px]` on the table itself: a cell that carries no size of its own (a read-only word, say)
+    // then reads like the selects and multi-selects beside it rather than like the dialog around it.
+    <div className="overflow-hidden rounded-sm border border-border/20 bg-muted/10 text-[10px]">
       {/* Laid out by column, not by row: a column is one element — its heading over its cells — so it
           can be sized as a whole and pointed at as a whole (a tour's `field:axes:bins`). */}
       <div className="flex items-stretch gap-x-3 overflow-x-auto px-2">
@@ -457,10 +532,10 @@ function TableField({
             <div className="border-b border-border/20 py-1">
               <TableHeader column={column} />
             </div>
-            {rows.map((row, index) => (
+            {shown.map(({ row, index }, at) => (
               <div
                 key={index}
-                className={`py-1 ${index < rows.length - 1 ? "border-b border-border/10" : ""}`}
+                className={`py-1 ${at < shown.length - 1 ? "border-b border-border/10" : ""}`}
               >
                 <TableCell
                   column={column}
@@ -470,7 +545,7 @@ function TableField({
                   // A row may turn a cell off — the room knows things the form cannot (an axis ROOT will
                   // not rebin, say) — and it says so with a `disabled` list beside the row's values.
                   disabled={disabled || rowDisabled(row, column.key)}
-                  onChange={(next) => onChange(setCell(rows, index, column.key, next))}
+                  onChange={(next) => onChange(setCell(all, index, column.key, next))}
                 />
               </div>
             ))}
@@ -479,6 +554,24 @@ function TableField({
       </div>
     </div>
   );
+}
+
+/**
+ * Whether a table shows a row: it may follow another field (`filterBy`), showing only the rows whose
+ * `filterKey` cell that field names — the import's titles table lists the axes picked above it. A field
+ * that is absent, or that names nothing, shows every row.
+ */
+function rowShown(
+  row: Record<string, unknown>,
+  property: Property,
+  values: Record<string, unknown>,
+): boolean {
+  const by = property["filterBy"];
+  const key = property["filterKey"];
+  if (typeof by !== "string" || typeof key !== "string") return true;
+  const chosen = values[by];
+  if (!Array.isArray(chosen) || chosen.length === 0) return true;
+  return chosen.map(String).includes(String(row[key] ?? ""));
 }
 
 /** How wide a column is: a number as wide as its control (or what the column asks for, a small index
@@ -563,7 +656,10 @@ function TableCell({
       );
     }
     return (
-      <span className="flex h-6 min-w-0 items-center text-foreground/90" title={tooltip}>
+      <span
+        className="flex h-6 min-w-0 items-center text-[10px] text-foreground/90"
+        title={tooltip}
+      >
         <span className="min-w-0 truncate">{shown}</span>
       </span>
     );
@@ -609,10 +705,18 @@ function TableCell({
 }
 
 /**
- * The levels editor: one row per navigator level, its bins as small inputs. The shape is the legacy
- * `ArrayOfArraysField` — a row per level, a bin removable while the level holds more than one, a `+`
- * to add one up to the level's bound, a `+` in the header for another level.
+ * The levels editor: one row per level (a navigator level, or a projection), its axes picked from the
+ * object's own. The shape is the legacy `ArrayOfArraysField` — a row per level, a bin removable while the
+ * level holds more than one, a `+` to add one up to the level's bound, a `+` in the header for another
+ * level — with the tool's own words for the two headings (`groupLabel` / `itemLabel`).
+ *
+ * When the property **names its axes** (`axisLabels`), a switch beside the heading chooses how a row is
+ * built: **Multi** (one multi-select of the axes — where it starts), **Names** (one select an axis) or
+ * **IDs** (the numbers). The value is the row's axis indices either way, so the three are interchangeable
+ * and nothing downstream knows which one was used.
  */
+type LevelsView = "multi" | "names" | "ids";
+
 function LevelsField({
   property,
   value,
@@ -626,88 +730,273 @@ function LevelsField({
 }) {
   const levels = toLevels(value);
   const maxItems = maxItemsFor(property);
+  const labels = axisLabelsOf(property);
+  const names = axisNamesOf(property);
+  const groupLabel = wordOf(property, "groupLabel", "Levels");
+  const itemLabel = wordOf(property, "itemLabel", "Level");
+  /** Whether an axis may stand in **one** row only: a navigator's may not (each axis is one level's),
+   *  a projection's may (the same axis is legible in several). */
+  const unique = property["unique"] === true;
+  const [view, setView] = useState<LevelsView>("multi");
+  /** What each option is worth (its index), and what a chosen one reads as (the axis' own name, where the
+   *  list spells out its number and its bins). */
+  const worths = labels.map((_, at) => String(at));
+  const words = names.length > 0 ? names : undefined;
+
+  /** The rows with one of them replaced (the Multi select picks a set; the other rows keep their place). */
+  const withRow = (level: number, items: number[]): number[][] =>
+    levels.map((row, at) => (at === level ? items : row));
+
+  /** Rows changed, with the axes taken off the others where the tool says the axes are unique. */
+  const keepUnique = (rows: number[][], level: number, taken: number[]): number[][] =>
+    unique ? withoutTaken(rows, level, taken) : rows;
+
+  /** Set one bin of a row (the Names and IDs views). */
+  const setBin = (level: number, index: number, next: unknown): void =>
+    onChange(keepUnique(setItem(levels, level, index, next), level, [toBin(next)]));
+
+  /** Another row: on the first index nothing holds yet where the axes are unique, and **nothing chosen**
+   *  otherwise (a projection row the user fills in — no axis is picked on their behalf). */
+  const addRow = (): void => onChange(addLevel(levels, unique ? freeIndex(levels) : LEVELS_UNSET));
+
+  // Where the axes are unique, a row each, the levels are **done** once every axis has a place (what a
+  // navigator needs: all of them represented, none twice). The form says so rather than leaving it to be
+  // counted — and says how far along it is until then.
+  const total = labels.length;
+  const placed = new Set<number>();
+  for (const row of levels) {
+    for (const one of row) if (one >= 0 && one < total) placed.add(one);
+  }
+  const complete = unique && total > 0 && placed.size === total;
 
   return (
     <div className="space-y-1 rounded-sm border border-border/20 bg-muted/20 p-1.5">
-      <div className="flex items-center justify-between">
-        <span className={LABEL_CLASS}>Levels</span>
+      <div className="flex items-center gap-1">
+        <span className={LABEL_CLASS}>{groupLabel}</span>
+        {/* What a row is, when the axes are named: picked from one list, one at a time, or by number. */}
+        {labels.length === 0 ? null : (
+          <div
+            className="flex items-center gap-0.5"
+            role="group"
+            aria-label={`How each ${itemLabel} is built`}
+          >
+            {(["multi", "names", "ids"] as const).map((one) => (
+              <button
+                key={one}
+                type="button"
+                disabled={disabled}
+                aria-pressed={view === one}
+                onClick={() => setView(one)}
+                className={cn(
+                  "rounded-sm px-1.5 py-0.5 text-[9px] font-medium tracking-wide uppercase transition-colors disabled:opacity-50",
+                  view === one
+                    ? "bg-primary/15 text-primary"
+                    : "text-muted-foreground hover:bg-muted/50",
+                )}
+              >
+                {one === "multi" ? "Multi" : one === "names" ? "Names" : "IDs"}
+              </button>
+            ))}
+          </div>
+        )}
+        {unique && total > 0 ? (
+          <span
+            data-tour="field:levels:complete"
+            className={cn(
+              "ml-1 truncate text-[9px] font-medium",
+              complete ? "text-primary" : "text-muted-foreground",
+            )}
+          >
+            {complete ? `All ${total} axes used` : `${placed.size} / ${total} axes`}
+          </span>
+        ) : null}
         <Button
           type="button"
           variant="ghost"
           size="icon-xs"
-          className="text-muted-foreground"
+          className="ml-auto text-muted-foreground"
           disabled={disabled}
-          title="Add a level"
-          onClick={() => onChange(addLevel(levels))}
+          title={`Add a ${itemLabel.toLowerCase()}`}
+          onClick={addRow}
         >
           <Plus className="h-3 w-3" />
         </Button>
       </div>
 
       {levels.length === 0 ? (
-        <p className="text-[10px] text-muted-foreground">No levels defined in current state.</p>
+        <p className="text-[10px] text-muted-foreground">{`No ${groupLabel.toLowerCase()} defined in current state.`}</p>
       ) : null}
 
-      {levels.map((items, level) => (
-        <div
-          key={level}
-          className="flex items-center gap-1 rounded-sm border border-border/30 bg-background/50 px-1.5 py-1"
-        >
-          <span className="min-w-max text-[9px] font-bold text-muted-foreground">
-            Level {level + 1}:
-          </span>
-          {items.map((item, index) => (
-            <span key={index} className="flex items-center gap-0.5">
-              <Input
-                type="number"
-                value={String(item)}
-                disabled={disabled}
-                className="h-5 w-12 rounded border border-border/50 bg-muted/50 px-1 text-[9px]"
-                onChange={(event) => onChange(setItem(levels, level, index, event.target.value))}
-              />
-              {items.length > 1 ? (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-xs"
-                  className="text-muted-foreground"
-                  disabled={disabled}
-                  title="Remove this bin"
-                  onClick={() => onChange(removeItem(levels, level, index))}
-                >
-                  <Trash2 className="h-2.5 w-2.5" />
-                </Button>
-              ) : null}
+      {levels.map((items, level) => {
+        // A row the user has not chosen anything for yet (a new projection, say): nothing of it names an
+        // axis, so it is marked rather than quietly sent as no projection at all.
+        const unset = labels.length > 0 && !items.some((one) => one >= 0 && one < labels.length);
+        return (
+          <div
+            key={level}
+            className="flex items-center gap-1 rounded-sm border border-border/30 bg-background/50 px-1.5 py-1"
+          >
+            <span className="min-w-max text-[9px] font-bold text-muted-foreground">
+              {`${itemLabel} ${level + 1}:`}
             </span>
-          ))}
-          {items.length < maxItems ? (
+            {unset ? (
+              <span
+                title={`Choose an axis for this ${itemLabel.toLowerCase()}`}
+                data-tour="field:levels:unset"
+                className="flex shrink-0 items-center"
+              >
+                <X className="h-3 w-3 text-destructive" />
+              </span>
+            ) : null}
+            {labels.length > 0 && view === "multi" ? (
+              <MultiSelectField
+                id={`ndmspc-levels-${level}`}
+                options={labels}
+                // The rows read by axis name and hold its index: what each option is worth is its place,
+                // and a chosen one is said short (the list spells out its number and bins).
+                values={worths}
+                {...(words === undefined ? {} : { display: words })}
+                multiple
+                // Nothing chosen shows as nothing selected: the not-chosen marker is no option of the list.
+                value={items.filter((one) => one >= 0).map(String)}
+                disabled={disabled}
+                // The axes keep the order the list shows them, and a pick past the bound is dropped rather
+                // than silently making a projection of more axes than an object can project onto. Unique
+                // axes are taken off the other rows — a row may not hold one another already has.
+                onChange={(picked) => {
+                  const chosen = (Array.isArray(picked) ? picked.map(String) : [])
+                    .map((one) => toBin(one))
+                    .sort((left, right) => left - right)
+                    .slice(0, maxItems);
+                  onChange(keepUnique(withRow(level, chosen), level, chosen));
+                }}
+              />
+            ) : (
+              items.map((item, index) => (
+                <span key={index} className="flex items-center gap-0.5">
+                  {labels.length > 0 && view === "names" ? (
+                    <Select
+                      items={itemsOf(labels, worths, words)}
+                      value={String(item)}
+                      disabled={disabled}
+                      onValueChange={(next: string | null) => {
+                        if (next !== null) setBin(level, index, next);
+                      }}
+                    >
+                      <SelectTrigger
+                        aria-label={`${itemLabel} ${level + 1} axis`}
+                        className="h-5 w-44 rounded border border-border/50 bg-muted/50 px-1 text-[9px] shadow-none"
+                      >
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {labels.map((label, at) => (
+                          <SelectItem
+                            key={label}
+                            value={String(at)}
+                            label={words?.[at] ?? label}
+                            className={OPTION_CLASS}
+                          >
+                            {label}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  ) : (
+                    <Input
+                      type="number"
+                      // The not-chosen marker reads as an empty box, not as a number.
+                      value={item === LEVELS_UNSET ? "" : String(item)}
+                      disabled={disabled}
+                      className="h-5 w-12 rounded border border-border/50 bg-muted/50 px-1 text-[9px]"
+                      onChange={(event) => setBin(level, index, event.target.value)}
+                    />
+                  )}
+                  {items.length > 1 ? (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-xs"
+                      className="text-muted-foreground"
+                      disabled={disabled}
+                      title="Remove this bin"
+                      onClick={() => onChange(removeItem(levels, level, index))}
+                    >
+                      <Trash2 className="h-2.5 w-2.5" />
+                    </Button>
+                  ) : null}
+                </span>
+              ))
+            )}
+            {items.length < maxItems && !(labels.length > 0 && view === "multi") ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                className="text-muted-foreground"
+                disabled={disabled}
+                title={`Add a bin to this ${itemLabel.toLowerCase()}`}
+                onClick={() =>
+                  onChange(
+                    addItem(levels, level, maxItems, unique ? freeIndex(levels) : LEVELS_UNSET),
+                  )
+                }
+              >
+                <Plus className="h-2.5 w-2.5" />
+              </Button>
+            ) : null}
             <Button
               type="button"
               variant="ghost"
               size="icon-xs"
-              className="text-muted-foreground"
+              className="ml-auto text-muted-foreground"
               disabled={disabled}
-              title="Add a bin to this level"
-              onClick={() => onChange(addItem(levels, level, maxItems))}
+              title={`Remove ${itemLabel.toLowerCase()} ${level + 1}`}
+              onClick={() => onChange(removeLevel(levels, level))}
             >
-              <Plus className="h-2.5 w-2.5" />
+              <Trash2 className="h-2.5 w-2.5" />
             </Button>
-          ) : null}
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-xs"
-            className="ml-auto text-muted-foreground"
-            disabled={disabled}
-            title={`Remove level ${level + 1}`}
-            onClick={() => onChange(removeLevel(levels, level))}
-          >
-            <Trash2 className="h-2.5 w-2.5" />
-          </Button>
-        </div>
-      ))}
+          </div>
+        );
+      })}
     </div>
   );
+}
+
+/** What a levels property calls its group or one of its rows (`groupLabel` / `itemLabel`), or the default. */
+function wordOf(property: Property, key: string, fallback: string): string {
+  const word = property[key];
+  return typeof word === "string" && word !== "" ? word : fallback;
+}
+
+/** The names a levels editor shows for the numbers it holds, when its property names them
+ *  (`axisLabels`, one per axis, index-aligned): a row then reads "Category: 568 bins" rather than "0". */
+function axisLabelsOf(property: Property): string[] {
+  const labels = property["axisLabels"];
+  if (!Array.isArray(labels)) return [];
+  return labels.filter((one): one is string => typeof one === "string");
+}
+
+/** What a **chosen** axis reads as (`axisNames`, aligned with `axisLabels`) — its own name, where the list
+ *  spells out its number and bins. Empty means a chosen one is said the way the list says it. */
+function axisNamesOf(property: Property): string[] {
+  const names = property["axisNames"];
+  if (!Array.isArray(names)) return [];
+  return names.filter((one): one is string => typeof one === "string");
+}
+
+/** What a list's options read as: the property's own wording (`axisLabels`, aligned with the enum), or the
+ *  enum's words where it gives none. */
+function listLabels(property: Property, options: string[]): string[] {
+  const labels = axisLabelsOf(property);
+  return labels.length === options.length ? labels : options;
+}
+
+/** What a **chosen** option reads as (`axisNames`, aligned with the enum), or undefined for the option's
+ *  own word. */
+function listDisplay(property: Property, options: string[]): string[] | undefined {
+  const names = axisNamesOf(property);
+  return names.length === options.length ? names : undefined;
 }
 
 /** A list of scalars — a `point`, a list of names — with an input per entry and add/remove. */
@@ -842,9 +1131,12 @@ function enumOf(property: Property): string[] {
   return [];
 }
 
-/** base-ui's `Select` maps a value to its label through `items`. */
-function itemsOf(options: string[]): Record<string, string> {
-  return Object.fromEntries(options.map((option) => [option, option]));
+/** base-ui's `Select` maps a value to its label through `items`: what each option is worth, and what a
+ *  chosen one reads as (the list may spell an option out where a chosen one is said short). */
+function itemsOf(options: string[], values?: string[], display?: string[]): Record<string, string> {
+  return Object.fromEntries(
+    options.map((option, at) => [values?.[at] ?? option, display?.[at] ?? option]),
+  );
 }
 
 function stringsOf(values: unknown[]): string[] {

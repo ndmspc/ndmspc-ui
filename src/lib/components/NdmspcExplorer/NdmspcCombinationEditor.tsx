@@ -36,6 +36,7 @@ import {
   toolNameOf,
 } from "../../explorer/actions";
 import SchemaFields from "../../explorer/schemaFields";
+import { openToolStep } from "../../explorer/openToolStep";
 import type { StackDraft, StackElement } from "../../explorer/stack";
 import { carriedDrafts, stackOf } from "../../explorer/stack";
 import type { NdmspcCombinationScope } from "../../explorer/state";
@@ -48,6 +49,7 @@ import {
   resolvePath,
   saveDraft,
   sessionWorkOf,
+  setFocus,
   subscribeCombinationState,
 } from "../../explorer/state";
 import type { NdmspcMcpTool } from "../../mcp";
@@ -234,6 +236,9 @@ export default function NdmspcCombinationEditor({
    */
   const advanced = (next: string[]) => {
     advance(scope, next, carriedDrafts(roots, path, next));
+    // A **redirect**'s focus is spent on the run that used it, so the pane is the user's again. A tour
+    // keeps its own and takes it back as it moves on (see `NdmspcCombinationFocus.once`).
+    if (focus?.once === true) setFocus(null);
   };
 
   const anyOpen = elements.some((one) => shown.has(one.depth));
@@ -722,6 +727,9 @@ function NdmspcElement({
                     .then((payload: unknown) => setError(failureOf(payload)))
                     .catch((reason: unknown) => setError(messageOf(reason)));
                 }}
+                // A badge is not a click in this combination: it opens that step in the tool it belongs
+                // to (the pane switches there), so nothing is dispatched from here.
+                onBadge={(badge) => void openToolStep(session, badge.action)}
               />
             )}
           </div>

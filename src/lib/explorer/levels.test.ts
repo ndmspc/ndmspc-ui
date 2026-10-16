@@ -3,13 +3,16 @@ import { describe, expect, it } from "vitest";
 import {
   addItem,
   addLevel,
+  freeIndex,
   isLevels,
+  LEVELS_UNSET,
   maxItemsFor,
   removeItem,
   removeLevel,
   setItem,
   toBin,
   toLevels,
+  withoutTaken,
 } from "./levels";
 
 describe("reading a levels value", () => {
@@ -66,5 +69,36 @@ describe("editing levels", () => {
     );
     expect(isLevels({ type: "array", items: { enum: ["a", "b"] } })).toBe(false);
     expect(isLevels({ type: "string" })).toBe(false);
+  });
+});
+
+describe("levels whose axes are unique", () => {
+  it("adds a level on the value it is given — or on nothing chosen", () => {
+    expect(addLevel([[0]])).toEqual([[0], [0]]);
+    expect(addLevel([[0]], 4)).toEqual([[0], [4]]);
+    // A row with nothing chosen keeps its place (it is marked, not dropped) until an axis is picked.
+    expect(addLevel([[0]], LEVELS_UNSET)).toEqual([[0], [LEVELS_UNSET]]);
+    expect(toLevels([[0], [LEVELS_UNSET]])).toEqual([[0], [LEVELS_UNSET]]);
+  });
+
+  it("adds a bin on the value it is given", () => {
+    expect(addItem([[0]], 0, 3, 4)).toEqual([[0, 4]]);
+    // The bound still holds.
+    expect(addItem([[0, 1, 2]], 0, 3, 4)).toEqual([[0, 1, 2]]);
+  });
+
+  it("takes a taken index off the rows that did not take it", () => {
+    // A row left with nothing goes, as the editor's own cleaning does.
+    expect(withoutTaken([[0, 1], [2]], 0, [2])).toEqual([[0, 1]]);
+    // The row that took it keeps it.
+    expect(withoutTaken([[0, 1], [2]], 1, [2])).toEqual([[0, 1], [2]]);
+    // Rows are left as they are where nothing of theirs was taken.
+    expect(withoutTaken([[0], [1]], 0, [1])).toEqual([[0]]);
+  });
+
+  it("offers the first index nothing holds yet", () => {
+    expect(freeIndex([[0], [1]])).toBe(2);
+    expect(freeIndex([[0, 2], [1]])).toBe(3);
+    expect(freeIndex([])).toBe(0);
   });
 });

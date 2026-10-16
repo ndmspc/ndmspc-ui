@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 
 import type { NdmspcMcpTool } from "../mcp";
+import type { NdmspcRoomSession } from "../room/NdmspcRoomSession";
 import type { NdmspcCombinationNode } from "../room/types";
-import { actionOfTool, focusBranchOf, withLiveDefaults } from "./actions";
+import { actionOfTool, dispatchFieldAction, focusBranchOf, withLiveDefaults } from "./actions";
 
 describe("folding the live workspace into a tool's schema", () => {
   it("brings the options a form needs, not only the default", () => {
@@ -126,6 +127,44 @@ describe("actionOfTool", () => {
   it("reads the key back out of the name when the room publishes none", () => {
     const tool: NdmspcMcpTool = { name: "ngnt_reshape", description: "", inputSchema: {} };
     expect(actionOfTool(tool)).toBe("ngnt/reshape");
+  });
+});
+
+describe("dispatchFieldAction", () => {
+  /** A session that records what a click asks for; only `invoke` is used. */
+  const recording = (calls: Array<{ name: string; args: Record<string, unknown> }>) =>
+    ({
+      invoke: async (name: string, args: Record<string, unknown>) => {
+        calls.push({ name, args });
+      },
+    }) as unknown as NdmspcRoomSession;
+
+  it("attaches the combination the click was made in", async () => {
+    const calls: Array<{ name: string; args: Record<string, unknown> }> = [];
+    await dispatchFieldAction(
+      recording(calls),
+      { type: "http", method: "POST", path: "ndmspc/rbrowser/draw", payload: { key: "hpx" } },
+      ["i1"],
+    );
+    expect(calls).toEqual([
+      { name: "ndmspc_rbrowser_draw", args: { method: "POST", key: "hpx", path: ["i1"] } },
+    ]);
+  });
+
+  it("leaves it off a root action, which starts a combination of its own", async () => {
+    const calls: Array<{ name: string; args: Record<string, unknown> }> = [];
+    await dispatchFieldAction(
+      recording(calls),
+      {
+        type: "http",
+        method: "POST",
+        path: "ndmspc/ngnt/open",
+        payload: { file: "f.root" },
+        root: true,
+      },
+      ["i1"],
+    );
+    expect(calls).toEqual([{ name: "ndmspc_ngnt_open", args: { method: "POST", file: "f.root" } }]);
   });
 });
 

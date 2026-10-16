@@ -247,7 +247,10 @@ export default function NdmspcExplorer({
         key={`${state.dialog.action.path}:${state.dialog.title ?? ""}`}
         dialog={state.dialog}
         session={session}
-        path={active}
+        // The combination the tool opened it from, when it named one: its form belongs to that session
+        // however the room has moved on since (a redirect into another tool changes which one the room is
+        // on, and a form that followed it would be filled in against the wrong one).
+        path={state.dialog.path ?? active}
         onClose={() => session.clearDialog()}
       />
     );

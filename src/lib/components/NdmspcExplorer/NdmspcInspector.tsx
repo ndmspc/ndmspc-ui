@@ -24,6 +24,7 @@ import {
   withLiveDefaults,
 } from "../../explorer/actions";
 import SchemaFields from "../../explorer/schemaFields";
+import { openToolStep } from "../../explorer/openToolStep";
 import type { NdmspcMcpTool } from "../../mcp";
 import type { NdmspcRoomSession } from "../../room/NdmspcRoomSession";
 import type { NdmspcCombinationNode, NdmspcWorkspace } from "../../room/types";
@@ -332,6 +333,7 @@ function ActionForm({
         onChange={setValues}
         disabled={busy}
         onAction={(action) => dispatchFieldAction(session, action, path)}
+        onBadge={(badge) => void openToolStep(session, badge.action)}
       />
       {tool.description !== "" ? (
         <p className="text-[10px] text-muted-foreground">{tool.description}</p>
@@ -447,6 +449,7 @@ function NodeDetails({
             onChange={setArgs}
             disabled={busy}
             onAction={(action) => dispatchFieldAction(session, action, path)}
+            onBadge={(badge) => void openToolStep(session, badge.action)}
           />
         </div>
       )}
