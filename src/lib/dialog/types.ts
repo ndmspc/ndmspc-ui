@@ -16,6 +16,39 @@ export interface NdmspcDialog {
   schema: Record<string, unknown>;
   /** The request the form's submit makes; the form's values are merged into its payload. */
   action: NdmspcRenderAction;
+  /**
+   * What the dialog offers, when it offers more than one thing to do — a `THnSparse`'s picker, say:
+   * project it, or import it to an NGnTree. Each tab carries its own form and submit; the dialog's own
+   * `schema`/`action` are the **first** tab's, so a client that knows nothing of tabs behaves as it did.
+   */
+  tabs?: NdmspcDialogTab[];
   /** Extra options, e.g. `{ submit: "Project" }`. */
   options?: Record<string, unknown>;
+  /** The action that previews this dialog's macro; the tab's own when the active tab names one. */
+  macro?: string;
+  /**
+   * The combination the dialog was opened from, as the tool that opened it named it. Its form is submitted
+   * into **that** session rather than whichever the room is showing: a redirect into another tool changes
+   * which session the room is on, and a form that followed it would be filled in against the wrong one —
+   * "no file is open" for a file that is open.
+   */
+  path?: string[];
+}
+
+/** One tab of a dialog: its label, and optionally its own form and submit. */
+export interface NdmspcDialogTab {
+  /** What the tab reads as. */
+  label: string;
+  /** The tab's form; a tab without one shows the dialog's own `schema`. */
+  schema?: Record<string, unknown>;
+  /** What this tab's submit makes; a tab without one uses the dialog's own `action`. */
+  action?: NdmspcRenderAction;
+  /** The tab's submit button; the dialog's own `options.submit` when absent. */
+  submit?: string;
+  /**
+   * The action that **previews this tab's macro** — the call the room would make with the form as it
+   * stands, asked for as the form changes and shown before the run. A tool names it; the dialog asks and
+   * renders whatever comes back, knowing nothing about what a macro is.
+   */
+  macro?: string;
 }

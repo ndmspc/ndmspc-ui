@@ -22,6 +22,18 @@ export interface NdmspcRenderAction {
   contentType?: string;
   /** Request body, without the click's `args` (the caller merges them). */
   payload?: Record<string, unknown>;
+  /**
+   * Whether this action **starts a combination of its own**, so a caller must not attach the
+   * combination it was clicked in. A tool's root action (`ngnt/open`, say) refuses a non-empty `path`,
+   * and its reply carries the group/session to follow instead. The tool declares it; the client obeys.
+   */
+  root?: boolean;
+  /**
+   * How long to wait for this action's reply, in milliseconds; `0` or less waits without limit. A tool
+   * declares it for an action whose length it cannot promise — an import over a sparse of unknown size —
+   * so the client waits for the work rather than giving up on it.
+   */
+  timeoutMs?: number;
 }
 
 /** What a rendered object does when it is clicked, double-clicked or hovered. */

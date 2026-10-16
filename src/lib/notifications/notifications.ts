@@ -12,16 +12,36 @@ import { Toast } from "@base-ui/react/toast";
 /** How a notice reads: a finished run, a failed one, or plain information. */
 export type NdmspcNoticeLevel = "success" | "error" | "info";
 
+/** What a notice offers besides being read — one button, and what pressing it does. */
+export interface NdmspcNoticeAction {
+  /** What the button reads as (`Open in NGNT explorer`). */
+  label: string;
+  /** What pressing it does. */
+  onClick: () => void;
+}
+
 /** A toast to show. */
 export interface NdmspcNotice {
   title: string;
-  /** Optional second line — the reason a run failed, say. */
+  /** Optional second line — the reason a run failed, say, or the file a run wrote. */
   description?: string;
   level?: NdmspcNoticeLevel;
+  /**
+   * Something to do about the notice, when there is: a run that wrote a file to open elsewhere offers
+   * the step that opens it here, rather than taking the user somewhere unasked.
+   */
+  action?: NdmspcNoticeAction;
+  /** How long it stays on its own, in milliseconds; `0` waits for the user. Defaults per level. */
+  timeout?: number;
+}
+
+/** The toast manager's own data: what `NdmspcNotifications` renders beyond title and description. */
+interface NdmspcToastData {
+  action?: NdmspcNoticeAction;
 }
 
 /** The manager `NdmspcNotifications` hands to its provider. */
-export const ndmspcToasts = Toast.createToastManager();
+export const ndmspcToasts = Toast.createToastManager<NdmspcToastData>();
 
 /** How long a notice stays on its own: failures longer, since they are worth reading. */
 const TIMEOUT_MS: Record<NdmspcNoticeLevel, number> = {
@@ -38,9 +58,11 @@ export function notify(notice: NdmspcNotice): string {
     ...(notice.description === undefined || notice.description === ""
       ? {}
       : { description: notice.description }),
+    ...(notice.action === undefined ? {} : { data: { action: notice.action } }),
     type: level,
     // A failure is announced urgently (screen readers), the rest politely.
     priority: level === "error" ? "high" : "low",
-    timeout: TIMEOUT_MS[level],
+    // A notice offering something waits to be read: a button that disappears is not an offer.
+    timeout: notice.timeout ?? (notice.action === undefined ? TIMEOUT_MS[level] : 0),
   });
 }

@@ -64,14 +64,26 @@ export default defineConfig({
     // output (ndmspc-ui.es.js/.css, index.d.ts) from the first build is wiped.
     outDir: "dist",
     emptyOutDir: false,
-    // Suppress chunk size warnings
-    chunkSizeWarningLimit: 1000,
+    // The 3D stack (three.js, react-three-fiber, uikit) is inherently large and is already split by
+    // route (`living_room`, `music_room`) with shared vendor chunks; a multi-MB vendor chunk is expected
+    // here, not a regression to chase, so the noise floor is set above what this app legitimately emits.
+    chunkSizeWarningLimit: 7000,
     // Use esbuild for lightweight minification
     minify: "esbuild",
     // Disable source maps in production to save memory
     sourcemap: false,
     // Reduce peak memory during bundling
     rollupOptions: {
+      // Warnings the bundler raises about **dependencies**, silenced here with the reason recorded:
+      // jsroot ships a direct `eval` inside its bundled lottie (a path this app does not use), and it is
+      // statically imported by `@ndmspc/ndmvr`/`ndmvr-core`, so the dynamic import in `JsrootRenderer`
+      // cannot split it. Both would warn on every build for code we do not own; `pluginTimings` is only a
+      // report. Turning a check off is not the same as fixing it — `checks` says which noise we accept.
+      checks: {
+        eval: false,
+        ineffectiveDynamicImport: false,
+        pluginTimings: false,
+      },
       output: {
         manualChunks(id) {
           if (id.includes("node_modules/react")) {

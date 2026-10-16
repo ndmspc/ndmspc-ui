@@ -81,8 +81,24 @@ function ToastClose({ className, children, ...props }: ToastPrimitive.Close.Prop
   );
 }
 
+function ToastAction({ className, children, ...props }: ToastPrimitive.Action.Props) {
+  return (
+    <ToastPrimitive.Action
+      data-slot="toast-action"
+      className={cn(
+        "shrink-0 rounded-sm border border-border px-1.5 py-0.5 text-[11px] font-medium transition-colors hover:bg-muted/60 disabled:opacity-50",
+        className,
+      )}
+      {...props}
+    >
+      {children}
+    </ToastPrimitive.Action>
+  );
+}
+
 export {
   Toast,
+  ToastAction,
   ToastClose,
   ToastDescription,
   ToastPortal,

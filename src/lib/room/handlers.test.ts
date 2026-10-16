@@ -331,6 +331,43 @@ describe("the dialog a tool opens", () => {
     expect(state().dialog).not.toBeNull();
   });
 
+  it("reads the tabs it offers, each with its own form and submit", () => {
+    const { ctx, state } = harness();
+    handler.handle(
+      {
+        event: "message",
+        requestId: null,
+        contentType: "",
+        raw: {},
+        payload: {
+          dialog: {
+            schema: { type: "object" },
+            action: { type: "http", method: "POST", path: "rbrowser/project" },
+            tabs: [
+              { label: "Project", action: { method: "POST", path: "rbrowser/project" } },
+              {
+                label: "Import to NGnTree",
+                schema: { type: "object", properties: { axes: { type: "array" } } },
+                action: { method: "POST", path: "rbrowser/import", payload: { key: "hns" } },
+                submit: "Import",
+              },
+              { label: "" }, // a tab with no label is not a tab
+            ],
+          },
+        },
+      },
+      ctx,
+    );
+    const tabs = state().dialog?.tabs;
+    expect(tabs?.map((one) => one.label)).toEqual(["Project", "Import to NGnTree"]);
+    expect(tabs?.[1]?.action?.path).toBe("rbrowser/import");
+    expect(tabs?.[1]?.action?.payload).toEqual({ key: "hns" });
+    expect(tabs?.[1]?.submit).toBe("Import");
+    // A tab that carries no form of its own falls back to the dialog's (the UI does that, so it is
+    // simply absent here).
+    expect(tabs?.[0]?.schema).toBeUndefined();
+  });
+
   it("is ignored when the frame's dialog is malformed", () => {
     const { ctx, state } = harness();
     handler.handle(

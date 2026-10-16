@@ -30,12 +30,17 @@ const DEFAULT_AUTH_TIMEOUT_MS = 10_000;
 /**
  * How long to wait for an action's reply.
  *
- * Five minutes, not fifteen seconds: a reshape or a map over a real tree is not a request that answers
- * quickly, and a report that "nothing answered" while the room is still working is worse than waiting.
+ * An **hour**, not five minutes: a reshape, a map or an import over a real tree is not a request that
+ * answers quickly, and reporting "nothing answered" while the room is still working is worse than
+ * waiting. The wait is not the only way out of a long run — the activity overlay's Cancel stops waiting
+ * at once, and asks the room to stop the action — so a generous limit costs nothing but a bounded wait on
+ * something that will never answer.
+ *
  * A caller that wants its own limit passes `timeoutMs` on the request, or through
- * {@link NdmspcRoomSessionOptions.timeoutMs}.
+ * {@link NdmspcRoomSessionOptions.timeoutMs}. A run whose length is not known — an import over a sparse
+ * of unknown size — passes `0`, which waits **without a limit** rather than giving up on work in progress.
  */
-export const DEFAULT_REQUEST_TIMEOUT_MS = 300_000;
+export const DEFAULT_REQUEST_TIMEOUT_MS = 3_600_000;
 /** How many frames the message log keeps; older ones fall off the front. */
 const DEFAULT_MAX_LOG_ENTRIES = 100;
 // How long the server may be silent before the connection is taken for lost. It sends a heartbeat
@@ -63,7 +68,11 @@ export const CANCELLED_REQUEST_CODE = "cancelled";
 interface PendingRequest {
   resolve: (reply: NdmspcWsReply) => void;
   reject: (error: Error) => void;
-  timer: ReturnType<typeof setTimeout>;
+  /**
+   * The timer that gives up on the reply, when the request has one. A request that may take as long as it
+   * takes — an import over a real sparse — has none: it is waited for until it answers.
+   */
+  timer?: ReturnType<typeof setTimeout> | undefined;
 }
 
 export class NdmspcWsClient {
@@ -276,10 +285,18 @@ export class NdmspcWsClient {
     const timeoutMs = options.timeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
     const requestId = randomUUID();
     return new Promise<NdmspcWsReply<T>>((resolve, reject) => {
-      const timer = setTimeout(() => {
-        this.pending.delete(requestId);
-        reject(new NdmspcWsRequestError(`No reply for ${method} ${path} within ${timeoutMs} ms`));
-      }, timeoutMs);
+      // A request that names no limit (`timeoutMs <= 0`) is waited for until it answers: a run can take
+      // longer than any timeout worth writing — an import over a real sparse does — and giving up on it
+      // while the room is still working would only lose the reply. Cancel stays the way out.
+      const timer =
+        timeoutMs > 0
+          ? setTimeout(() => {
+              this.pending.delete(requestId);
+              reject(
+                new NdmspcWsRequestError(`No reply for ${method} ${path} within ${timeoutMs} ms`),
+              );
+            }, timeoutMs)
+          : undefined;
 
       this.pending.set(requestId, {
         resolve: resolve as (reply: NdmspcWsReply) => void,
@@ -302,7 +319,7 @@ export class NdmspcWsClient {
       if (headers !== undefined) frame["headers"] = headers;
 
       if (!this.sendRaw(frame)) {
-        clearTimeout(timer);
+        if (timer !== undefined) clearTimeout(timer);
         this.pending.delete(requestId);
         reject(new NdmspcWsRequestError(`Cannot send ${method} ${path}`));
         return;

@@ -17,7 +17,7 @@ import { useState } from "react";
 import type { ReactNode } from "react";
 
 import { defaultOpenIds, isExpandable, visibleRows } from "../../tree/model";
-import type { NdmspcTreeNode } from "../../tree/model";
+import type { NdmspcTreeBadge, NdmspcTreeNode } from "../../tree/model";
 import { cn } from "../../utils";
 
 export interface NdmspcTreeProps {
@@ -29,6 +29,11 @@ export interface NdmspcTreeProps {
   disabled?: boolean;
   /** Called when a row is clicked — the host decides what that means. */
   onNodeClick?: (node: NdmspcTreeNode) => void;
+  /**
+   * Called when a node's **badge** is clicked: the second thing to do with a row, which the host
+   * carries out without the row's own click happening (a badge never expands or selects).
+   */
+  onBadgeClick?: (badge: NdmspcTreeBadge) => void;
   /** Called when expansion changes; `open` is the state the user asked for. */
   onToggle?: (node: NdmspcTreeNode, open: boolean) => void;
   /** What to say when there is nothing to draw. */
@@ -41,6 +46,7 @@ export default function NdmspcTree({
   selectedId,
   disabled = false,
   onNodeClick,
+  onBadgeClick,
   onToggle,
   empty,
   className,
@@ -97,6 +103,7 @@ export default function NdmspcTree({
         const expandable = isExpandable(node);
         const isOpen = open.has(node.id);
         const selected = selectedId !== undefined && selectedId === node.id;
+        const badge = node.badge;
         return (
           <div
             key={node.id}
@@ -141,6 +148,31 @@ export default function NdmspcTree({
               <span className="truncate">{node.label}</span>
               {node.detail === undefined || node.detail === "" ? null : (
                 <span className="shrink-0 text-[10px] text-muted-foreground">{node.detail}</span>
+              )}
+              {/* A second thing to do with the row, without taking the row's own click: the badge acts,
+                  the row stays what it is (a tree that expands, an object that draws). It sits right
+                  after the label, so it reads as the next thing said about the object rather than as
+                  something pushed to the row's edge. */}
+              {badge === undefined ? null : (
+                <span
+                  role="button"
+                  tabIndex={0}
+                  title={badge.label}
+                  data-tour={`tree-badge:${node.id}`}
+                  className="shrink-0 rounded-full border border-primary/40 bg-primary/10 px-1.5 text-[9px] font-medium text-primary transition-colors hover:bg-primary/20"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    onBadgeClick?.(badge);
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key !== "Enter" && event.key !== " ") return;
+                    event.preventDefault();
+                    event.stopPropagation();
+                    onBadgeClick?.(badge);
+                  }}
+                >
+                  {badge.label}
+                </span>
               )}
             </button>
           </div>

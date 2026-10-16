@@ -60,6 +60,12 @@ export interface NdmspcCombinationFocus {
   action: string;
   /** The values to open the fresh form with. */
   params?: Record<string, unknown>;
+  /**
+   * Let the focus go once the step it names has run. A **redirect** (`openToolStep`) asks for this: the
+   * pane should be the user's again the moment the tool has opened. A tour leaves it unset — its focus
+   * follows the walk, and it takes it back itself as it moves on.
+   */
+  once?: boolean;
 }
 
 /** What the Analysis view holds in this browser. */

@@ -14,6 +14,7 @@ import {
 } from "../access/accessDenied";
 import { beginActivity } from "../activity";
 import type { NdmspcActivityHandle } from "../activity";
+import { offerStepOf, openToolStep, runOfferOf } from "../explorer/openToolStep";
 import { NdmspcMcpClient } from "../mcp";
 import type { NdmspcMcpTool } from "../mcp";
 import { notify } from "../notifications";
@@ -99,8 +100,9 @@ export interface NdmspcRoomSessionOptions {
   getToken?: () => string | null;
   /**
    * How long to wait for a tool call's reply, in milliseconds. Defaults to
-   * {@link DEFAULT_REQUEST_TIMEOUT_MS} — five minutes — because a reshape over a real tree can take
-   * minutes, and the reply arrives when the work is done.
+   * {@link DEFAULT_REQUEST_TIMEOUT_MS} — an hour — because a reshape, a map or an import over a real tree
+   * can take a long time, and the reply arrives when the work is done. An action may also name its own,
+   * including `0` for no limit; and Cancel ends the wait whatever it is.
    */
   timeoutMs?: number;
   /** Supplies the `Authorization` header for MCP `POST {api}/mcp`. */
@@ -123,6 +125,16 @@ export interface NdmspcRoomSessionOptions {
    * websocket, where the room answers `read_only` in its reply.
    */
   readOnly?: boolean;
+}
+
+/** How one {@link NdmspcRoomSession.invoke} call is made, where the session's own defaults do not fit. */
+export interface NdmspcInvokeOptions {
+  /**
+   * How long to wait for this reply, in milliseconds; `0` or less waits **without limit**. An action that
+   * says so is one whose length is not known — an import over a real sparse — and the wait for it must
+   * outlast the work rather than the other way around.
+   */
+  timeoutMs?: number;
 }
 
 export class NdmspcRoomSession {
@@ -324,7 +336,11 @@ export class NdmspcRoomSession {
    * recorded: the call registers an {@link beginActivity} (which the overlay renders) and reports the
    * outcome through {@link notify} — the reason a run needs no per-view wiring.
    */
-  invoke = async (name: string, args: Record<string, unknown> = {}): Promise<unknown> => {
+  invoke = async (
+    name: string,
+    args: Record<string, unknown> = {},
+    options: NdmspcInvokeOptions = {},
+  ): Promise<unknown> => {
     // A link that may only read sends nothing at all - not from a form, not from a pad click. The room
     // would refuse it (`read_only`), but a refusal that has already been asked for is worse than not
     // asking: what a pad draws is recorded by the room and broadcast to every other client, so a click
@@ -375,7 +391,9 @@ export class NdmspcRoomSession {
         method: transport,
         path: name.replace(/_/g, "/"),
         payload,
-        timeoutMs: this.timeoutMs,
+        // An action may name its own limit — a run of unknown length asks for none (`timeoutMs: 0`) — and
+        // the session's own is what everything else uses.
+        timeoutMs: options.timeoutMs ?? this.timeoutMs,
         onRequestId: (id) => {
           requestId = id;
           this.inFlight.add(id);
@@ -396,10 +414,32 @@ export class NdmspcRoomSession {
         const refusal = failureOf(reply.payload);
         if (refusal !== "") {
           notify({ level: "error", title: `${toolName} failed`, description: refusal });
-        } else if (transport === "POST" && Date.now() - startedAt >= NOTIFY_SUCCESS_MIN_MS) {
-          notify({ level: "success", title: `${toolName} finished` });
+        } else {
+          // A run that finished with something to offer — an import, which wrote a file worth opening —
+          // says so in a notice the user can act on: what it did, the file it did it to, and the step
+          // that opens it. Offered rather than taken, since the room would otherwise move out from under
+          // the answer. It waits to be read, a button that disappears not being an offer.
+          const offer = runOfferOf(reply.payload, `${toolName} finished`);
+          if (offer !== null) {
+            const step = offerStepOf(offer);
+            notify({
+              level: "success",
+              title: offer.what,
+              ...(offer.file === undefined ? {} : { description: offer.file }),
+              action: {
+                label: offer.open.label ?? "Open",
+                onClick: () => void openToolStep(this, step),
+              },
+            });
+          } else if (transport === "POST" && Date.now() - startedAt >= NOTIFY_SUCCESS_MIN_MS) {
+            notify({ level: "success", title: `${toolName} finished` });
+          }
         }
       }
+      // A run may change which tools the room offers — the ngnt tool hides its spectra step for a tree
+      // with no parameters — so a step that changed the combination re-reads the list the client builds
+      // its next steps and tours from.
+      if (hasCombination(reply.payload)) void this.refreshTools();
       return reply.payload;
     } catch (error) {
       // A cancel is the user's own doing, not a failure: the view that started the run shows it as
@@ -1027,4 +1067,11 @@ function computeStats(
     cpuSys: `${percent(sys - prevSys).toFixed(1)}%`,
     dtMs,
   };
+}
+
+/** Whether a reply records a combination — a step that changed the room's combination tree. */
+function hasCombination(payload: unknown): boolean {
+  if (typeof payload !== "object" || payload === null) return false;
+  const combination = (payload as Record<string, unknown>)["combination"];
+  return typeof combination === "object" && combination !== null;
 }

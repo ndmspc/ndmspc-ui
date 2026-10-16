@@ -682,13 +682,14 @@ export default function NdmspcRoom({
   };
 
   /**
-   * The Storage table's sort: which column, and which way. Name reads A→Z first; a numeric column
-   * reads largest first, since that is what one looks at it for. `filesNow` is captured with the
+   * The Storage table's sort: which column, and which way. It opens on **Modified, newest first** — the
+   * file a room just wrote is what one opens the list for — and a click on a header takes up that column
+   * in its own natural reading: Name A→Z, a numeric column largest first. `filesNow` is captured with the
    * list, so the "ago" column and the exact-clock tooltips share one reading.
    */
   const [filesSort, setFilesSort] = useState<{ key: NdmspcRoomSortKey; dir: "asc" | "desc" }>({
-    key: "name",
-    dir: "asc",
+    key: "modified",
+    dir: "desc",
   });
   const [filesNow, setFilesNow] = useState(() => Date.now());
   const toggleFilesSort = (key: NdmspcRoomSortKey) =>
