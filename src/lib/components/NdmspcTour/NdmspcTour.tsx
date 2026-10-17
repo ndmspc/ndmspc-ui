@@ -44,6 +44,7 @@ import {
   wireIdle,
 } from "../../tour";
 import type { NdmspcTourStep } from "../../tour";
+import { getTourFormValues, needsMet, subscribeTourForm } from "../../tour/form";
 import type { NdmspcAuthService } from "../../auth";
 import { setFocus } from "../../explorer/state";
 import NdmspcAuthProvider from "../../react/NdmspcAuthProvider";
@@ -257,9 +258,13 @@ function NdmspcTourBody({
   }, [draws, current, state.index, state.steps.length]);
 
   // A group step keeps its Next, but it is only enabled once the room is on the group the step asks
-  // for — so a wrong choice leaves Next disabled (the step can still be left or gone back from).
+  // for — so a wrong choice leaves Next disabled (the step can still be left or gone back from). The same
+  // for a step that requires something of the **form** a dialog is showing ("pick these four axes"): the
+  // dialog publishes the form, and the button un-greys the moment the form is what the step asked for.
+  const tourForm = useSyncExternalStore(subscribeTourForm, getTourFormValues);
   const nextDisabled =
-    current?.pickGroup !== undefined && state.context.group !== current.pickGroup;
+    (current?.pickGroup !== undefined && state.context.group !== current.pickGroup) ||
+    (current?.needs !== undefined && !needsMet(current.needs, tourForm));
 
   // A step that holds for a run waits on the **wire**, not on the screen: the room has been busy and is
   // quiet again, so the run this card started has finished and whatever it drew has arrived. Held by
@@ -362,7 +367,11 @@ function NdmspcTourBody({
         setTarget(null);
       } else {
         const element = document.querySelector<HTMLElement>(`[data-tour="${current.target}"]`);
-        if (element !== null) {
+        // An element that is in the DOM but has **no box yet** is a dialog still opening: it is not on
+        // screen, so the card waits for it exactly as it waits for one that is not there at all — pointing
+        // at a target the user cannot see yet is how a ring ends up beside the thing it means.
+        const box = element?.getBoundingClientRect();
+        if (element !== null && box !== undefined && (box.width > 0 || box.height > 0)) {
           hadTarget.current = true;
           setTarget(element);
           // A card about a field hands it the caret (once), so the card's own instruction — paste the path

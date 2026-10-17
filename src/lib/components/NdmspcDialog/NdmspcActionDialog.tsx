@@ -12,6 +12,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { NdmspcDialog } from "../../dialog/types";
 import { failureOf, toolNameOf } from "../../explorer/actions";
 import { macroOf } from "../../room/reply";
+import { setTourFormValues } from "../../tour/form";
 import MacroView from "../common/MacroView";
 import SchemaFields from "../../explorer/schemaFields";
 import { openToolStep, openRequestOf } from "../../explorer/openToolStep";
@@ -69,6 +70,14 @@ export default function NdmspcActionDialog({
   const values = valuesByTab[active] ?? defaultArguments(schema);
   const setValues = (next: Record<string, unknown>) =>
     setValuesByTab((current) => ({ ...current, [active]: next }));
+
+  // The form is published for a tour card that waits on it ("pick these four axes, then Next"): the card
+  // reads it against what the step requires, and un-greys its button the moment the form is what it asked
+  // for. Withdrawn when the dialog closes, so a card never reads a form that is no longer on screen.
+  useEffect(() => {
+    setTourFormValues(values);
+    return () => setTourFormValues(null);
+  }, [values]);
 
   /**
    * The arguments any of this dialog's calls makes: what the action carries, the form's values, and the
@@ -315,6 +324,7 @@ export default function NdmspcActionDialog({
               size="sm"
               disabled={busy || overLimit}
               onClick={() => void submit()}
+              data-tour="dialog-submit"
             >
               {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
               {submitLabel}

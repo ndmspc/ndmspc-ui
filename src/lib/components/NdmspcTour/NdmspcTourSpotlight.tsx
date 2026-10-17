@@ -38,6 +38,24 @@ import { Button } from "../ui/button";
 const PAD = 6;
 
 /**
+ * The same, for a step the user **acts on**: the box is drawn with room for the red line\'s own inset, so
+ * the line lands *outside* the control it marks. A small control (a tab, ~18 px tall) showed the line over
+ * its own label when the box was only as large as the line\'s inset.
+ */
+const ACT_PAD = 8;
+/** How thick that line is, drawn inside the box above (so it clears the element by `ACT_PAD - ACT_LINE`). */
+const ACT_LINE = 2;
+
+/**
+ * How long a fresh reading follows its target, in milliseconds. A dialog takes a couple of hundred
+ * milliseconds to come to rest — and it keeps moving after that: switching to a tab with a longer form
+ * grows it (and a centred dialog shifts everything up as it grows), a field's own content lays out, a pad
+ * fills in. `measure` drops a reading that did not move, so following for longer costs nothing while
+ * nothing moves, and it is the only way the ring stays on what it points at.
+ */
+const SETTLE_MS = 3000;
+
+/**
  * The dimmed stage falls behind a modal the tour is showing (a dialog it points into), in front of the
  * app's floating panels, and *above* the blocking activity dialog (`z-[10000]`) a long operation puts
  * up — a job running mid-tour must not bury the step that explains it. A select's popup sits above
@@ -115,14 +133,21 @@ export default function NdmspcTourSpotlight({
               shadows are painted in order, first on top), so the mark lands on the element itself and
               reads through the dimmed page around it. */}
           <div
+            // Named, so the ring and the element it is meant to be on can be compared directly (a few
+            // pixels out is not something the eye settles in a screenshot):
+            // `[data-tour-ring].getBoundingClientRect()` against the target's own.
+            data-tour-ring=""
             className="pointer-events-none absolute rounded-lg"
             style={{
-              left: rect.left - (awaitsUser ? 2 : PAD),
-              top: rect.top - (awaitsUser ? 2 : PAD),
-              width: rect.width + (awaitsUser ? 4 : PAD * 2),
-              height: rect.height + (awaitsUser ? 4 : PAD * 2),
+              // The red mark is an **inset** shadow (its line is drawn inside this box), so the box a step
+              // the user acts on gets has to be wider than the line's own inset — otherwise the line falls
+              // inside the control and lies over its label, which is what a snug 2 px box did to a 18 px tab.
+              left: rect.left - (awaitsUser ? ACT_PAD : PAD),
+              top: rect.top - (awaitsUser ? ACT_PAD : PAD),
+              width: rect.width + (awaitsUser ? ACT_PAD * 2 : PAD * 2),
+              height: rect.height + (awaitsUser ? ACT_PAD * 2 : PAD * 2),
               boxShadow: awaitsUser
-                ? "inset 0 0 0 3px rgba(239, 68, 68, 0.95), 0 0 0 9999px rgba(0, 0, 0, 0.6)"
+                ? `inset 0 0 0 ${ACT_LINE}px rgba(239, 68, 68, 0.95), 0 0 0 9999px rgba(0, 0, 0, 0.6)`
                 : "0 0 0 9999px rgba(0, 0, 0, 0.6)",
             }}
           />
@@ -366,6 +391,17 @@ function useElementRect(element: HTMLElement | null): DOMRect | null {
     // where the previous step's was and then jump — that reading, one frame late, is the flicker between
     // steps (most visible moving between a table's columns, each a target of its own).
     measure();
+    // A target can still be **moving** when it is first seen: a dialog animates in (`translate-y-2` to its
+    // place, fading as it goes) and its box settles over a couple of hundred milliseconds — with no scroll
+    // and no resize to announce it, so the ring would be drawn where the element was and stay there. The
+    // reading is therefore kept up until the box stops changing, or a short window closes, whichever comes
+    // first (`measure` drops a reading that did not move, so this costs a render only while something does).
+    const settleUntil = performance.now() + SETTLE_MS;
+    const settle = () => {
+      measure();
+      if (performance.now() < settleUntil) frame = window.requestAnimationFrame(settle);
+    };
+    frame = window.requestAnimationFrame(settle);
     // `nearest` scrolls only as far as it takes to bring the target in. Centring re-scrolled the page on
     // every step, which the card (positioned from the target) read as jumping about.
     element.scrollIntoView({ block: "nearest", inline: "nearest" });
@@ -374,6 +410,10 @@ function useElementRect(element: HTMLElement | null): DOMRect | null {
     window.addEventListener("scroll", update, true);
     const observer = new ResizeObserver(update);
     observer.observe(element);
+    // And the page itself: a target can be moved without being resized — a dialog grows when a tab with a
+    // longer form replaces a shorter one, and everything above the change shifts with it. Watching only the
+    // target would leave the ring where the element used to be.
+    observer.observe(document.body);
     return () => {
       window.cancelAnimationFrame(frame);
       window.removeEventListener("resize", update);
