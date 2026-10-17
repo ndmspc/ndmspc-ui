@@ -124,6 +124,12 @@ export interface NdmspcTutorialStep {
    * so every run card waits for its run; a step may declare it for a card of any other kind.
    */
   waitForIdle?: boolean;
+  /**
+   * What the step requires of a **form** it points into, when it requires anything — `{field, equals}`:
+   * a card that points at a dialog keeps its Next until the form is what the step asked for (see
+   * `needsMet`). Read as the step declares it; only a card ever checks it.
+   */
+  needs?: unknown;
   /** The card's own text for this step, when the tool wants to say more than the default. */
   body?: string;
 }

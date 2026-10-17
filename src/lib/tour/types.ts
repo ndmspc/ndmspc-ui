@@ -7,6 +7,7 @@
  */
 import type { NdmspcMcpTool } from "../mcp";
 import type { NdmspcCombinations, NdmspcWorkspace } from "../room";
+import type { NdmspcTourNeeds } from "./form";
 
 /**
  * What the tutorial knows about the app it is running in: which view is up,
@@ -60,6 +61,11 @@ export interface NdmspcTourStep {
   title: string;
   /** One short paragraph, in plain language. */
   body: string;
+  /**
+   * What the step requires of the form a dialog is showing, when it requires anything: the card keeps its
+   * **Next** disabled until the form is what it asks for (see `needsMet`).
+   */
+  needs?: NdmspcTourNeeds;
   /**
    * The `data-tour` value of the element to spotlight. Omitted for a step that
    * has nothing to point at — its card is centred instead.

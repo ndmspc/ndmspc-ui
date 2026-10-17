@@ -300,6 +300,9 @@ function tutorialStepsOf(value: unknown): NdmspcTutorialStep[] {
       ...(advanceOn === "" ? {} : { advanceOn }),
       ...(raw["next"] === false ? { next: false } : {}),
       ...(raw["waitForIdle"] === true ? { waitForIdle: true } : {}),
+      // What the step requires of a form it points into (`{field, equals}`): read as it stands, since what
+      // a requirement may name is the step's own business and only a card ever checks it.
+      ...(isRecord(raw["needs"]) ? { needs: raw["needs"] } : {}),
       ...(body === "" ? {} : { body }),
     });
   }

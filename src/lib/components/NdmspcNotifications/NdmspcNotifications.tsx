@@ -40,6 +40,9 @@ function ToastList() {
           <Toast
             key={toast.id}
             toast={toast}
+            // Anchored for a tour: a notice is what a long run leaves behind, and a card can point at it —
+            // "this is the answer, and the step it offers" (`docs`: the tutorial's anchors).
+            data-tour="notice"
             className={cn(
               toast.type === "error" && "border-destructive/40",
               toast.type === "success" && "border-emerald-500/40",

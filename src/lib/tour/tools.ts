@@ -8,6 +8,7 @@
  */
 import type { NdmspcCombinationNode, NdmspcCombinations } from "../room";
 import type { NdmspcMcpTool, NdmspcTutorial } from "../mcp";
+import { needsOf } from "./form";
 import { splitToolName } from "../tools";
 import type { NdmspcTourPlacement, NdmspcTourStep } from "./types";
 
@@ -329,22 +330,34 @@ export function toolTourSteps(
           (pad !== ""
             ? // Beside the pad rather than over it, as the pads pane's own card is.
               { target: step.show, title: padTitle(pad), body: "", placement: "left" as const }
-            : field === ""
-              ? undefined
-              : { target: step.show, title: fieldTitle(field), body: "" });
+            : field !== ""
+              ? { target: step.show, title: fieldTitle(field), body: "" }
+              : // Anything else is a **`data-tour` anchor** a view sets on the DOM itself — a dialog's tab
+                // (`dialog-tab:0`), its preview button (`dialog-preview`), a macro pane's buttons
+                // (`macro-copy`): the step names what to point at, and the card reads it out of the anchor,
+                // so a tool may invent one without the client knowing it in advance.
+                { target: step.show, title: anchorTitle(step.show), body: "" });
         // A card that holds for a run: the step's own flag, or the surface's — every `saveAndRun` card does.
         const idle = step.waitForIdle === true || surface?.waitForIdle === true;
+        // What the step requires of the form it points into, when it requires anything: read here, resolved
+        // (so the card only ever sees a shape it can check) — see `needsMet`.
+        const needs = needsOf((step as { needs?: unknown }).needs);
         return {
           id: `toolTour:${index}:show:${step.show}`,
           title: surface?.title ?? "The room",
           body: step.body ?? surface?.body ?? "",
+          ...(needs === undefined ? {} : { needs }),
           ...(surface === undefined ? {} : { target: surface.target }),
           placement: surface?.placement ?? "bottom",
           await: true,
           // A surface may carry no Next (the interaction is the way on), and so may the step itself — a
           // card about a control the user presses, like copying the path Storage closes on.
           ...(surface?.next === false || step.next === false ? { next: false } : {}),
-          ...(surface?.advanceOn === undefined ? {} : { advanceOn: surface.advanceOn }),
+          // What the step moves on at: the surface's own, or the step's — a card the user presses
+          // something for says what will appear once they have (the pane their button opens).
+          ...(surface?.advanceOn === undefined && step.advanceOn === undefined
+            ? {}
+            : { advanceOn: step.advanceOn ?? surface?.advanceOn }),
           ...(surface?.needsSession === true ? { needsSession: true } : {}),
           ...(idle ? { waitForIdle: true } : {}),
           // A card that holds for the run does not also move on at the first thing the run draws: the run
@@ -423,6 +436,20 @@ function fieldTitle(field: string): string {
 function padTitle(pad: string): string {
   const parts = /^([a-zA-Z]+)(\d+)$/.exec(pad);
   return parts === null ? fieldWords(pad) : `${fieldWords(parts[1]!)} ${parts[2]!}`;
+}
+
+/**
+ * A **`data-tour` anchor** as a card title, for the anchors no table entry names: its own words, without
+ * the part that says where it lives (`macro-copy` → `Copy`, `dialog-tab:0` → `Tab 0`). A tour that wants
+ * something else of it says so in the step's own body, which the card shows instead.
+ */
+function anchorTitle(anchor: string): string {
+  const name = anchor.replace(/^(?:dialog|macro)-/, "");
+  const words = name
+    .split(/[:-]/)
+    .filter((word) => word !== "")
+    .map((word) => (/^\d+$/.test(word) ? word : fieldWords(word)));
+  return words.length === 0 ? "The dialog" : words.join(" ");
 }
 
 /**
