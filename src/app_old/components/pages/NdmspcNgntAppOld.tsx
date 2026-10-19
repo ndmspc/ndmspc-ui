@@ -19,7 +19,7 @@ import { histogramSubjectGet, configSubjectGet } from "@ndmspc/ndmvr";
 
 // Data
 import { DEFAULT_SCHEMA, LOADER_WORKSPACE } from "../../data/schemas";
-import CanvasManager from "../visualization/CanvasManager";
+// import CanvasManager from "../visualization/CanvasManager";
 import { postQuestionnaireResponse } from "@/app_old/api/questionnaires";
 import { wsFetch } from "@/app_old/api/wsRequest";
 
@@ -1271,6 +1271,7 @@ function NdmspcNgntAppOld() {
     setExpandedRequestKeys(newSet);
   };
 
+  /* Legacy 3D composition is disabled after upgrading NDMVR.
   const sceneProps = {
     isSpatialMode: true,
     isExpanded,
@@ -1304,10 +1305,11 @@ function NdmspcNgntAppOld() {
     handleResetHistory,
     onDeleteProperty: handleDeleteProperty,
   };
+  */
 
   return (
     <div className="relative h-full">
-      <CanvasManager sceneProps={sceneProps} />
+      {/* <CanvasManager sceneProps={sceneProps} /> */}
 
       <div
         className={`relative flex h-full w-full bg-background text-foreground transition-colors duration-300 overflow-hidden font-sans ${

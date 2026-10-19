@@ -76,7 +76,7 @@ const ACTIVITY_DELAY_MS = (() => {
   return Number.isFinite(value) && value > 0 ? value : 300;
 })();
 
-export default function NdmspcAppSwitch() {
+export default function NdmspcAppSwitch({ hideNavigation = false }: { hideNavigation?: boolean }) {
   const [variant, setVariant] = useState(readStoredVariant);
 
   useEffect(() => {
@@ -139,7 +139,7 @@ export default function NdmspcAppSwitch() {
             {/* One tab is not a choice, so the bar is not offered: a build that serves a single view
                 shows that view and nothing to switch to. */}
             <div className="fixed bottom-4 left-1/2 z-[9999] flex -translate-x-1/2 items-center gap-2">
-              {VARIANTS.length > 1 ? (
+              {VARIANTS.length > 1 && !hideNavigation ? (
                 <div
                   role="tablist"
                   aria-label="NDMSPC UI version"

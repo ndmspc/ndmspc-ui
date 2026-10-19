@@ -11,6 +11,8 @@
  */
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import type { ReactNode } from "react";
+import { histogramSubjectGet } from "@ndmspc/ndmvr";
+import { parse } from "jsroot";
 
 import { SlidersHorizontal } from "lucide-react";
 
@@ -35,6 +37,18 @@ import { Button } from "../ui/button";
 
 /** How many actions the log keeps. */
 const ACTION_LOG_LIMIT = 20;
+
+function sceneHistogram(object: NdmspcRenderable | undefined) {
+  if (!object) return;
+  try {
+    const parsed = parse(
+      typeof object.value === "string" ? object.value : JSON.stringify(object.value),
+    );
+    return parsed?._typename === "TList" ? parsed.arr?.[0] : parsed;
+  } catch {
+    return;
+  }
+}
 
 export interface NdmspcPadViewProps {
   /**
@@ -150,6 +164,16 @@ export default function NdmspcPadView({
   const [actions, setActions] = useState<string[]>([]);
   /** Whether the grid's own toolbar is folded out; folded away it is, on a narrow screen. */
   const [showTools, setShowTools] = useState(false);
+  const [show3D, setShow3D] = useState(false);
+  const [sceneTarget, setSceneTarget] = useState<HTMLDivElement | null>(null);
+  useEffect(() => {
+    window.dispatchEvent(
+      new CustomEvent("ndmspc:scene-target", { detail: show3D ? sceneTarget : null }),
+    );
+    return () => {
+      window.dispatchEvent(new CustomEvent("ndmspc:scene-target", { detail: null }));
+    };
+  }, [show3D, sceneTarget]);
   const dispatch = useMemo<NdmspcActionReporter>(
     () => (action, args) => {
       setActions((current) => [...current, actionLine(action, args)].slice(-ACTION_LOG_LIMIT));
@@ -164,6 +188,26 @@ export default function NdmspcPadView({
     ...(group === undefined ? {} : { group }),
     ...(sessionId === undefined ? {} : { sessionId }),
   });
+
+  // The current pad's histogram feeds the one local NDMVR scene, even while Pads is visible.
+  useEffect(() => {
+    if (!session) return;
+    const pad =
+      viewport.layout.pads.find((one) => one.id === viewport.active?.padId) ??
+      viewport.layout.pads[0];
+    const tab = pad?.tabs.find((one) => one.id === pad.activeTabId) ?? pad?.tabs[0];
+    const object = tab?.objects.find((one) => one.kind === "jsroot");
+    const root = sceneHistogram(object);
+    const supported = root?.nested || /^TH[123]\w*$|^TProfile\w*$/.test(root?._typename ?? "");
+    if (supported)
+      void histogramSubjectGet()
+        .next({
+          id: "pad1",
+          obj: root.nested ?? root,
+          opts: { render: root.nested ? "ndmvr" : "jsroot" },
+        })
+        .catch(console.error);
+  }, [session, viewport.layout, viewport.active]);
 
   // The grid is remembered per key, and a caller passes the group's own key, so switching groups brings
   // back that group's own arrangement — its rows, columns, page and pad in hand. It is **replaced**, not
@@ -232,99 +276,131 @@ export default function NdmspcPadView({
     : viewport.layout;
   const page = shownLayout.page ?? 0;
   const pages = Math.max(shownLayout.maxPads ?? 1, 1);
+  const heading = (
+    <>
+      {leading}
+      {session && (
+        <Button type="button" variant="outline" size="xs" onClick={() => setShow3D(true)}>
+          3D
+        </Button>
+      )}
+    </>
+  );
 
   return (
-    <div className={cn("flex min-h-0 flex-1 flex-col", className)}>
-      {vertical ? (
-        <div className="flex shrink-0 items-center gap-3 border-b border-border px-2 py-1 text-[10px] text-muted-foreground uppercase">
-          {showTools ? null : (
-            <>
-              {leading}
-              <Button
-                type="button"
-                variant="ghost"
-                size="xs"
-                onClick={() => change({ page: Math.max(page - 1, 0) })}
-                disabled={page <= 0}
-              >
-                Prev
-              </Button>
-              <span>
-                Page {page + 1} / {pages}
-              </span>
-              <Button
-                type="button"
-                variant="ghost"
-                size="xs"
-                onClick={() => change({ page: Math.min(page + 1, pages - 1) })}
-                disabled={page >= pages - 1}
-              >
-                Next
-              </Button>
-            </>
-          )}
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            className="ml-auto"
-            onClick={() => setShowTools((on) => !on)}
-            title={showTools ? "Hide the grid controls" : "Show the grid controls"}
-            aria-label={showTools ? "Hide the grid controls" : "Show the grid controls"}
-            aria-pressed={showTools}
-          >
-            <SlidersHorizontal className="h-3.5 w-3.5" />
+    <div
+      className={cn("flex min-h-0 flex-1 flex-col", className)}
+      onKeyDown={(event) => event.stopPropagation()}
+      onKeyUp={(event) => event.stopPropagation()}
+    >
+      {show3D && (
+        <div className="flex shrink-0 items-center gap-2 border-b border-border px-2 py-1">
+          <Button type="button" variant="outline" size="xs" onClick={() => setShow3D(false)}>
+            Pads
           </Button>
-          {trailing}
+          <span className="text-xs font-medium">3D</span>
+          <span className="ml-auto">{trailing}</span>
         </div>
-      ) : null}
-      <NdmspcViewport
-        layout={shownLayout}
-        vertical={vertical}
-        onAction={viewport.onAction}
-        // Folded away on a narrow screen until the toggle asks for it - and then the leading is shown in
-        // the row above instead, so the pane's name and its focus button never go with it.
-        {...(vertical && !showTools ? {} : { onLayoutChange: change, leading, trailing })}
-        onActiveTabChange={(padId, tabId) => viewport.source.setActiveTab(padId, tabId)}
-        onCloseTab={(padId, tabId) => viewport.source.closeTab(padId, tabId)}
-        onClear={(padId) => viewport.source.clear(padId)}
-        onToggleAddTabs={(padId, addTabs) => viewport.source.setPadAddTabs(padId, addTabs)}
-        onClearAll={() => {
-          viewport.source.clear();
-          // The room forgets them too, so a view that joins afterwards starts empty rather than being
-          // handed back what this one cleared.
-          onClearAll?.();
-        }}
-        actions={hasDefaults ? defaults : undefined}
-        // With every pad gone there is no toolbar to hold the button, so the empty state carries it.
-        empty={
-          hasDefaults ? (
-            <div className="flex flex-col items-center gap-2">
-              {empty ?? "Nothing to show yet."}
-              {defaults}
+      )}
+      <div ref={setSceneTarget} className="relative min-h-0 flex-1">
+        <div
+          className={cn("absolute inset-0 flex min-h-0 flex-col", show3D && "invisible")}
+          inert={show3D}
+        >
+          {vertical ? (
+            <div className="flex shrink-0 items-center gap-3 border-b border-border px-2 py-1 text-[10px] text-muted-foreground uppercase">
+              {showTools ? null : (
+                <>
+                  {heading}
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="xs"
+                    onClick={() => change({ page: Math.max(page - 1, 0) })}
+                    disabled={page <= 0}
+                  >
+                    Prev
+                  </Button>
+                  <span>
+                    Page {page + 1} / {pages}
+                  </span>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="xs"
+                    onClick={() => change({ page: Math.min(page + 1, pages - 1) })}
+                    disabled={page >= pages - 1}
+                  >
+                    Next
+                  </Button>
+                </>
+              )}
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                className="ml-auto"
+                onClick={() => setShowTools((on) => !on)}
+                title={showTools ? "Hide the grid controls" : "Show the grid controls"}
+                aria-label={showTools ? "Hide the grid controls" : "Show the grid controls"}
+                aria-pressed={showTools}
+              >
+                <SlidersHorizontal className="h-3.5 w-3.5" />
+              </Button>
+              {trailing}
             </div>
-          ) : (
-            empty
-          )
-        }
-      />
+          ) : null}
+          <NdmspcViewport
+            layout={shownLayout}
+            vertical={vertical}
+            onAction={viewport.onAction}
+            // Folded away on a narrow screen until the toggle asks for it - and then the leading is shown in
+            // the row above instead, so the pane's name and its focus button never go with it.
+            {...(vertical && !showTools
+              ? {}
+              : { onLayoutChange: change, leading: heading, trailing })}
+            onActiveTabChange={(padId, tabId) => viewport.source.setActiveTab(padId, tabId)}
+            onCloseTab={(padId, tabId) => viewport.source.closeTab(padId, tabId)}
+            onClear={(padId) => viewport.source.clear(padId)}
+            onToggleAddTabs={(padId, addTabs) => viewport.source.setPadAddTabs(padId, addTabs)}
+            onClearAll={() => {
+              viewport.source.clear();
+              // The room forgets them too, so a view that joins afterwards starts empty rather than being
+              // handed back what this one cleared.
+              onClearAll?.();
+            }}
+            actions={hasDefaults ? defaults : undefined}
+            // With every pad gone there is no toolbar to hold the button, so the empty state carries it.
+            empty={
+              hasDefaults ? (
+                <div className="flex flex-col items-center gap-2">
+                  {empty ?? "Nothing to show yet."}
+                  {defaults}
+                </div>
+              ) : (
+                empty
+              )
+            }
+          />
 
-      {showActions && actions.length > 0 ? (
-        <div className="max-h-24 shrink-0 overflow-auto border-t border-border px-3 py-1.5 font-mono text-[10px] text-muted-foreground">
-          {actions.map((line, index) => (
-            // An append-only log, so the index is the line's identity.
-            <div key={index} className="truncate">
-              {line}
+          {showActions && actions.length > 0 ? (
+            <div className="max-h-24 shrink-0 overflow-auto border-t border-border px-3 py-1.5 font-mono text-[10px] text-muted-foreground">
+              {actions.map((line, index) => (
+                // An append-only log, so the index is the line's identity.
+                <div key={index} className="truncate">
+                  {line}
+                </div>
+              ))}
             </div>
-          ))}
+          ) : null}
+
+          {target === undefined ? (
+            <p className="shrink-0 border-t border-border px-3 py-1 text-[10px] text-muted-foreground">
+              Nothing here carries an action out: give the view a session or an `onAction`.
+            </p>
+          ) : null}
         </div>
-      ) : null}
-
-      {target === undefined ? (
-        <p className="shrink-0 border-t border-border px-3 py-1 text-[10px] text-muted-foreground">
-          Nothing here carries an action out: give the view a session or an `onAction`.
-        </p>
-      ) : null}
+      </div>
     </div>
   );
 }

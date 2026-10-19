@@ -11,9 +11,9 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from ".
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "../ui/dropdown-menu";
 import { attachClickHandler, attachDblClickHandler, attachHoverHandler } from "./userHandlers";
 
-import { histogramSubjectGet } from '@ndmspc/ndmvr';
+// import { histogramSubjectGet } from '@ndmspc/ndmvr';
 import { useCanvasStore } from '@/app_old/store/useCanvasStore';
-import {VRButton} from "@/app_old/components/visualization/VRButton.tsx";
+// import {VRButton} from "@/app_old/components/visualization/VRButton.tsx";
 import { xrStore } from "@/app_old/components/visualization/Scene";
 // import { histogramSubjectGet, configSubjectGet } from '@ndmspc/ndmvr';
 
@@ -633,7 +633,7 @@ function ViewportPad({ padId, entry, forceRemount, workspaceId }: ViewportPadPro
 
             {tab3DMode[activeTabIndex] ? (
               <>
-                <VRButton className="h-7 rounded-md px-2.5 text-[10px]" />
+                {/* <VRButton className="h-7 rounded-md px-2.5 text-[10px]" /> */}
 
                 <Button
                   variant="ghost"
@@ -1121,11 +1121,11 @@ export function Viewport({
 
         if (parsed?.nested) {
           console.log('[Viewport] Sending nexted to ndmvr histogramSubjectGet(): ', parsed?.nested);
-          histogramSubjectGet().next({
-            id: 'pad1',
-            obj: parsed?.nested,
-            opts: { render: "ndmvr" },
-          });
+          // histogramSubjectGet().next({
+          //   id: 'pad1',
+          //   obj: parsed?.nested,
+          //   opts: { render: "ndmvr" },
+          // });
           // config subject : https://ndmspc.gitlab.io/ndmvr-core/docs/components/communication/config-subject/
           // configSubjectGet().next({
           //   config: {
