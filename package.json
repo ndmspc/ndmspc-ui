@@ -42,7 +42,7 @@
   "dependencies": {
     "@base-ui/react": "^1.8.0",
     "@hookform/resolvers": "^5.4.0",
-    "@ndmspc/ndmvr": "v1.2.0-rc.11",
+    "@ndmspc/ndmvr": "1.4.0-rc.1",
     "@react-three/drei": "^10.7.7",
     "@react-three/fiber": "^9.6.1",
     "@react-three/uikit": "^1.0.73",
@@ -70,7 +70,7 @@
     "react-resizable-panels": "^4.11.2",
     "tailwind-merge": "^3.6.0",
     "tailwindcss": "^4.3.0",
-    "three": ">=0.184 <0.190",
+    "three": "^0.184.0",
     "zod": "^4.4.3",
     "zustand": "^5.0.14"
   },

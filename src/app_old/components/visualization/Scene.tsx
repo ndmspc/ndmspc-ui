@@ -13,11 +13,11 @@ import { SpatialProgressDialog } from "../workspace/SpatialProgressDialog";
 import { useCanvasStore } from "../../store/useCanvasStore";
 import * as THREE from "three";
 import {
-  Menu,
-  BinInfo,
+  // Menu,
+  // BinInfo,
   configSubjectGet,
-  NdmvrContent,
-  DrawOptions,
+  // NdmvrContent,
+  // DrawOptions,
 } from "@ndmspc/ndmvr";
 import VRController from "./VRController";
 
@@ -408,6 +408,7 @@ function SceneContent({
 
           <group ref={worldRef}>
 
+            {/* Legacy NDMVR composition is disabled after upgrading to 1.4.
             <NdmvrContent>
               <Menu
                 defaultOpen={false}
@@ -419,6 +420,7 @@ function SceneContent({
                 <DrawOptions />
               </Menu>
             </NdmvrContent>
+            */}
 
             {isExpanded && ENABLE_SPATIAL_UI && isVRSession && (
               <group
