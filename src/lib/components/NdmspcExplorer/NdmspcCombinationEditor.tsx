@@ -55,7 +55,7 @@ import {
 import type { NdmspcMcpTool } from "../../mcp";
 import type { NdmspcRoomSession } from "../../room/NdmspcRoomSession";
 import type { NdmspcCombinationNode, NdmspcWorkspace } from "../../room/types";
-import { defaultArguments, messageOf, splitToolName } from "../../tools";
+import { controlToolName, defaultArguments, messageOf, splitToolName } from "../../tools";
 import { cn } from "../../utils";
 import Disclosure from "../common/Disclosure";
 import JsonTree from "../common/JsonTree";
@@ -205,13 +205,34 @@ export default function NdmspcCombinationEditor({
   };
 
   /**
-   * Looking at a step, or picking one. A **root** pick is picking the session — the root step is the
-   * session — so the room is switched to it rather than the branch merely recorded; anything below is a
-   * configuration at that level, which the store holds for this session.
+   * Move the room to another session. The room's own view hands in `onSessionChange` so every view
+   * follows one connection; a standalone Explorer (the browser service, say) has no such owner, so the
+   * pane asks the room itself — the same call the tree's session rows make.
+   */
+  const switchSession = (id: string) => {
+    const live = session.getState();
+    if (id === "" || id === live.activeSession) return;
+    if (onSessionChange !== undefined) {
+      onSessionChange(id);
+      return;
+    }
+    void session
+      .invoke(controlToolName(live.tools, "session"), { method: "PATCH", session: id })
+      .catch(() => {});
+  };
+
+  /**
+   * Looking at a step, or picking one. A branch is rooted at its session, so picking under **another**
+   * session's root switches the room to that session — the root step is the session — rather than merely
+   * recording the branch; the pick is still stored, so the pane opens on it once the room's broadcast
+   * lands. Anything below the root of the session the room is already on is a configuration at that
+   * level, which the store holds for this session.
    */
   const select = (next: string[]) => {
-    if (next.length === 1 && next[0] !== scope.session && onSessionChange !== undefined) {
-      onSessionChange(next[0] ?? "");
+    const root = next[0];
+    if (root !== undefined && root !== session.getState().activeSession) {
+      if (next.length > 1) pick(scope, next);
+      switchSession(root);
       return;
     }
     pick(scope, next);
