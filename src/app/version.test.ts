@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { runningEntry, entryMovedOn, servedEntry, watchForUpdate } from "./version";
+import { runningEntry, entryMovedOn, servedEntry, uiVersionLabel, watchForUpdate } from "./version";
 
 /** An index page naming one entry bundle. */
 const PAGE = `<!doctype html><script type="module" crossorigin src="/assets/index-Cq8nUkBA.js"></script>`;
@@ -39,6 +39,25 @@ describe("the running and served entry bundles", () => {
         throw new Error("offline");
       }) as unknown as typeof fetch),
     ).toBe("");
+  });
+});
+
+describe("the user menu's build label", () => {
+  it("names the release version a stamped build carries", () => {
+    expect(uiVersionLabel("1.2.3", "/assets/index-Cq8nUkBA.js")).toBe("v1.2.3");
+    expect(uiVersionLabel("v1.2.3", "/assets/index-Cq8nUkBA.js")).toBe("v1.2.3");
+  });
+
+  it("names a git describe or a bare commit hash", () => {
+    expect(uiVersionLabel("v0.0.1-rc.1-82-g4b46b9e", "/assets/index-Cq8nUkBA.js")).toBe(
+      "v0.0.1-rc.1-82-g4b46b9e",
+    );
+    expect(uiVersionLabel("4b46b9e", "/assets/index-Cq8nUkBA.js")).toBe("v4b46b9e");
+  });
+
+  it("names the running entry for a dev build", () => {
+    expect(uiVersionLabel("0.0.0", "/assets/index-Cq8nUkBA.js")).toBe("dev · index-Cq8nUkBA.js");
+    expect(uiVersionLabel("", "")).toBe("dev");
   });
 });
 

@@ -99,6 +99,19 @@ describe("connect, then a socket the platform closes", () => {
     client.dispose();
   });
 
+  it("clears the message log without dropping the connection", () => {
+    const client = new NdmspcWsClient({ wsUrl: "ws://room", getToken: () => "" });
+    client.connect();
+    latest().accept();
+    latest().deliver({ event: "welcome" });
+    expect(client.getState().messages.length).toBeGreaterThan(0);
+
+    client.clearMessages();
+    expect(client.getState().messages).toEqual([]);
+    expect(client.getState().phase).toBe("ready");
+    client.dispose();
+  });
+
   it("is not reconnecting after a deliberate disconnect", () => {
     const client = new NdmspcWsClient({ wsUrl: "ws://room", getToken: () => "" });
     client.connect();
@@ -141,6 +154,22 @@ describe("waiting for a room that is opening", () => {
     expect(getActivityState().operations).toHaveLength(before);
     expect(session.getState().phase).toBe("idle");
     expect(session.getState().reconnecting).toBe(false);
+    session.dispose();
+  });
+
+  it("ends the wait when the view disconnects", () => {
+    const before = getActivityState().operations.length;
+    const session = new NdmspcRoomSession({ apiUrl: "http://room/api" });
+    session.start();
+
+    expect(getActivityState().active?.label).toBe("Room · opening");
+    expect(getActivityState().operations).toHaveLength(before + 1);
+
+    // Disconnecting from the view is the other way out of the wait, and it has to take the dialog
+    // with it - not leave "Room · opening" on screen over a connection that is already down.
+    session.disconnect();
+    expect(getActivityState().operations).toHaveLength(before);
+    expect(session.getState().phase).toBe("idle");
     session.dispose();
   });
 });

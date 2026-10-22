@@ -11,8 +11,17 @@ import {
   NdmspcTour,
 } from "@/lib";
 import { env } from "@/lib/utils/runtimeEnv";
+import { runningEntry, uiVersionLabel } from "./version";
 import NdmspcNgntAppOld from "@/app_old/components/pages/NdmspcNgntAppOld";
-import { BrowserView, PadView, RoomView, RoomsView, SchemaView, ToolsView } from "./ServiceViews";
+import {
+  BrowserView,
+  PadView,
+  RoomView,
+  RoomsView,
+  SchemaView,
+  StatsView,
+  ToolsView,
+} from "./ServiceViews";
 import { AUTH_SERVICE, SERVICES } from "./services";
 import type { NdmspcService, NdmspcServiceKey } from "./services";
 import { boolFromEnv, toolsViewFromEnv } from "./serviceList";
@@ -78,6 +87,15 @@ const ACTIVITY_DELAY_MS = (() => {
 
 export default function NdmspcAppSwitch({ hideNavigation = false }: { hideNavigation?: boolean }) {
   const [variant, setVariant] = useState(readStoredVariant);
+  // The build the page is actually running: its stamped release version, or the entry bundle for a
+  // local page build. The dev server's first module script is Vite's client (a `/@vite/` or `/src/`
+  // path), so it says `dev` rather than naming a bundle that is not the app. The library only
+  // renders what the app passes.
+  const entry = runningEntry();
+  const uiVersion = uiVersionLabel(
+    import.meta.env.VITE_APP_VERSION ?? "",
+    entry.includes("/@vite/") || entry.includes("/src/") ? "" : entry,
+  );
 
   useEffect(() => {
     try {
@@ -109,6 +127,7 @@ export default function NdmspcAppSwitch({ hideNavigation = false }: { hideNaviga
           authService={AUTH_SERVICE}
           showHelp={TOUR_ENABLED}
           title={env("VITE_NDMSPC_BRAND")}
+          uiVersion={uiVersion}
         />
         <div className="relative min-h-0 flex-1">
           {/* A room link in the page URL is honored here, once for the whole app: a pending
@@ -221,6 +240,7 @@ function ServicePane({ service }: { service: NdmspcService }) {
   if (service.key === "pad") return <PadView />;
   if (service.key === "schema") return <SchemaView />;
   if (service.key === "browser") return <BrowserView />;
+  if (service.key === "stats") return <StatsView />;
   return null;
 }
 

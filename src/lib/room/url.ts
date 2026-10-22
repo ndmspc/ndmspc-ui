@@ -15,7 +15,15 @@ export interface NdmspcRoomUrlOptions {
   room?: string;
   /** Room access token (`?token=<hex>`), for a room that enforces one. */
   token?: string;
+  /** The client name the room records for this connection. Defaults to `ndmspc-ui`. */
+  client?: string;
+  /** That client's version. Defaults to the build's `VITE_APP_VERSION`. */
+  clientVersion?: string;
 }
+
+/** The client this UI connects as, and this build's version. */
+const CLIENT_NAME = "ndmspc-ui";
+const CLIENT_VERSION = (import.meta.env.VITE_APP_VERSION as string | undefined) ?? "0.0.0";
 
 /** Normalises an `/api` URL to a bare base: trimmed, without trailing slashes. */
 export function roomApiBase(url: string): string {
@@ -64,6 +72,10 @@ export function roomWsUrl(apiUrl: string, options: NdmspcRoomUrlOptions = {}): s
   parsed.pathname = `${basePath}/ws/root.websocket`;
   if (options.room) parsed.searchParams.set("room", options.room);
   if (options.token) parsed.searchParams.set(ROOM_ACCESS_PARAM, options.token);
+  // What this connection is: the room reports it with the user's session, so the router's usage
+  // statistics can say which UI build was in use.
+  parsed.searchParams.set("client", options.client ?? CLIENT_NAME);
+  parsed.searchParams.set("clientVersion", options.clientVersion ?? CLIENT_VERSION);
 
   return absolute ? parsed.toString() : `${parsed.pathname}${parsed.search}`;
 }
@@ -89,6 +101,23 @@ export function roomMcpUrl(apiUrl: string): string {
     parsed.pathname = `${parsed.pathname.replace(/\/$/, "")}/mcp`;
   }
   return absolute ? parsed.toString() : `${parsed.pathname}${parsed.search}`;
+}
+
+/**
+ * One of a room's own `/api` endpoints, keeping the room id and access token its URL carries.
+ *
+ * `/api` becomes `/api/<path>`; a query given in `path` (`ndmspc/logs?limit=500`) is merged into the
+ * room's own query rather than replacing it, so the token reaches the room's access gate.
+ */
+export function roomApiPath(apiUrl: string, path: string): string {
+  const parsed = parseApiUrl(apiUrl);
+  if (parsed === null) return "";
+  const [name, search] = path.split("?", 2);
+  parsed.pathname = `${parsed.pathname.replace(/\/$/, "")}/${name.replace(/^\//, "")}`;
+  if (search !== undefined) {
+    for (const [key, value] of new URLSearchParams(search)) parsed.searchParams.set(key, value);
+  }
+  return parsed.toString();
 }
 
 /** The room id a room's `/api` URL names (`?room=`); "" for one that names none. */

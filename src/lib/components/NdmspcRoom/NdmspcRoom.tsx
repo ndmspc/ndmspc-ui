@@ -33,6 +33,7 @@ import {
   PenLine,
   Plug,
   RefreshCw,
+  ScrollText,
   Server,
   Copy,
   Database,
@@ -41,7 +42,7 @@ import {
   Unplug,
   Upload,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import { endAllActivity } from "../../activity";
 import { clearRoomBusy } from "../../room/busy";
@@ -60,7 +61,7 @@ import { controlToolName, groupTools, messageOf } from "../../tools";
 import { clearTourContext, countDraw, openHelp, setTourContext, startToolTour } from "../../tour";
 import { useNdmspcRoom } from "../../react/useNdmspcRoom";
 import { useOptionalNdmspcAuth } from "../../react/useOptionalNdmspcAuth";
-import { roomIdOf, roomRouterBaseOf } from "../../room";
+import { roomApiPath, roomIdOf, roomRouterBaseOf } from "../../room";
 import type { NdmspcMessageHandler, NdmspcRoomFile, NdmspcWsPhase } from "../../room";
 import type { NdmspcRoomAccess, NdmspcRoomAccessLevel } from "../../rooms/types";
 import { roomUrlWithToken } from "../../rooms/url";
@@ -83,7 +84,7 @@ import {
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
 import RoomInfoPanel from "./RoomInfoPanel";
 import RoomMenu from "./RoomMenu";
-import RoomMessageLog from "./RoomMessageLog";
+import RoomMessageLog, { type NdmspcServerLogSlice } from "./RoomMessageLog";
 import RoomSettingsDialog from "./RoomSettingsDialog";
 import RoomStatusPanel from "./RoomStatusPanel";
 
@@ -153,6 +154,10 @@ export interface NdmspcRoomProps {
    * five minutes: a reshape over a real tree is measured in minutes, not seconds.
    */
   timeoutMs?: number;
+  /** How many server log lines the Logs dialog shows. Defaults to 100. */
+  logLines?: number;
+  /** How many websocket messages the Logs dialog keeps. Defaults to 100. */
+  maxMessages?: number;
   className?: string;
 }
 
@@ -305,6 +310,8 @@ export default function NdmspcRoom({
   image,
   title = "Room",
   timeoutMs,
+  logLines = 100,
+  maxMessages = 100,
   className,
 }: NdmspcRoomProps) {
   const auth = useOptionalNdmspcAuth();
@@ -409,6 +416,7 @@ export default function NdmspcRoom({
     bearerToken,
     getAuthHeaders: authHeaders,
     handlers: sessionHandlers,
+    maxLogEntries: maxMessages,
   });
 
   // Read-only if the link says so, or if the server's role for this caller is a guest. A guest entering
@@ -627,6 +635,58 @@ export default function NdmspcRoom({
     setWantConnected(false);
     room$.disconnect();
   };
+
+  /**
+   * The room's recent server log lines, read from its own `/api` (not the websocket: polling must not
+   * register an activity). The room keeps the last lines in memory, so this works without a log file.
+   */
+  const loadServerLogs = useCallback(
+    async (after: number): Promise<NdmspcServerLogSlice> => {
+      const url = roomApiPath(activeUrl, `ndmspc/logs?limit=${logLines}&after=${after}`);
+      if (url === "") throw new Error("This room has no API endpoint to read logs from.");
+      const response = await fetch(url, {
+        headers: authHeaders?.() ?? {},
+        credentials: "same-origin",
+      });
+      const body = (await response.json()) as {
+        result?: string;
+        error?: string;
+        payload?: { lines?: unknown; last?: unknown; reset?: unknown };
+      };
+      if (!response.ok || body.result === "failure") {
+        throw new Error(body.error ?? `HTTP ${response.status}`);
+      }
+      const lines = body.payload?.lines;
+      return {
+        lines: Array.isArray(lines)
+          ? lines.filter((line): line is string => typeof line === "string")
+          : [],
+        last: typeof body.payload?.last === "number" ? body.payload.last : after,
+        reset: body.payload?.reset === true,
+      };
+    },
+    [activeUrl, authHeaders, logLines],
+  );
+
+  /** Forgets the room's in-memory log lines, returning the cursor to continue from. */
+  const clearServerLogs = useCallback(async (): Promise<number> => {
+    const url = roomApiPath(activeUrl, "ndmspc/logs");
+    if (url === "") throw new Error("This room has no API endpoint to clear logs on.");
+    const response = await fetch(url, {
+      method: "DELETE",
+      headers: authHeaders?.() ?? {},
+      credentials: "same-origin",
+    });
+    const body = (await response.json()) as {
+      result?: string;
+      error?: string;
+      payload?: { last?: unknown };
+    };
+    if (!response.ok || body.result === "failure") {
+      throw new Error(body.error ?? `HTTP ${response.status}`);
+    }
+    return typeof body.payload?.last === "number" ? body.payload.last : 0;
+  }, [activeUrl, authHeaders]);
 
   /**
    * Moves the session to the other level: the room is opened with that level's
@@ -1127,8 +1187,9 @@ export default function NdmspcRoom({
               )}
             </div>
           ) : null}
-          {/* Storage stays in the row — it is what the room holds, used while working. Connecting,
-              the message log and the access level are the menu's, at the row's end. */}
+          {/* Storage stays in the row — it is what the room holds, used while working. Connecting
+              and the access level are the menu's, at the row's end; Logs also has its own button
+              here, beside what the room is doing. */}
           <Button
             type="button"
             variant="outline"
@@ -1144,6 +1205,17 @@ export default function NdmspcRoom({
           >
             <Database className="h-3.5 w-3.5" />
             Storage
+          </Button>
+          <Button
+            type="button"
+            variant={panel === "logs" ? "default" : "outline"}
+            size="sm"
+            aria-pressed={panel === "logs"}
+            onClick={() => setPanel((open) => (open === "logs" ? "none" : "logs"))}
+            title={panel === "logs" ? "Hide the room logs" : "Show the room logs"}
+          >
+            <ScrollText className="h-3.5 w-3.5" />
+            Logs
           </Button>
           {/* Ask everyone to reload — the owner's own button, for when a viewer is stuck on an older page:
               the room broadcasts what it is told, so every client (this one included) reloads onto whatever
@@ -1906,7 +1978,14 @@ export default function NdmspcRoom({
           </>
         ) : null}
         {panel === "logs" ? (
-          <RoomMessageLog messages={messages} onClose={() => setPanel("none")} />
+          <RoomMessageLog
+            messages={messages}
+            onClose={() => setPanel("none")}
+            loadServerLogs={loadServerLogs}
+            onClearMessages={room$.clearMessages}
+            onClearServerLogs={clearServerLogs}
+            maxLines={logLines}
+          />
         ) : null}
       </div>
     </TooltipProvider>

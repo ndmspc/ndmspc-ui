@@ -21,7 +21,8 @@ import type {
 /** MCP protocol version advertised in the `initialize` handshake. */
 const PROTOCOL_VERSION = "2025-06-18";
 const CLIENT_NAME = "ndmspc-ui";
-const CLIENT_VERSION = "1.0.0";
+/** This build's version; the release pipeline stamps `VITE_APP_VERSION`. */
+const CLIENT_VERSION = (import.meta.env.VITE_APP_VERSION as string | undefined) ?? "0.0.0";
 /**
  * How long an MCP request may take. Five minutes: `tools/call` runs the action itself, and a reshape
  * over a real tree is not a request that answers quickly.

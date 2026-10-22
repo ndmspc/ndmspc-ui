@@ -109,6 +109,8 @@ export interface NdmspcRoomSessionOptions {
   getAuthHeaders?: () => Record<string, string>;
   /** Extra websocket message handlers, tried before the built-in ones. */
   handlers?: NdmspcMessageHandler[];
+  /** How many websocket messages the log keeps (shown in the room's Logs dialog). Defaults to 100. */
+  maxLogEntries?: number;
   /** Whether to connect on `start()`. Defaults to `true`. */
   autoConnect?: boolean;
   /** `fetch` implementation for the MCP client; defaults to the global one. */
@@ -187,6 +189,7 @@ export class NdmspcRoomSession {
         options.wsUrl || roomWsUrl(options.apiUrl, { room: options.room, token: options.token }),
       getToken: options.getToken,
       handlers: options.handlers,
+      ...(options.maxLogEntries === undefined ? {} : { maxLogEntries: options.maxLogEntries }),
     });
     this.mcp = new NdmspcMcpClient({
       baseUrl: options.apiUrl,
@@ -255,6 +258,9 @@ export class NdmspcRoomSession {
   /** Close the dialog a tool opened (its submit and its cancel both do). */
   clearDialog = (): void => this.ws.clearDialog();
 
+  /** Forget the websocket message log collected so far (the connection stays up). */
+  clearMessages = (): void => this.ws.clearMessages();
+
   /**
    * Stop waiting on every in-flight request (see {@link NdmspcWsClient.cancelAll}).
    *
@@ -306,7 +312,15 @@ export class NdmspcRoomSession {
 
   connect = (): void => this.ws.connect();
 
-  disconnect = (): void => this.ws.disconnect();
+  disconnect = (): void => {
+    // End the wait here as well as on the websocket's own state change: a disconnect while the room
+    // is still opening must take the "Room · opening" overlay with it, whether or not this session is
+    // still subscribed at that moment.
+    this.connectionActivity?.end();
+    this.connectionActivity = null;
+    clearRoomBusy();
+    this.ws.disconnect();
+  };
 
   /** Re-runs the authentication handshake (token refresh / late sign-in). */
   reauthenticate = (token?: string): void => this.ws.reauthenticate(token);
@@ -735,7 +749,7 @@ export class NdmspcRoomSession {
    * the room it was told to stop waiting for.
    */
   private cancelConnection(): void {
-    this.ws.disconnect();
+    this.disconnect();
   }
 
   /**

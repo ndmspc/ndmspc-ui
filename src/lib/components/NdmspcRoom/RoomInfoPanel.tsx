@@ -45,9 +45,11 @@ export default function RoomInfoPanel({
   onClose,
 }: RoomInfoPanelProps) {
   const now = useNow();
-  const [server, setServer] = useState<{ name: string; version: string } | null>(null);
+  const [server, setServer] = useState<{ name: string; version: string; root: string } | null>(
+    null,
+  );
 
-  // Server name/version from the `/api` root bootstrap, while the panel is open.
+  // Server name/version and ROOT interpreter from the `/api` root bootstrap, while the panel is open.
   useEffect(() => {
     let cancelled = false;
     fetch(apiUrl, {
@@ -56,18 +58,25 @@ export default function RoomInfoPanel({
       signal: AbortSignal.timeout(4_000),
     })
       .then((response) => (response.ok ? response.json() : null))
-      .then((data: { state?: { server?: { name?: unknown; version?: unknown } } } | null) => {
-        if (cancelled) return;
-        const info = data?.state?.server;
-        setServer(
-          info
-            ? {
-                name: typeof info.name === "string" ? info.name : "",
-                version: typeof info.version === "string" ? info.version : "",
-              }
-            : null,
-        );
-      })
+      .then(
+        (
+          data: {
+            state?: { server?: { name?: unknown; version?: unknown; root?: unknown } };
+          } | null,
+        ) => {
+          if (cancelled) return;
+          const info = data?.state?.server;
+          setServer(
+            info
+              ? {
+                  name: typeof info.name === "string" ? info.name : "",
+                  version: typeof info.version === "string" ? info.version : "",
+                  root: typeof info.root === "string" ? info.root : "",
+                }
+              : null,
+          );
+        },
+      )
       .catch(() => {
         if (!cancelled) setServer(null);
       });
@@ -99,6 +108,9 @@ export default function RoomInfoPanel({
         ? `the room reports ${reportedVersion}`
         : `${runImage} — the room reports ${reportedVersion}`
       : runImage;
+  // The interpreter only exists once the room answered; an offline panel shows no ROOT row rather
+  // than an empty one, while Version keeps its image-tag fallback.
+  const rootVersion = server !== null ? server.root : "";
 
   return (
     <div className="absolute right-3 top-12 z-40 max-h-[calc(100%-4rem)] w-[28rem] max-w-[calc(100vw-1.5rem)] overflow-auto rounded-lg border-2 border-border bg-card p-4 shadow-2xl">
@@ -128,6 +140,17 @@ export default function RoomInfoPanel({
             )}
           </p>
         </Section>
+
+        {rootVersion !== "" ? (
+          <Section label="ROOT">
+            <p
+              className="font-mono text-[11px] leading-relaxed text-foreground"
+              title="ROOT interpreter this room runs"
+            >
+              {rootVersion}
+            </p>
+          </Section>
+        ) : null}
 
         <Section label="Status">
           <div className="flex items-center justify-between gap-3">

@@ -199,6 +199,11 @@ export class NdmspcWsClient {
     socket.onclose = () => this.onClose();
   };
 
+  /** Forgets the message log collected so far; the connection and its data are untouched. */
+  clearMessages = (): void => {
+    if (this.snapshot.messages.length > 0) this.setState({ messages: [] });
+  };
+
   /** Closes the socket and drops every in-flight request. */
   disconnect = (): void => {
     this.wanted = false;

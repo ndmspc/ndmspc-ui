@@ -33,6 +33,8 @@ export interface UseNdmspcRoomOptions {
   getAuthHeaders?: () => Record<string, string>;
   /** Extra websocket message handlers, tried before the built-in ones. */
   handlers?: NdmspcMessageHandler[];
+  /** How many websocket messages the log keeps (shown in the room's Logs dialog). Defaults to 100. */
+  maxLogEntries?: number;
   /** Whether to connect as soon as the URL is set. Defaults to `true`. */
   autoConnect?: boolean;
   /** `fetch` implementation for the MCP client; defaults to the global one. */
@@ -68,6 +70,8 @@ export interface NdmspcRoomApi extends NdmspcRoomSnapshot {
   invoke: (name: string, args?: Record<string, unknown>) => Promise<unknown>;
   /** Sends a raw websocket frame (for advanced use). */
   send: (frame: Record<string, unknown>) => boolean;
+  /** Forgets the websocket message log collected so far. */
+  clearMessages: () => void;
   /**
    * Uploads a file into the room (ephemeral); resolves with the name, path and size it stored.
    * `signal` aborts the transfer; `onProgress` reports the bytes moved and the total.
@@ -94,7 +98,8 @@ export interface NdmspcRoomApi extends NdmspcRoomSnapshot {
 
 /** Subscribes React to one NDMSPC room connection. */
 export function useNdmspcRoom(options: UseNdmspcRoomOptions): NdmspcRoomApi {
-  const { apiUrl, wsUrl, room, token, autoConnect, fetchImpl, readOnly, timeoutMs } = options;
+  const { apiUrl, wsUrl, room, token, autoConnect, fetchImpl, readOnly, timeoutMs, maxLogEntries } =
+    options;
 
   const session = useMemo(() => {
     const sessionOptions: NdmspcRoomSessionOptions = { apiUrl, autoConnect };
@@ -104,8 +109,9 @@ export function useNdmspcRoom(options: UseNdmspcRoomOptions): NdmspcRoomApi {
     if (fetchImpl !== undefined) sessionOptions.fetchImpl = fetchImpl;
     if (readOnly !== undefined) sessionOptions.readOnly = readOnly;
     if (timeoutMs !== undefined) sessionOptions.timeoutMs = timeoutMs;
+    if (maxLogEntries !== undefined) sessionOptions.maxLogEntries = maxLogEntries;
     return new NdmspcRoomSession(sessionOptions);
-  }, [apiUrl, wsUrl, room, token, autoConnect, fetchImpl, readOnly, timeoutMs]);
+  }, [apiUrl, wsUrl, room, token, autoConnect, fetchImpl, readOnly, timeoutMs, maxLogEntries]);
 
   // The providers are pushed in (the session reads them at call time), so a
   // re-render never rebuilds the session or tears the connection down. Declared
@@ -141,6 +147,7 @@ export function useNdmspcRoom(options: UseNdmspcRoomOptions): NdmspcRoomApi {
     refreshTools: session.refreshTools,
     invoke: session.invoke,
     send: session.send,
+    clearMessages: session.clearMessages,
     upload: session.upload,
     files: session.files,
     deleteFile: session.deleteFile,

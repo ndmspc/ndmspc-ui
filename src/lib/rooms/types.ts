@@ -588,7 +588,7 @@ export interface NdmspcRoomViewer {
 
 /** Options for {@link NdmspcRoomService}. */
 export interface NdmspcRoomServiceOptions extends NdmspcRoomClientOptions {
-  /** Seconds between automatic room-list refreshes (`0` = manual only). Defaults to `5`. */
+  /** Seconds between automatic room-list refreshes (`0` = manual only). Defaults to `2`. */
   refreshSeconds?: number;
   /** Called when a request is rejected for authentication, to refresh the token. */
   onAuthError?: () => void;
@@ -662,4 +662,101 @@ export interface NdmspcRoomStateSnapshot {
   detail: NdmspcRoomStatus | null;
   /** Local wall-clock time (HH:MM:SS) of the last refresh. */
   lastUpdated: string;
+}
+
+/** The windows the usage statistics answer for. `all` is everything still on disk. */
+export type NdmspcStatsRange = "24h" | "7d" | "30d" | "all";
+
+/** The window a statistics answer covers. */
+export interface NdmspcStatsWindow {
+  name: string;
+  from: number;
+  to: number;
+  /** Seconds per series bucket (3600 for a day, 86400 otherwise). */
+  bucket: number;
+}
+
+/** One bucket of the users/sessions/rooms series. */
+export interface NdmspcStatsPoint {
+  ts: number;
+  users: number;
+  sessions: number;
+  /** Rooms opened in this bucket. */
+  rooms: number;
+  /** Rooms with at least one connected user at the end of the bucket. */
+  activeRooms: number;
+  /** Open rooms with nobody connected at the end of the bucket. */
+  idleRooms: number;
+}
+
+/** Aggregate usage for a window (`ndmspc/stats/summary`). */
+export interface NdmspcStatsSummary {
+  /** False when the deployment does not record usage (no writable stats directory). */
+  enabled: boolean;
+  range?: NdmspcStatsWindow;
+  users: {
+    /** Distinct users seen in the requested window. */
+    distinct: number;
+    /** Distinct users in the last day, week and month, whatever window was requested. */
+    last24h: number;
+    last7d: number;
+    last30d: number;
+    /** Distinct users seen in a room (rather than only in the rooms view). */
+    inRooms: number;
+    /** Room sessions that ended or were still open in the window. */
+    sessions: number;
+    totalSessionSeconds: number;
+    avgSessionSeconds: number;
+  };
+  rooms: {
+    opened: number;
+    closed: number;
+    expired: number;
+    failed: number;
+    upgraded: number;
+    /** Rooms still open at the end of the window. */
+    active: number;
+    /** Rooms the router is tracking right now. */
+    tracked: number;
+    intervals: number;
+    totalLifetimeSeconds: number;
+    totalIdleSeconds: number;
+    avgLifetimeSeconds: number;
+    avgIdleSeconds: number;
+    byProfile: Record<string, number>;
+    byImageTag: Record<string, number>;
+  };
+  ui: {
+    /** Distinct users that used the rooms UI. */
+    distinct: number;
+    sessions: number;
+    totalSessionSeconds: number;
+    totalIdleSeconds: number;
+    avgSessionSeconds: number;
+    avgIdleSeconds: number;
+  };
+  versions: {
+    client: Record<string, number>;
+    server: Record<string, number>;
+    imageTag: Record<string, number>;
+  };
+  /** Actions actually run, by count (e.g. `ndmspc/ngnt/open`). */
+  tools: Record<string, number>;
+  series: NdmspcStatsPoint[];
+  server?: { name?: string; version?: string; public?: boolean };
+}
+
+/** One user's usage in a window (`ndmspc/stats/users`, admins only). */
+export interface NdmspcStatsUser {
+  user: string;
+  firstSeen: number;
+  lastSeen: number;
+  roomSessions: number;
+  roomSeconds: number;
+  uiSessions: number;
+  uiSeconds: number;
+  uiIdleSeconds: number;
+  clientVersion: string;
+  rooms: string[];
+  clients: string[];
 }

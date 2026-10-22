@@ -3,6 +3,7 @@ import tailwindcss from "@tailwindcss/vite";
 import react, { reactCompilerPreset } from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 import babel from "@rolldown/plugin-babel";
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 
 // Demo/application build config.
@@ -11,11 +12,32 @@ import { readFileSync } from "node:fs";
 // `vite.config.ts` (default) builds the publishable library instead — this file
 // is used by `npm run dev`, `npm run build:app` and `npm run preview`.
 
-// Expose the UI package version to the client as import.meta.env.VITE_APP_VERSION.
+// Expose the UI build version to the client as import.meta.env.VITE_APP_VERSION. A release/image
+// build stamps it through the environment; a local build falls back to `git describe` (tag and
+// commit), then to the package version.
 const pkg = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf-8")) as {
   version?: string;
 };
-const appVersion = pkg.version ?? "0.0.0";
+
+function gitVersion(): string {
+  try {
+    return execFileSync("git", ["describe", "--tags", "--always"], {
+      cwd: import.meta.dirname,
+      encoding: "utf-8",
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+  } catch {
+    return "";
+  }
+}
+
+const appVersion =
+  process.env.VITE_APP_VERSION?.trim() ||
+  gitVersion() ||
+  process.env.CI_COMMIT_SHORT_SHA ||
+  process.env.GITHUB_SHA?.slice(0, 7) ||
+  pkg.version ||
+  "0.0.0";
 
 // https://vite.dev/config/
 export default defineConfig({

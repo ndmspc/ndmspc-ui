@@ -33,9 +33,9 @@ export interface RoomMenuProps {
   connectionActive: boolean;
   onConnect: () => void;
   onDisconnect: () => void;
-  /** Show or hide the room's websocket messages. */
+  /** Show or hide the room logs (messages and server output). */
   onLogs: () => void;
-  /** Whether the message log is showing. */
+  /** Whether the room logs are showing. */
   logsOpen?: boolean;
   /** Read the room's tool list again; omitted hides the item. */
   onRefreshTools?: () => void;
@@ -122,7 +122,7 @@ export default function RoomMenu({
         )}
         <MenuItem onClick={onLogs}>
           <ScrollText className={cn(ICON, logsOpen && "text-primary")} />
-          {logsOpen ? "Hide the messages" : "Messages"}
+          {logsOpen ? "Hide the logs" : "Logs"}
         </MenuItem>
         {onRefreshTools === undefined ? null : (
           <MenuItem onClick={onRefreshTools} disabled={toolsLoading}>

@@ -19,6 +19,7 @@ import {
   NdmspcPadSource,
   NdmspcPadView,
   NdmspcRoom,
+  NdmspcStats,
   NdmspcViewport,
   RoomMessageLog,
   roomMcpUrl,
@@ -66,8 +67,44 @@ export function RoomsView() {
       roomsAdmins={listFromEnv(env("VITE_NDMSPC_ROOM_ADMINS"))}
       roomsUser={env("VITE_NDMSPC_ANONYMOUS_USER")}
       roomToolsView={ROOM_TOOLS_VIEW}
+      logLines={numberFromEnv(env("VITE_NDMSPC_LOG_LINES"))}
+      logMessages={numberFromEnv(env("VITE_NDMSPC_LOG_MESSAGES"))}
+      statsBaseUrl={env("VITE_NDMSPC_ROOM_URL") ?? ""}
+      statsRefreshSeconds={numberFromEnv(env("VITE_NDMSPC_STATS_REFRESH_SECONDS"))}
       showUserInfo={false}
     />
+  );
+}
+
+/**
+ * The usage statistics view: the same pane the rooms view opens, on its own page.
+ *
+ * It is behind the same sign-in the other authenticated views use; the aggregate totals on the
+ * landing page (`NdmspcLogin`'s strip) are the anonymous form of the same numbers.
+ */
+export function StatsView() {
+  const content = <StatsPage />;
+  if (AUTH_SERVICE === undefined) return content;
+  return (
+    <NdmspcAuthProvider service={AUTH_SERVICE}>
+      <NdmspcLogin showUserInfo={false}>{content}</NdmspcLogin>
+    </NdmspcAuthProvider>
+  );
+}
+
+function StatsPage() {
+  const auth = useOptionalNdmspcAuth();
+  return (
+    <div className="h-full w-full overflow-auto p-4">
+      <div className="mx-auto max-w-6xl">
+        <NdmspcStats
+          variant="page"
+          baseUrl={env("VITE_NDMSPC_ROOM_URL")}
+          getAuthHeaders={auth?.getAuthHeaders}
+          refreshSeconds={numberFromEnv(env("VITE_NDMSPC_STATS_REFRESH_SECONDS"))}
+        />
+      </div>
+    </div>
   );
 }
 
@@ -82,6 +119,8 @@ export function RoomView() {
       apiUrl={ROOM_API_URL}
       autoConnect={false}
       toolsView={ROOM_TOOLS_VIEW}
+      logLines={numberFromEnv(env("VITE_NDMSPC_LOG_LINES"))}
+      maxMessages={numberFromEnv(env("VITE_NDMSPC_LOG_MESSAGES"))}
       title="Room"
     />
   );

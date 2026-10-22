@@ -95,6 +95,17 @@ export interface NdmspcAppProps {
    * `NdmspcRooms.currentUser`.
    */
   roomsUser?: string;
+  /** How many server log lines a room's Logs dialog shows. Defaults to 100. */
+  logLines?: number;
+  /** How many websocket messages a room's Logs dialog keeps. Defaults to 100. */
+  logMessages?: number;
+  /**
+   * Router base URL for the usage strip on the sign-in page. Given, the page shows the aggregate
+   * totals above the card (read anonymously); absent, it shows the card alone.
+   */
+  statsBaseUrl?: string;
+  /** Seconds between usage refreshes. Defaults to the statistics pane's own interval. */
+  statsRefreshSeconds?: number;
   /**
    * Whether this app roots on the room-management view. Defaults to `true`.
    * When `false` it roots on the single-room view instead, driven by
@@ -131,6 +142,10 @@ export default function NdmspcApp({
   roomsVersionRows,
   roomsAdmins,
   roomsUser,
+  logLines,
+  logMessages,
+  statsBaseUrl,
+  statsRefreshSeconds,
   roomsEnabled = true,
   roomApiUrl,
   roomToolsView,
@@ -163,6 +178,8 @@ export default function NdmspcApp({
         {...(entered.room.image === undefined ? {} : { image: entered.room.image })}
         showUrl={false}
         toolsView={roomToolsView}
+        {...(logLines === undefined ? {} : { logLines })}
+        {...(logMessages === undefined ? {} : { maxMessages: logMessages })}
         onExit={() => setEntered(null)}
       />
     ) : roomsEnabled ? (
@@ -176,14 +193,27 @@ export default function NdmspcApp({
         title="Rooms"
       />
     ) : (
-      <NdmspcRoom apiUrl={roomApiUrl} toolsView={roomToolsView} title="Room" />
+      <NdmspcRoom
+        apiUrl={roomApiUrl}
+        toolsView={roomToolsView}
+        title="Room"
+        {...(logLines === undefined ? {} : { logLines })}
+        {...(logMessages === undefined ? {} : { maxMessages: logMessages })}
+      />
     );
 
   if (!auth && !authService) return content;
 
   return (
     <NdmspcAuthProvider config={auth} service={authService}>
-      <NdmspcLogin showUserInfo={showUserInfo}>{content}</NdmspcLogin>
+      {/* An empty stats base means the page's own origin (the router serves the page). */}
+      <NdmspcLogin
+        showUserInfo={showUserInfo}
+        {...(statsBaseUrl === undefined ? {} : { statsBaseUrl })}
+        {...(statsRefreshSeconds === undefined ? {} : { statsRefreshSeconds })}
+      >
+        {content}
+      </NdmspcLogin>
     </NdmspcAuthProvider>
   );
 }

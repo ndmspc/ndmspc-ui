@@ -26,7 +26,7 @@ export {
   subscribeRoomBusy,
 } from "./busy";
 export type { NdmspcBusyAction } from "./busy";
-export { roomApiBase, roomIdOf, roomMcpUrl, roomRouterBaseOf, roomWsUrl } from "./url";
+export { roomApiBase, roomApiPath, roomIdOf, roomMcpUrl, roomRouterBaseOf, roomWsUrl } from "./url";
 export type { NdmspcRoomUrlOptions } from "./url";
 export type {
   NdmspcClientSample,

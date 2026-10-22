@@ -11,6 +11,7 @@
  * or standalone against an anonymous router.
  */
 import {
+  BarChart3,
   Download,
   Loader2,
   Pencil,
@@ -40,6 +41,7 @@ import type {
   NdmspcRoomViewer,
 } from "../../rooms/types";
 import { cn } from "../../utils";
+import NdmspcStats from "../NdmspcStats";
 import { Button } from "../ui/button";
 import {
   Dialog,
@@ -70,7 +72,7 @@ export interface NdmspcRoomsProps {
    * endpoint. Defaults to `""` — the same origin the UI is served from.
    */
   baseUrl?: string;
-  /** Seconds between automatic refreshes (`0` = manual only). Defaults to `5`. */
+  /** Seconds between automatic refreshes (`0` = manual only). Defaults to `2`. */
   refreshSeconds?: number;
   /**
    * How many room versions the update dialog lists before its menu scrolls. Defaults to ten: a
@@ -226,6 +228,8 @@ export default function NdmspcRooms({
   const [restoreStarted, setRestoreStarted] = useState(false);
   /** Whether the router's own panel (cluster capacity) is open; it reads the cluster while it is. */
   const [showRouter, setShowRouter] = useState(false);
+  /** Whether the usage statistics section is open above the list. */
+  const [showStats, setShowStats] = useState(false);
   const [notice, setNotice] = useState("");
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -693,6 +697,11 @@ export default function NdmspcRooms({
             {/* Reads the list now, and the selected room's session with it - the session is otherwise
                 read only when the selection changes (see above). */}
             <ToolbarButton
+              icon={<BarChart3 className="h-3.5 w-3.5" />}
+              label="Usage"
+              onClick={() => setShowStats((wasOpen) => !wasOpen)}
+            />
+            <ToolbarButton
               icon={<RotateCw className="h-3.5 w-3.5" />}
               label="Refresh"
               disabled={rooms.busy}
@@ -796,6 +805,35 @@ export default function NdmspcRooms({
             {message}
           </p>
         </footer>
+
+        {/* The router's usage statistics: read only while the dialog is open, so the view costs
+            nothing when nobody is looking at it. */}
+        {showStats ? (
+          <Dialog
+            open
+            onOpenChange={(next) => {
+              if (!next) setShowStats(false);
+            }}
+          >
+            <DialogContent className="flex h-[80vh] w-[80vw] max-w-[calc(100vw-2rem)] flex-col gap-0 p-0 sm:max-w-none">
+              <DialogHeader className="border-b border-border px-4 py-3">
+                <DialogTitle>Usage</DialogTitle>
+                <DialogDescription className="text-xs">
+                  What the room router recorded about rooms and the people using them.
+                </DialogDescription>
+              </DialogHeader>
+              <div className="min-h-0 flex-1 overflow-auto p-4">
+                <NdmspcStats
+                  variant="page"
+                  showTitle={false}
+                  baseUrl={baseUrl}
+                  getAuthHeaders={getAuthHeaders ?? auth?.getAuthHeaders}
+                  admin={admin}
+                />
+              </div>
+            </DialogContent>
+          </Dialog>
+        ) : null}
 
         {dialog === "create" ? (
           <CreateRoomDialog
