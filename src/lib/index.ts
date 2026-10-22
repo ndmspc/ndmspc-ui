@@ -105,12 +105,19 @@ export type {
   NdmspcRoomState,
   NdmspcRoomStateSnapshot,
   NdmspcRoomStatus,
+  NdmspcStatsPoint,
+  NdmspcStatsRange,
+  NdmspcStatsSummary,
+  NdmspcStatsUser,
+  NdmspcStatsWindow,
 } from "./rooms";
 export { useNdmspcRooms } from "./react";
 export type { NdmspcRoomsApi } from "./react";
 export { useOptionalNdmspcAuth } from "./react";
 export { NdmspcRooms } from "./components/NdmspcRooms";
 export type { NdmspcRoomsProps } from "./components/NdmspcRooms";
+export { default as NdmspcStats } from "./components/NdmspcStats";
+export type { NdmspcStatsProps } from "./components/NdmspcStats";
 
 // Single room: one NDMSPC room's API + websocket, its MCP tool list and the
 // component that ties them together. `rooms/` above drives the room *router*
@@ -121,6 +128,7 @@ export type { NdmspcRoomSessionOptions, NdmspcRoomSnapshot } from "./room";
 export {
   defaultHandlers,
   roomApiBase,
+  roomApiPath,
   roomIdOf,
   roomMcpUrl,
   roomRouterBaseOf,

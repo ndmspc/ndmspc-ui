@@ -116,7 +116,7 @@ router's rooms with their live state (`preparing`, `waiting` for cluster resourc
 `idle`, `active`, `failed` / `killed`), creates and deletes rooms — a room it creates
 is selected as soon as the router registers it, so the pane shows it while it is still
 being prepared — shows each room's client (`?room=`) and WebSocket URLs, exports/imports
-rooms (the whole set, or one room on its own), and polls every 5 s (pausable). A room the
+rooms (the whole set, or one room on its own), and polls every 2 s (pausable). A room the
 cluster has no room for is `pending` on the wire and reads as **waiting** in the view (the router's vocabulary is the
 API's; the view keeps one word per state, in the table and the panes alike): it is kept and
 comes up on its own once there is room for its pod, and its **Enter** button stays disabled
@@ -164,7 +164,7 @@ The parts are reusable on their own:
 import { NdmspcRooms } from "@ndmspc/ndmspc-ui";
 
 // Same-origin, or point it at the router:
-<NdmspcRooms baseUrl="http://localhost:8080" refreshSeconds={5} />;
+<NdmspcRooms baseUrl="http://localhost:8080" refreshSeconds={2} />;
 ```
 
 **Room links carry an access token.** A room the router gave tokens to refuses traffic without one,
@@ -335,6 +335,13 @@ npm run dev
 ```bash
 npm run build:page   # -> page-dist/ (index.html, assets/, vite.svg)
 ```
+
+The build stamps its version into `VITE_APP_VERSION` (from `package.json`, or from the environment
+when a release pipeline sets it, e.g. `VITE_APP_VERSION=1.2.3 npm run build:page`). The **user menu**
+shows that version under the token expiry (`UI v1.2.3`); the dev server shows `UI dev`, and a local
+page build with no stamped version names the entry bundle it is running (`UI dev · index-….js`).
+The room's **Server info** panel is
+about the room, so it shows the ndmspc-server and ROOT versions there, never the UI version.
 
 On every git tag the `build-page` job builds this page, tars it, and uploads it
 to the Generic Package Registry under the tag; the `release-page` job then

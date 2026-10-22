@@ -41,6 +41,11 @@ export interface NdmspcAppBarProps {
   authService?: NdmspcAuthService;
   /** Offer the Help button (opens the tutorial's Help panel). Defaults to `true`. */
   showHelp?: boolean;
+  /**
+   * The UI build label shown in the user menu (e.g. `v1.2.3`, `dev · index-abc.js`). The app passes
+   * it so the library does not have to read the build environment; omitted means no version line.
+   */
+  uiVersion?: string;
   className?: string;
 }
 
@@ -48,6 +53,7 @@ export default function NdmspcAppBar({
   title,
   authService,
   showHelp = true,
+  uiVersion,
   className,
 }: NdmspcAppBarProps) {
   useEffect(() => {
@@ -132,7 +138,7 @@ export default function NdmspcAppBar({
             </Tooltip>
           </TooltipProvider>
         ) : null}
-        <NdmspcUserMenu />
+        <NdmspcUserMenu version={uiVersion} />
       </div>
     </header>
   );

@@ -9,6 +9,7 @@
  */
 import { showAccessDenied, USER_NOT_ALLOWED_CODE } from "../access/accessDenied";
 import { NdmspcWsClient } from "../room/NdmspcWsClient";
+import { NdmspcPresence } from "./NdmspcPresence";
 import { NdmspcRoomClient, NdmspcRoomError } from "./NdmspcRoomClient";
 import type {
   NdmspcRoomBackup,
@@ -27,7 +28,7 @@ import type {
  * the default - a deployment sets `VITE_NDMSPC_ROOM_REFRESH_SECONDS`, and `0` turns it off (manual
  * only). The interval actually used is slower once nothing is happening - see `pollIntervalMs`.
  */
-const DEFAULT_REFRESH_SECONDS = 5;
+const DEFAULT_REFRESH_SECONDS = 2;
 
 /** Shown until the first refresh answers; dropped once the router is reached. */
 const CONNECTING_MESSAGE = "connecting to the room router…";
@@ -133,6 +134,8 @@ export class NdmspcRoomService {
   private topics: string[] = ["rooms"];
   /** The document listener that reads the list again when this view is shown (see below). */
   private visibilityHandler: (() => void) | null = null;
+  /** Reports this tab to the router while the view is mounted, for the usage statistics. */
+  private presence: NdmspcPresence | null = null;
 
   constructor(options: NdmspcRoomServiceOptions) {
     this.refreshSeconds = options.refreshSeconds ?? DEFAULT_REFRESH_SECONDS;
@@ -199,6 +202,9 @@ export class NdmspcRoomService {
     this.setState({ message: CONNECTING_MESSAGE });
     this.startWatcher();
     this.startVisibilityWatch();
+    // The page being on screen is what a UI session measures; the router writes it down.
+    this.presence = new NdmspcPresence({ client: this.client });
+    this.presence.start();
     void this.loadList();
     this.schedule();
   };
@@ -209,6 +215,8 @@ export class NdmspcRoomService {
     this.stopWatcher();
     this.stopVisibilityWatch();
     this.clearTimer();
+    this.presence?.stop();
+    this.presence = null;
   };
 
   /** Stops the refresh and drops all listeners. */

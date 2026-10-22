@@ -34,13 +34,20 @@ import type {
   NdmspcRoomState,
   NdmspcRoomStatus,
   NdmspcRoomUpgrade,
+  NdmspcStatsRange,
+  NdmspcStatsSummary,
+  NdmspcStatsUser,
 } from "./types";
-import { roomMcpEndpoint } from "./url";
+import { roomBaseUrl, roomMcpEndpoint } from "./url";
 
 /** MCP protocol version advertised in the `initialize` handshake. */
 const PROTOCOL_VERSION = "2025-06-18";
 const CLIENT_NAME = "ndmspc-ui";
-const CLIENT_VERSION = "1.0.0";
+/**
+ * This build's version, as the usage statistics record it. The release pipeline stamps
+ * `VITE_APP_VERSION`; a dev build says `0.0.0`.
+ */
+const CLIENT_VERSION = (import.meta.env.VITE_APP_VERSION as string | undefined) ?? "0.0.0";
 /**
  * How long a room call may take. Five minutes: opening a room starts a pod and waits for it, which is
  * measured in minutes, not seconds.
@@ -81,6 +88,7 @@ const AUTH_CODES = new Set([
 
 export class NdmspcRoomClient {
   private readonly endpoint: string;
+  private readonly apiBase: string;
   private readonly getAuthHeaders: () => Record<string, string>;
   private readonly getOwner: () => string;
   private readonly getOwnerEmail: () => string;
@@ -92,6 +100,7 @@ export class NdmspcRoomClient {
 
   constructor(options: NdmspcRoomClientOptions) {
     this.endpoint = roomMcpEndpoint(options.baseUrl);
+    this.apiBase = roomBaseUrl(options.baseUrl);
     this.getAuthHeaders = options.getAuthHeaders ?? (() => ({}));
     this.getOwner = options.getOwner ?? (() => "");
     this.getOwnerEmail = options.getOwnerEmail ?? (() => "");
@@ -109,6 +118,63 @@ export class NdmspcRoomClient {
   /** Lists the rooms the router is tracking, with the idle TTL. */
   async list(): Promise<NdmspcRoomList> {
     return this.roomList(await this.callTool("ndmspc_room_list", { method: "GET" }));
+  }
+
+  /**
+   * The router's aggregate usage statistics for a window.
+   *
+   * Always carries the distinct-user counts for the last day, week and month; `range` picks the
+   * window whose breakdown and per-bucket series the answer also reports.
+   */
+  async stats(range: NdmspcStatsRange = "24h"): Promise<NdmspcStatsSummary> {
+    const payload = await this.callTool("ndmspc_stats_summary", { method: "GET", range });
+    return toStatsSummary(payload);
+  }
+
+  /** The per-user usage breakdown (admins only; the router refuses everyone else). */
+  async statsUsers(range: NdmspcStatsRange = "24h"): Promise<NdmspcStatsUser[]> {
+    const payload = await this.callTool("ndmspc_stats_users", { method: "GET", range });
+    return asArray(payload["users"]).map(toStatsUser);
+  }
+
+  /** The raw usage rows for a window as CSV (admins only). */
+  async exportStats(range: NdmspcStatsRange, type: "rooms" | "users"): Promise<string> {
+    const payload = await this.callTool("ndmspc_stats_export", { method: "GET", range, type });
+    return asString(payload["csv"]);
+  }
+
+  /**
+   * Reports one UI tab's presence: what its session and idle time are measured from.
+   *
+   * `instance` identifies the tab (it must be stable for that tab's life); the router writes a
+   * transition when the state changes and closes a session that stops reporting.
+   */
+  async presence(state: "visible" | "hidden" | "offline", instance: string): Promise<void> {
+    // This action is hidden from MCP discovery, so it is called on its HTTP route rather than through
+    // `tools/call`: hidden tools are not resolvable by name through the MCP dispatcher.
+    const owner = this.getOwner();
+    const email = this.getOwnerEmail();
+    const body = {
+      state,
+      instance,
+      client: CLIENT_NAME,
+      client_version: CLIENT_VERSION,
+      ...(owner === ""
+        ? {}
+        : { owner, ...(email === "" || email === owner ? {} : { owner_email: email }) }),
+    };
+    const url = `${this.apiBase}/api/ndmspc/stats/presence`;
+    const response = await this.postTo(url, JSON.stringify(body));
+    const json: unknown = await response.json().catch(() => null);
+    if (!isRecord(json) || json["result"] !== "success") {
+      throw new NdmspcRoomError(
+        isRecord(json) && typeof json["error"] === "string"
+          ? json["error"]
+          : "Presence was not recorded",
+        isRecord(json) && typeof json["code"] === "string" ? json["code"] : "",
+        response.status,
+      );
+    }
   }
 
   /**
@@ -363,10 +429,17 @@ export class NdmspcRoomClient {
     // list may be written in either - the owner is what names the rooms it creates.
     const owner = this.getOwner();
     const email = this.getOwnerEmail();
+    // The client and its version travel with every call, so the router's usage statistics can say
+    // which UI build asked - including a user who only browses the room list.
+    const withClient = { ...args, client: CLIENT_NAME, client_version: CLIENT_VERSION };
     const withOwner =
       owner === ""
-        ? args
-        : { ...args, owner, ...(email === "" || email === owner ? {} : { owner_email: email }) };
+        ? withClient
+        : {
+            ...withClient,
+            owner,
+            ...(email === "" || email === owner ? {} : { owner_email: email }),
+          };
     const result = await this.send("tools/call", { name, arguments: withOwner });
     const handler = unwrapHandler(result);
     if (result["isError"] === true || handler["result"] === "failure") {
@@ -424,10 +497,14 @@ export class NdmspcRoomClient {
   }
 
   private async post(body: string): Promise<Response> {
+    return this.postTo(this.endpoint, body);
+  }
+
+  private async postTo(url: string, body: string): Promise<Response> {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.timeoutMs);
     try {
-      const response = await this.fetchImpl(this.endpoint, {
+      const response = await this.fetchImpl(url, {
         method: "POST",
         headers: { "Content-Type": "application/json", ...this.getAuthHeaders() },
         body,
@@ -811,6 +888,125 @@ function toRestoreEntry(value: unknown): NdmspcRoomRestoreEntry {
   const code = asString(entry["code"]);
   if (code !== "") result.code = code;
   return result;
+}
+
+/**
+ * A stats payload in the shape the UI reads.
+ *
+ * Exposed for the public landing-page strip, which fetches `/api/ndmspc/stats/summary` over plain
+ * HTTP (no MCP handshake) and still needs the same filled-in object.
+ */
+export function statsSummaryFromPayload(payload: Record<string, unknown>): NdmspcStatsSummary {
+  return toStatsSummary(payload);
+}
+
+/** A record of `name -> count`, as the router reports version and profile histograms. */
+function asCounts(value: unknown): Record<string, number> {
+  const counts: Record<string, number> = {};
+  for (const [key, entry] of Object.entries(asRecord(value))) {
+    if (typeof entry === "number" && Number.isFinite(entry)) counts[key] = entry;
+  }
+  return counts;
+}
+
+/** A stats summary in the shape the UI reads, filled in for anything the wire leaves out. */
+function toStatsSummary(value: Record<string, unknown>): NdmspcStatsSummary {
+  const range = asRecord(value["range"]);
+  const users = asRecord(value["users"]);
+  const rooms = asRecord(value["rooms"]);
+  const ui = asRecord(value["ui"]);
+  const versions = asRecord(value["versions"]);
+  const server = asRecord(value["server"]);
+
+  const summary: NdmspcStatsSummary = {
+    enabled: value["enabled"] === true,
+    users: {
+      distinct: asNumber(users["distinct"]),
+      last24h: asNumber(users["last24h"]),
+      last7d: asNumber(users["last7d"]),
+      last30d: asNumber(users["last30d"]),
+      inRooms: asNumber(users["inRooms"]),
+      sessions: asNumber(users["sessions"]),
+      totalSessionSeconds: asNumber(users["totalSessionSeconds"]),
+      avgSessionSeconds: asNumber(users["avgSessionSeconds"]),
+    },
+    rooms: {
+      opened: asNumber(rooms["opened"]),
+      closed: asNumber(rooms["closed"]),
+      expired: asNumber(rooms["expired"]),
+      failed: asNumber(rooms["failed"]),
+      upgraded: asNumber(rooms["upgraded"]),
+      active: asNumber(rooms["active"]),
+      tracked: asNumber(rooms["tracked"]),
+      intervals: asNumber(rooms["intervals"]),
+      totalLifetimeSeconds: asNumber(rooms["totalLifetimeSeconds"]),
+      totalIdleSeconds: asNumber(rooms["totalIdleSeconds"]),
+      avgLifetimeSeconds: asNumber(rooms["avgLifetimeSeconds"]),
+      avgIdleSeconds: asNumber(rooms["avgIdleSeconds"]),
+      byProfile: asCounts(rooms["byProfile"]),
+      byImageTag: asCounts(rooms["byImageTag"]),
+    },
+    ui: {
+      distinct: asNumber(ui["distinct"]),
+      sessions: asNumber(ui["sessions"]),
+      totalSessionSeconds: asNumber(ui["totalSessionSeconds"]),
+      totalIdleSeconds: asNumber(ui["totalIdleSeconds"]),
+      avgSessionSeconds: asNumber(ui["avgSessionSeconds"]),
+      avgIdleSeconds: asNumber(ui["avgIdleSeconds"]),
+    },
+    versions: {
+      client: asCounts(versions["client"]),
+      server: asCounts(versions["server"]),
+      imageTag: asCounts(versions["imageTag"]),
+    },
+    tools: asCounts(value["tools"]),
+    series: asArray(value["series"]).map((entry) => {
+      const point = asRecord(entry);
+      return {
+        ts: asNumber(point["ts"]),
+        users: asNumber(point["users"]),
+        sessions: asNumber(point["sessions"]),
+        rooms: asNumber(point["rooms"]),
+        activeRooms: asNumber(point["activeRooms"]),
+        idleRooms: asNumber(point["idleRooms"]),
+      };
+    }),
+  };
+
+  if (value["range"] !== undefined) {
+    summary.range = {
+      name: asString(range["name"]),
+      from: asNumber(range["from"]),
+      to: asNumber(range["to"]),
+      bucket: asNumber(range["bucket"]),
+    };
+  }
+  if (value["server"] !== undefined) {
+    summary.server = {
+      name: asString(server["name"]),
+      version: asString(server["version"]),
+      public: server["public"] === true,
+    };
+  }
+  return summary;
+}
+
+/** One per-user row in the shape the UI reads. */
+function toStatsUser(value: unknown): NdmspcStatsUser {
+  const user = asRecord(value);
+  return {
+    user: asString(user["user"]),
+    firstSeen: asNumber(user["firstSeen"]),
+    lastSeen: asNumber(user["lastSeen"]),
+    roomSessions: asNumber(user["roomSessions"]),
+    roomSeconds: asNumber(user["roomSeconds"]),
+    uiSessions: asNumber(user["uiSessions"]),
+    uiSeconds: asNumber(user["uiSeconds"]),
+    uiIdleSeconds: asNumber(user["uiIdleSeconds"]),
+    clientVersion: asString(user["clientVersion"]),
+    rooms: asArray(user["rooms"]).filter((entry): entry is string => typeof entry === "string"),
+    clients: asArray(user["clients"]).filter((entry): entry is string => typeof entry === "string"),
+  };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

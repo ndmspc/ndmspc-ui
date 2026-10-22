@@ -11,6 +11,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { NdmspcAuthKind } from "../../auth/types";
 import { useNdmspcAuth } from "../../react/useNdmspcAuth";
 import { cn } from "../../utils";
+import NdmspcStats from "../NdmspcStats";
 import { NdmspcUserInfo } from "../NdmspcUserInfo";
 import { rememberedSignIn, rememberEnabled, rememberSignIn, setRememberEnabled } from "./remember";
 
@@ -39,6 +40,13 @@ export interface NdmspcLoginProps {
    * toolbar (the app bar) sets it `false`, so the user appears in one place rather than two.
    */
   showUserInfo?: boolean;
+  /**
+   * Room router base URL. Given, the gate shows the deployment's aggregate usage above the card,
+   * read anonymously - the landing page's numbers before anybody signs in.
+   */
+  statsBaseUrl?: string;
+  /** Seconds between usage refreshes. Defaults to the statistics pane's own interval. */
+  statsRefreshSeconds?: number;
   className?: string;
 }
 
@@ -69,6 +77,8 @@ export default function NdmspcLogin({
   autoLogin = false,
   autoLoginKey,
   showUserInfo = true,
+  statsBaseUrl,
+  statsRefreshSeconds,
   className,
 }: NdmspcLoginProps) {
   const { status, error, options, login } = useNdmspcAuth();
@@ -134,8 +144,21 @@ export default function NdmspcLogin({
 
   return (
     <div
-      className={cn("flex h-full w-full items-center justify-center bg-background p-4", className)}
+      className={cn(
+        "flex h-full w-full flex-col items-center justify-center gap-4 bg-background p-4",
+        className,
+      )}
     >
+      {statsBaseUrl !== undefined ? (
+        <div className="w-full max-w-3xl">
+          <NdmspcStats
+            variant="strip"
+            public
+            baseUrl={statsBaseUrl}
+            {...(statsRefreshSeconds === undefined ? {} : { refreshSeconds: statsRefreshSeconds })}
+          />
+        </div>
+      ) : null}
       <div className="w-full max-w-sm rounded-xl border border-border bg-card p-6 shadow-sm">
         <div className="mb-6 flex flex-col items-center gap-1 text-center">
           <ShieldCheck className="mb-1 h-8 w-8 text-primary" />

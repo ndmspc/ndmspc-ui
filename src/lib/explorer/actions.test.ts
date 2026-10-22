@@ -34,14 +34,16 @@ describe("folding the live workspace into a tool's schema", () => {
     // The tool starts a fresh form on its own file; the live schema's default is whatever was opened
     // last, and it must not win a field the tool gave a default to.
     const declared = {
-      properties: { file: { type: "string", default: "https://root.cern/js/files/hsimple.root" } },
+      properties: {
+        file: { type: "string", default: "root://eos.ndmspc.io//eos/ndmspc/examples/hsimple.root" },
+      },
     };
     const live = {
       properties: { file: { type: "string", default: "https://root.cern/js/files/graph.root" } },
     };
 
     expect(withLiveDefaults(declared, live)?.properties).toEqual({
-      file: { type: "string", default: "https://root.cern/js/files/hsimple.root" },
+      file: { type: "string", default: "root://eos.ndmspc.io//eos/ndmspc/examples/hsimple.root" },
     });
   });
 

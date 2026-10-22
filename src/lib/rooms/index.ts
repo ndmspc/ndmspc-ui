@@ -26,4 +26,11 @@ export type {
   NdmspcRoomState,
   NdmspcRoomStateSnapshot,
   NdmspcRoomStatus,
+  NdmspcStatsPoint,
+  NdmspcStatsRange,
+  NdmspcStatsSummary,
+  NdmspcStatsUser,
+  NdmspcStatsWindow,
 } from "./types";
+export { NdmspcPresence } from "./NdmspcPresence";
+export type { NdmspcPresenceOptions } from "./NdmspcPresence";

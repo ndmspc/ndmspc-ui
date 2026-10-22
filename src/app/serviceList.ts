@@ -7,7 +7,15 @@
 import type { NdmspcToolsView } from "@/lib";
 
 /** A view this build can show. */
-export type NdmspcServiceKey = "legacy" | "rooms" | "room" | "tools" | "pad" | "schema" | "browser";
+export type NdmspcServiceKey =
+  | "legacy"
+  | "rooms"
+  | "room"
+  | "tools"
+  | "pad"
+  | "schema"
+  | "browser"
+  | "stats";
 
 /** One offered view, as a tab. */
 export interface NdmspcService {
@@ -27,6 +35,7 @@ export const SERVICE_LABELS: Record<NdmspcServiceKey, string> = {
   pad: "Pad",
   schema: "Schema",
   browser: "Browser",
+  stats: "Statistics",
 };
 
 /** What a build that lists nothing offers: the room itself, and its tools. */
@@ -51,6 +60,7 @@ export function servicesFromEnv(value: string | undefined): NdmspcService[] {
     "pad",
     "schema",
     "browser",
+    "stats",
   ];
   for (const entry of (value ?? "").split(",")) {
     const [name, option] = entry.trim().toLowerCase().split(":");

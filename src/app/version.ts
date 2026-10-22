@@ -33,6 +33,21 @@ export function runningEntry(): string {
   return script?.getAttribute("src") ?? "";
 }
 
+/**
+ * The label the user menu shows for this build.
+ *
+ * A release build carries its package version. A dev/local build (`0.0.0`, or nothing stamped)
+ * instead names the entry bundle it is running, so two local builds are still distinguishable and
+ * the menu never claims a version the build does not have.
+ */
+export function uiVersionLabel(pkgVersion: string, runningEntryPath: string): string {
+  const version = pkgVersion.trim();
+  if (version !== "" && version !== "0.0.0")
+    return version.startsWith("v") ? version : `v${version}`;
+  const entry = entryName(runningEntryPath);
+  return entry !== "" ? `dev · ${entry}` : "dev";
+}
+
 /** The entry bundle the server would serve now, or "" when the page cannot be read. */
 export async function servedEntry(fetchImpl: typeof fetch = fetch): Promise<string> {
   let html = "";

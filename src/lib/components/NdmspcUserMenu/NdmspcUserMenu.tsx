@@ -55,11 +55,16 @@ import {
 
 export interface NdmspcUserMenuProps {
   className?: string;
+  /**
+   * The UI build label shown under the token expiry (e.g. `v1.2.3`, `dev · index-abc.js`). The app
+   * supplies it; the menu shows nothing when it is omitted.
+   */
+  version?: string;
 }
 
 const ICON = "h-3.5 w-3.5 shrink-0";
 
-export default function NdmspcUserMenu({ className }: NdmspcUserMenuProps) {
+export default function NdmspcUserMenu({ className, version }: NdmspcUserMenuProps) {
   const auth = useOptionalNdmspcAuth();
   const theme = useNdmspcTheme();
   // The settings dialog is opened from an item of this menu and lives beside it, so the menu's own
@@ -95,9 +100,13 @@ export default function NdmspcUserMenu({ className }: NdmspcUserMenuProps) {
 
         <MenuContent className="w-64">
           {signedIn && profile ? (
-            <ProfileHeader profile={profile} tokenExpiresAt={auth?.tokenExpiresAt ?? null} />
+            <ProfileHeader
+              profile={profile}
+              tokenExpiresAt={auth?.tokenExpiresAt ?? null}
+              version={version}
+            />
           ) : (
-            <SignedOutHeader auth={auth} />
+            <SignedOutHeader auth={auth} version={version} />
           )}
 
           <MenuSeparator />
@@ -175,9 +184,11 @@ export default function NdmspcUserMenu({ className }: NdmspcUserMenuProps) {
 function ProfileHeader({
   profile,
   tokenExpiresAt,
+  version,
 }: {
   profile: NdmspcUserProfile;
   tokenExpiresAt: number | null;
+  version?: string;
 }) {
   const roles = meaningfulRoles(profile);
   const expiryTimeLabel =
@@ -215,6 +226,8 @@ function ProfileHeader({
         </Ticker>
       ) : null}
 
+      <VersionLine version={version} />
+
       {roles.length > 0 ? (
         <div className="mt-1.5 flex flex-wrap gap-1">
           {roles.map((role) => (
@@ -231,9 +244,20 @@ function ProfileHeader({
   );
 }
 
+/** The build this page runs, under the identity block: release version or entry bundle. */
+function VersionLine({ version }: { version?: string }) {
+  if (!version) return null;
+  return <p className="mt-1.5 font-mono text-[10px] text-muted-foreground/80">UI {version}</p>;
+}
+
 /** What to say when nobody is signed in. */
-function SignedOutHeader({ auth }: { auth: NdmspcAuthApi | null }) {
-  return <p className="px-2 py-1.5 text-[11px] text-muted-foreground">{signedOutMessage(auth)}</p>;
+function SignedOutHeader({ auth, version }: { auth: NdmspcAuthApi | null; version?: string }) {
+  return (
+    <div className="px-2 py-1.5">
+      <p className="text-[11px] text-muted-foreground">{signedOutMessage(auth)}</p>
+      <VersionLine version={version} />
+    </div>
+  );
 }
 
 /** The one line explaining the signed-out state. */
