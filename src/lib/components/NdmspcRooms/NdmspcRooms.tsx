@@ -21,6 +21,7 @@ import {
   ShieldCheck,
   Trash2,
   Upload,
+  UserRound,
   X,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -125,6 +126,14 @@ type DialogKind =
   | "import"
   | "update";
 
+/** Which rooms an admin lists: only their own, or only somebody else's. */
+type RoomScope = "mine" | "others";
+
+const ROOM_SCOPES: readonly { value: RoomScope; label: string; title: string }[] = [
+  { value: "mine", label: "Mine", title: "Only rooms you own (default)" },
+  { value: "others", label: "Others", title: "Only rooms owned by someone else" },
+];
+
 /** How long the rings spread out of Create on an empty list before settling down: a couple of slow ones,
  *  then quiet. */
 const WAVE_MS = 3000;
@@ -165,11 +174,9 @@ export default function NdmspcRooms({
   const configuredAdmin = identifiers.some((identity) =>
     (admins ?? []).some((entry) => entry.trim().toLowerCase() === identity.toLowerCase()),
   );
-  // Stable, so pushing it into the service does not restart its polling on every render.
-  const viewer = useMemo<NdmspcRoomViewer>(
-    () => ({ owner, email, admin: configuredAdmin }),
-    [owner, email, configuredAdmin],
-  );
+  // Pushed into the service (which just stores it), not used to rebuild it, so a fresh object on a
+  // render does not restart polling.
+  const viewer: NdmspcRoomViewer = { owner, email, admin: configuredAdmin };
 
   const rooms = useNdmspcRooms({
     baseUrl,
@@ -195,8 +202,12 @@ export default function NdmspcRooms({
   // A guest (an authenticated user the deployment does not list as an owner) may look at the rooms but
   // not change them: the server refuses its writes, and the view offers none.
   const guest = rooms.guest === true;
+  // An admin starts in the standard-user view; switching to Admin view is explicit. User view shows
+  // only their own rooms, no owner column and no Usage.
+  const [previewAsUser, setPreviewAsUser] = useState(true);
+  const adminView = admin && !previewAsUser;
   // The owner of each room is worth showing whenever the view holds rooms that may not be its own.
-  const showOwner = admin || owner === "";
+  const showOwner = adminView || owner === "";
 
   /**
    * The room the view is looking at, held by id rather than by row: a room is created (and so
@@ -230,6 +241,8 @@ export default function NdmspcRooms({
   const [showRouter, setShowRouter] = useState(false);
   /** Whether the usage statistics section is open above the list. */
   const [showStats, setShowStats] = useState(false);
+  /** Admin-only list filter; starts on the admin's own rooms. Ignored for everybody else. */
+  const [roomScope, setRoomScope] = useState<RoomScope>("mine");
   const [notice, setNotice] = useState("");
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -242,7 +255,17 @@ export default function NdmspcRooms({
   // somebody just went into held as active until the router agrees (see usedRooms). That marker
   // lives on the service, not here: entering a room unmounts this view, and this is read again when
   // the app comes back - which is the moment it matters.
-  const shownRooms = usedRooms(rooms.rooms, rooms.justUsed, now);
+  const allRooms = usedRooms(rooms.rooms, rooms.justUsed, now);
+  const identities = new Set(identifiers.map((identity) => identity.toLowerCase()));
+  const ownedByViewer = (room: NdmspcRoomInfo) => {
+    const roomOwner = (room.owner ?? "").toLowerCase();
+    return roomOwner !== "" && identities.has(roomOwner);
+  };
+  const shownRooms = admin
+    ? previewAsUser || roomScope === "mine"
+      ? allRooms.filter(ownedByViewer)
+      : allRooms.filter((room) => !ownedByViewer(room))
+    : allRooms;
 
   const count = shownRooms.length;
 
@@ -315,6 +338,8 @@ export default function NdmspcRooms({
 
   const openCreate = () => {
     setNotice("");
+    // Creating never opens the usage panel; close it if it was left open.
+    setShowStats(false);
     setDialog("create");
   };
 
@@ -326,6 +351,8 @@ export default function NdmspcRooms({
   const create = (room: string, profile: string, config: NdmspcRoomConfig | null) => {
     setDialog("none");
     setNotice("");
+    // A create closes every dialog, including a usage panel that may have been open behind it.
+    setShowStats(false);
     // A create with no config is a plain create. With one it is an import: the router makes the room
     // carrying the config's session - replacing a room of that id that is already there - which is
     // the same operation the Import button runs.
@@ -336,6 +363,8 @@ export default function NdmspcRooms({
     // The id the router answered with is the room's own (`alice-mine` for the `mine` alice asked
     // for), and it is what the row is listed as - so it is what gets selected.
     void created.then((id) => {
+      // The result lands after the dialog closed; keep the usage panel closed for the whole create.
+      setShowStats(false);
       if (id !== "") setSelectedRoom(id);
     });
   };
@@ -646,8 +675,8 @@ export default function NdmspcRooms({
             {listStateLabel(rooms.connected, rooms.watching, rooms.refreshIntervalSeconds)}
           </span>
           <span className="text-[11px] text-muted-foreground">{count} room(s)</span>
-          {admin ? <AdminBadge owner={owner} /> : null}
-          {owner !== "" && !admin ? (
+          {adminView ? <AdminBadge owner={owner} /> : null}
+          {owner !== "" && !adminView ? (
             // Which rooms these are: a view of one's own rooms has to say so, or the ones it leaves
             // out look like they are missing.
             <span className="max-w-40 truncate text-[11px] text-muted-foreground" title={owner}>
@@ -694,13 +723,59 @@ export default function NdmspcRooms({
           )}
 
           <div className="ml-auto flex items-center gap-1.5">
-            {/* Reads the list now, and the selected room's session with it - the session is otherwise
-                read only when the selection changes (see above). */}
-            <ToolbarButton
-              icon={<BarChart3 className="h-3.5 w-3.5" />}
-              label="Usage"
-              onClick={() => setShowStats((wasOpen) => !wasOpen)}
-            />
+            {admin ? (
+              // Preview the standard-user view: own rooms only, no owner column, no Usage.
+              <ToolbarButton
+                icon={
+                  previewAsUser ? (
+                    <ShieldCheck className="h-3.5 w-3.5" />
+                  ) : (
+                    <UserRound className="h-3.5 w-3.5" />
+                  )
+                }
+                label={previewAsUser ? "Admin view" : "User view"}
+                onClick={() => {
+                  setPreviewAsUser((wasUser) => !wasUser);
+                  setShowStats(false);
+                }}
+              />
+            ) : null}
+            {adminView ? (
+              // An admin sees every room; this is how they narrow the list back to their own or to
+              // somebody else's without losing the owner column.
+              <div
+                className="flex items-center rounded-md border border-border bg-background p-0.5"
+                role="group"
+                aria-label="Which rooms to list"
+              >
+                {ROOM_SCOPES.map((scope) => (
+                  <button
+                    key={scope.value}
+                    type="button"
+                    aria-pressed={roomScope === scope.value}
+                    title={scope.title}
+                    onClick={() => setRoomScope(scope.value)}
+                    className={cn(
+                      "rounded px-2 py-0.5 text-[11px] font-medium transition-colors",
+                      roomScope === scope.value
+                        ? "bg-primary text-primary-foreground"
+                        : "text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    {scope.label}
+                  </button>
+                ))}
+              </div>
+            ) : null}
+            {adminView ? (
+              // Reads the list now, and the selected room's session with it - the session is otherwise
+              // read only when the selection changes (see above).
+              <ToolbarButton
+                icon={<BarChart3 className="h-3.5 w-3.5" />}
+                label="Usage"
+                onClick={() => setShowStats((wasOpen) => !wasOpen)}
+              />
+            ) : null}
             <ToolbarButton
               icon={<RotateCw className="h-3.5 w-3.5" />}
               label="Refresh"
@@ -808,7 +883,7 @@ export default function NdmspcRooms({
 
         {/* The router's usage statistics: read only while the dialog is open, so the view costs
             nothing when nobody is looking at it. */}
-        {showStats ? (
+        {adminView && showStats ? (
           <Dialog
             open
             onOpenChange={(next) => {
@@ -828,7 +903,7 @@ export default function NdmspcRooms({
                   showTitle={false}
                   baseUrl={baseUrl}
                   getAuthHeaders={getAuthHeaders ?? auth?.getAuthHeaders}
-                  admin={admin}
+                  admin={adminView}
                 />
               </div>
             </DialogContent>
