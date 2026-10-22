@@ -21,7 +21,10 @@ function refusal(code: string, error: string): Answer {
  * A service whose router answers each tool from `respond`, recording the calls it received - the same
  * stub as `NdmspcRoomClient.test.ts`, one envelope further up, so what a batch sends can be read.
  */
-function serviceAnswering(respond: (name: string, args: Record<string, unknown>) => Answer): {
+function serviceAnswering(
+  respond: (name: string, args: Record<string, unknown>) => Answer,
+  listPayload: Record<string, unknown> = { rooms: [], ttl: 0 },
+): {
   calls: { name: string; args: Record<string, unknown> }[];
   service: NdmspcRoomService;
 } {
@@ -39,7 +42,7 @@ function serviceAnswering(respond: (name: string, args: Record<string, unknown>)
       answer = success();
     } else if (name === "ndmspc_room_list") {
       // What `run` reads back when it is done; not one of the calls under test.
-      answer = success({ rooms: [], ttl: 0 });
+      answer = success(listPayload);
     } else {
       calls.push({ name, args });
       answer = respond(name, args);
@@ -55,6 +58,25 @@ function serviceAnswering(respond: (name: string, args: Record<string, unknown>)
   const service = new NdmspcRoomService({ baseUrl: "http://router", refreshSeconds: 0, fetchImpl });
   return { calls, service };
 }
+
+describe("NdmspcRoomService list visibility", () => {
+  it("shows every room on the first load when the router says the viewer is an admin", async () => {
+    const { service } = serviceAnswering(() => success(), {
+      admin: true,
+      rooms: [
+        { room: "alice-one", owner: "alice" },
+        { room: "bob-one", owner: "bob" },
+      ],
+      ttl: 0,
+    });
+    service.setViewer({ owner: "alice", admin: false });
+
+    await service.refresh();
+
+    expect(service.getState().rooms.map((room) => room.room)).toEqual(["alice-one", "bob-one"]);
+    expect(service.getState().admin).toBe(true);
+  });
+});
 
 describe("NdmspcRoomService.applyMany", () => {
   it("resizes and rolls every room, one at a time, in the order it was given", async () => {

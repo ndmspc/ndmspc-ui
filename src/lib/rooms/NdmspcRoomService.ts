@@ -645,8 +645,12 @@ export class NdmspcRoomService {
         this.snapshot.message === CONNECTING_MESSAGE
           ? this.announceFailures(list.rooms)
           : this.snapshot.message;
+      // The router's answer decides whether this is an admin *before* the list is filtered: on the
+      // first load the stored snapshot does not know yet, and filtering first showed an admin only
+      // their own rooms until the next refresh.
+      const isAdmin = list.admin === true || this.snapshot.admin === true;
       this.setState({
-        rooms: this.visibleRooms(list.rooms),
+        rooms: this.visibleRooms(list.rooms, isAdmin),
         ttl: list.ttl,
         admin: list.admin,
         guest: list.guest,
@@ -828,8 +832,9 @@ export class NdmspcRoomService {
     if (raw === null) return;
     const list = this.client.roomList(raw);
     const rooms = list.rooms;
+    const isAdmin = list.admin === true || this.snapshot.admin === true;
     this.setState({
-      rooms: this.visibleRooms(rooms),
+      rooms: this.visibleRooms(rooms, isAdmin),
       ttl: list.ttl,
       admin: typeof list.admin === "boolean" ? list.admin : this.snapshot.admin,
       guest: typeof list.guest === "boolean" ? list.guest : this.snapshot.guest,
@@ -907,10 +912,11 @@ export class NdmspcRoomService {
    * - and a room with no owner belongs to nobody, so only an admin (or a viewer that says nothing
    * about itself) is shown it.
    */
-  private visibleRooms(rooms: NdmspcRoomInfo[]): NdmspcRoomInfo[] {
+  private visibleRooms(rooms: NdmspcRoomInfo[], routerAdmin = false): NdmspcRoomInfo[] {
     const { owner, admin } = this.viewer;
-    // An admin - as the router sees it, or as this view was configured - is shown everything.
-    if (admin || this.snapshot.admin === true || owner === "") return rooms;
+    // An admin - as the router sees it, as this view was configured, or as the answer just said -
+    // is shown everything.
+    if (admin || routerAdmin || this.snapshot.admin === true || owner === "") return rooms;
     const wanted = owner.toLowerCase();
     return rooms.filter((room) => (room.owner ?? "").toLowerCase() === wanted);
   }
