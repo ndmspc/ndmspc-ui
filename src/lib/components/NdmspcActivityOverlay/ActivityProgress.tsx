@@ -20,7 +20,10 @@ export interface ActivityProgressProps {
   activity: NdmspcActivity;
   /** How many waits its source has (for the "+N more waiting" line). */
   count: number;
-  /** Hides a remote wait the viewer cannot cancel; undefined when there is nothing to close. */
+  /**
+   * Hides a wait that has no Cancel — a remote one the viewer cannot stop, or a local one that carries
+   * its own close; undefined when there is nothing to close.
+   */
   close?: (() => void) | undefined;
   /**
    * Where it is rendered: the modal keeps its own footer bar, the run dialog's panel takes a plain row,
@@ -40,8 +43,8 @@ export default function ActivityProgress({
   // cannot reach the session's snapshot to ask for them itself.
   const readings = useSyncExternalStore(subscribeRoomReadings, getRoomReadings, getRoomReadings);
 
-  // Cancel when the wait can be stopped; else Close (a remote wait the viewer cannot cancel), which hides
-  // it for the rest of that job. A wait with neither is a pure wait.
+  // Cancel when the wait can be stopped; else Close (a wait the viewer cannot stop — a remote job, or
+  // a local one that leaves its work behind), which hides it. A wait with neither is a pure wait.
   const out =
     activity.cancel !== undefined ? (
       <Button type="button" variant="outline" size="sm" onClick={() => activity.cancel?.()}>

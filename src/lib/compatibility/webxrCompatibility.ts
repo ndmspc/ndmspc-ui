@@ -1,5 +1,3 @@
-import { Material } from "three";
-
 const isLocalDevHost =
   typeof window !== "undefined" &&
   ["localhost", "127.0.0.1", "::1"].includes(window.location.hostname);
@@ -7,8 +5,15 @@ const isLocalDevHost =
 const userAgent = typeof navigator !== "undefined" ? navigator.userAgent : "";
 const isHeadsetBrowser = /OculusBrowser|Quest|Meta Quest|Pico|VIVE|VR/i.test(userAgent);
 
-if (isLocalDevHost && typeof (Material.prototype as { onBuild?: unknown }).onBuild !== "function") {
-  (Material.prototype as { onBuild?: () => void }).onBuild = () => {};
+// three is only touched by this localhost emulator shim, and the 3D scenes that
+// need the patched prototype are lazy, so loading it here (not at module scope)
+// keeps the three.js stack out of the startup bundle.
+if (isLocalDevHost) {
+  void import("three").then(({ Material }) => {
+    if (typeof (Material.prototype as { onBuild?: unknown }).onBuild !== "function") {
+      (Material.prototype as { onBuild?: () => void }).onBuild = () => {};
+    }
+  });
 }
 
 export function isLegacyWebXRRuntime() {

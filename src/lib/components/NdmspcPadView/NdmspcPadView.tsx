@@ -174,6 +174,14 @@ export default function NdmspcPadView({
       window.dispatchEvent(new CustomEvent("ndmspc:scene-target", { detail: null }));
     };
   }, [show3D, sceneTarget]);
+  // The host can hand the pad back while the 3D viewer is still loading (its wait dialog offers
+  // Close): leaving 3D here dispatches the null target above, so the host stops waiting for a surface
+  // this pad no longer shows.
+  useEffect(() => {
+    const leave3D = () => setShow3D(false);
+    window.addEventListener("ndmspc:scene-cancel", leave3D);
+    return () => window.removeEventListener("ndmspc:scene-cancel", leave3D);
+  }, []);
   const dispatch = useMemo<NdmspcActionReporter>(
     () => (action, args) => {
       setActions((current) => [...current, actionLine(action, args)].slice(-ACTION_LOG_LIMIT));

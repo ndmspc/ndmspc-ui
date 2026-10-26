@@ -30,12 +30,19 @@ export default defineConfig({
       ],
     }),
     tailwindcss(),
-    dts({
-      tsconfigPath: "./tsconfig.app.json",
-      include: ["src/lib"],
-      insertTypesEntry: true,
-      bundleTypes: true,
-    }),
+    // The bundled type declarations are only needed for publishing; they are the
+    // slowest part of the library build. Local iterations can skip them with
+    // `SKIP_DTS=1 npm run build`.
+    ...(process.env.SKIP_DTS
+      ? []
+      : [
+          dts({
+            tsconfigPath: "./tsconfig.app.json",
+            include: ["src/lib"],
+            insertTypesEntry: true,
+            bundleTypes: true,
+          }),
+        ]),
   ],
   build: {
     chunkSizeWarningLimit: 1000,

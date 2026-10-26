@@ -28,7 +28,7 @@
  * `sessionStorage` because a provider redirect may drop the query (direct OIDC's
  * redirect URI is origin + pathname), and the room is entered once signed in.
  */
-import { useEffect, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
 
 import { Loader2, SearchX } from "lucide-react";
 
@@ -41,8 +41,12 @@ import { ROOM_ACCESS_PARAM, ROOM_LEVEL_PARAM, roomServingUrl } from "../../rooms
 import type { NdmspcToolsView } from "../../tools";
 import { messageOf } from "../../tools";
 import NdmspcLogin from "../NdmspcLogin/NdmspcLogin";
-import NdmspcRoom from "../NdmspcRoom/NdmspcRoom";
 import { Button } from "../ui/button";
+
+// The room (and, through it, the pads' ndmvr/jsroot stack) is only entered when a
+// room link is actually present, so its code is fetched then rather than with
+// every app load.
+const NdmspcRoom = lazy(() => import("../NdmspcRoom/NdmspcRoom"));
 
 /** The link a page was opened with: the room, the token that opens it, and its level. */
 export interface NdmspcRoomLinkValue {
@@ -272,15 +276,17 @@ export default function NdmspcRoomLink({
   };
 
   const room = (
-    <NdmspcRoom
-      apiUrl={roomServingUrl(baseUrl, link.room, link.token)}
-      accessLevel={link.level ?? undefined}
-      title={title ?? link.room}
-      toolsView={toolsView}
-      showUrl={false}
-      onExit={exit}
-      className={className}
-    />
+    <Suspense fallback={<CheckingRoom room={link.room} />}>
+      <NdmspcRoom
+        apiUrl={roomServingUrl(baseUrl, link.room, link.token)}
+        accessLevel={link.level ?? undefined}
+        title={title ?? link.room}
+        toolsView={toolsView}
+        showUrl={false}
+        onExit={exit}
+        className={className}
+      />
+    </Suspense>
   );
 
   // A writable link whose room the router no longer has: say so, and offer to create it. Everything
