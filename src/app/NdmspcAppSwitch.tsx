@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 
 import { cn } from "@/lib/utils";
 import {
@@ -12,7 +12,6 @@ import {
 } from "@/lib";
 import { env } from "@/lib/utils/runtimeEnv";
 import { runningEntry, uiVersionLabel } from "./version";
-import NdmspcNgntAppOld from "@/app_old/components/pages/NdmspcNgntAppOld";
 import {
   BrowserView,
   PadView,
@@ -33,6 +32,10 @@ interface VariantTab {
   key: Variant;
   label: string;
 }
+
+// The legacy app carries the 3D scene and the ndmvr stack; it is fetched only when
+// the tab is first opened (or immediately when it is the build's default service).
+const NdmspcNgntAppOld = lazy(() => import("@/app_old/components/pages/NdmspcNgntAppOld"));
 
 /**
  * The tabs offered: one per service this build lists in
@@ -140,20 +143,22 @@ export default function NdmspcAppSwitch({ hideNavigation = false }: { hideNaviga
             toolsView={ROOM_TOOLS_VIEW}
             showUserInfo={false}
           >
-            <div className="relative h-full w-full">
-              {HAS_LEGACY ? (
-                <div className={cn("absolute inset-0", variant !== "legacy" && "hidden")}>
-                  <NdmspcNgntAppOld />
-                </div>
-              ) : null}
-              {PANE_SERVICES.map((service) =>
-                variant === service.key ? (
-                  <div key={service.key} className="absolute inset-0">
-                    <ServicePane service={service} />
+            <Suspense fallback={null}>
+              <div className="relative h-full w-full">
+                {HAS_LEGACY ? (
+                  <div className={cn("absolute inset-0", variant !== "legacy" && "hidden")}>
+                    <NdmspcNgntAppOld />
                   </div>
-                ) : null,
-              )}
-            </div>
+                ) : null}
+                {PANE_SERVICES.map((service) =>
+                  variant === service.key ? (
+                    <div key={service.key} className="absolute inset-0">
+                      <ServicePane service={service} />
+                    </div>
+                  ) : null,
+                )}
+              </div>
+            </Suspense>
 
             {/* One tab is not a choice, so the bar is not offered: a build that serves a single view
                 shows that view and nothing to switch to. */}

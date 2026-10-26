@@ -13,7 +13,8 @@
  * arrives over the socket, and counts the seconds since it started. It is deliberately hard to leave —
  * outside presses and Escape are ignored. The ways out are the **Cancel** button (offered for an
  * operation that can be cancelled, i.e. the client's own, or a remote one seen by an owner) and, for a
- * remote wait the viewer cannot cancel, a **Close** that hides it for the rest of that job.
+ * wait the viewer cannot cancel, a **Close** that hides it for the rest of that job — or, for the
+ * client's own operation, runs the close its caller attached (leaving a download to finish, say).
  *
  * One block over the whole window, rather than one clipped to the panes: a screen that is only partly
  * dimmed reads as "the rest is still yours to click", whatever it actually does. What the room is doing

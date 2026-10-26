@@ -33,6 +33,18 @@ export interface NdmspcActivity {
    * operation that carries one.
    */
   cancel?: (() => void) | undefined;
+  /**
+   * Dismisses the wait when the work cannot be stopped but the viewer can get on without it. The
+   * overlay offers a Close button only for an operation that carries one; what closing leaves behind
+   * (a download still running, a switch reverted) is the caller's own to decide.
+   */
+  close?: (() => void) | undefined;
+  /**
+   * How long this operation must run before the overlay shows it, in milliseconds, when it differs
+   * from the overlay's own delay. `0` shows it at once — for a wait that is itself the feedback (the
+   * work can already be under way and there is nothing quicker to see).
+   */
+  delayMs?: number | undefined;
 }
 
 /** What the overlay renders. */
@@ -50,6 +62,10 @@ export interface NdmspcActivityOptions {
   describe?: string;
   /** How to cancel the operation, when it can be cancelled. */
   cancel?: () => void;
+  /** How to dismiss the wait, when the work cannot be stopped — see {@link NdmspcActivity.close}. */
+  close?: () => void;
+  /** How long it must run before it is shown, when that differs from the overlay's delay. */
+  delayMs?: number;
 }
 
 /** The handle a caller keeps to update or end what it began. */
@@ -87,6 +103,8 @@ export function beginActivity(options: NdmspcActivityOptions): NdmspcActivityHan
       describe: options.describe ?? "",
       startedAt: Date.now(),
       cancel: options.cancel,
+      close: options.close,
+      delayMs: options.delayMs,
     }),
   );
   rebuild();

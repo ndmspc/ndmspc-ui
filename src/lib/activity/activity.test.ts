@@ -48,6 +48,16 @@ describe("activity store", () => {
     expect(getActivityState().active?.label).not.toBe("once");
   });
 
+  it("carries the caller's close and show delay through the store", () => {
+    const close = vi.fn();
+    const handle = beginActivity({ label: "Scene · loading", close, delayMs: 0 });
+
+    expect(getActivityState().active?.close).toBe(close);
+    expect(getActivityState().active?.delayMs).toBe(0);
+
+    handle.end();
+  });
+
   it("ends every operation at once, and leaves the store empty", () => {
     beginActivity({ label: "reshape" });
     beginActivity({ label: "map" });
