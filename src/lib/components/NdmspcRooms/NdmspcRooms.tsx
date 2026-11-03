@@ -76,8 +76,8 @@ export interface NdmspcRoomsProps {
   /** Seconds between automatic refreshes (`0` = manual only). Defaults to `2`. */
   refreshSeconds?: number;
   /**
-   * How many room versions the update dialog lists before its menu scrolls. Defaults to ten: a
-   * deployment adds a tag per deploy, so the list grows without anyone deciding it should.
+   * How many room versions the update dialog lists before its menu scrolls. Defaults to ten: the
+   * configured history plus a room's own revisions can still make a long list.
    */
   versionRows?: number;
   /** Supplies the `Authorization` header; defaults to the auth context. */

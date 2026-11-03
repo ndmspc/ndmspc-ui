@@ -678,8 +678,8 @@ export interface UpdateRoomDialogProps {
   /** Whether an action is in flight in the view - the same flag the toolbar is disabled by. */
   busy: boolean;
   /**
-   * How many versions the menu shows before it scrolls. Defaults to {@link VERSION_ROWS}: a deployment
-   * collects one tag per deploy, so the list is worth capping.
+   * How many versions the menu shows before it scrolls. Defaults to {@link VERSION_ROWS}: the configured
+   * history plus a room's own revisions still make a long list, so it is worth capping.
    */
   versionRows?: number;
   /** What the in-flight action is doing, for the wait to say. */
@@ -765,8 +765,8 @@ export function UpdateRoomDialog({
   );
 
   /**
-   * What the room can be rolled onto, as one list: every tag this **deployment has rolled** (the router
-   * reads them from its own Revisions, newest first) then the images this room has already run, other
+   * What the room can be rolled onto, as one list: every tag the deployment's skeleton lists
+   * (`imageTags`, the configured version history) then the images this room has already run, other
    * than the one it holds.
    *
    * The deployment's tags come first because moving a room onto what the deployment runs now is the
@@ -872,9 +872,9 @@ export function UpdateRoomDialog({
               <SelectTrigger id="ndmspc-room-version" aria-label="Image">
                 <SelectValue />
               </SelectTrigger>
-              {/* A deployment's tag history is long (one per deploy), so the menu is sized in rows and
-                  scrolls for the rest: enough to see where the versions run, without a menu taller than
-                  the dialog it belongs to. */}
+              {/* The configured version history plus the room's own revisions can still outgrow the
+                  menu, so it is sized in rows and scrolls for the rest: enough to see where the versions
+                  run, without a menu taller than the dialog it belongs to. */}
               <SelectContent
                 style={{ maxHeight: `${versionRows * VERSION_ROW_PX + MENU_PADDING_PX}px` }}
               >
