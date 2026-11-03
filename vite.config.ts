@@ -10,9 +10,9 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 
 // Library build config (default).
 //
-// Builds the publishable NDMSPC UI library from `src/lib`. The legacy app used
-// as the demo page lives under `src/app_old` and is built by `vite.config.app.ts`
-// instead (see `npm run dev`, `npm run build:app`, `npm run preview`).
+// Builds the publishable NDMSPC UI library from `src/lib`. The demo page that
+// consumes it is built by `vite.config.app.ts` instead (see `npm run dev`,
+// `npm run build:app`, `npm run preview`).
 export default defineConfig({
   // The library must not publish the demo's static assets.
   publicDir: false,
@@ -22,7 +22,7 @@ export default defineConfig({
       presets: [
         // React Compiler is enforced for library code: a component that cannot
         // be compiled fails the build instead of silently shipping uncompiled.
-        // The demo/app config keeps the default lax behaviour for src/app_old.
+        // The demo/app config keeps the default lax behaviour.
         reactCompilerPreset({
           target: "19",
           panicThreshold: "all_errors",
@@ -79,7 +79,7 @@ export default defineConfig({
   resolve: {
     alias: {
       "@": resolve(__dirname, "./src"),
-      "@resvg/resvg-js": resolve(__dirname, "./src/app_old/lib/resvg-browser-stub.ts"),
+      "@resvg/resvg-js": resolve(__dirname, "./src/shims/resvg-browser-stub.ts"),
     },
     dedupe: ["three"],
   },

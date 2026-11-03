@@ -5,7 +5,6 @@
  * serves; each becomes a tab in `NdmspcAppSwitch`. The order is the tab order,
  * and the first entry is what loads first.
  *
- *   legacy       "Legacy" — the app under `app_old`, the original demo page
  *   rooms        "Current" — the room-management view (`NdmspcApp` rooted on rooms)
  *   room         "Room"  — the single-room view (`NdmspcApp`, `roomsEnabled={false}`)
  *   tools        "Tools" — the tool panel on its own, over its own websocket
@@ -13,8 +12,7 @@
  *   pad          "Pad"   — the viewport: one pad, a tab per renderer kind (self-contained)
  *
  * Nothing set, or nothing recognised, falls back to `room,tools`: the single-room
- * view and its tool panel, which is what the app is for. The legacy app is off
- * unless the list names it.
+ * view and its tool panel, which is what the app is for.
  */
 import { buildNdmspcAuthConfig, NdmspcAuthService } from "@/lib";
 import { env } from "@/lib/utils/runtimeEnv";

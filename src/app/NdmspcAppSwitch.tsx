@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 
 import { cn } from "@/lib/utils";
 import {
@@ -33,31 +33,17 @@ interface VariantTab {
   label: string;
 }
 
-// The legacy app carries the 3D scene and the ndmvr stack; it is fetched only when
-// the tab is first opened (or immediately when it is the build's default service).
-const NdmspcNgntAppOld = lazy(() => import("@/app_old/components/pages/NdmspcNgntAppOld"));
-
 /**
  * The tabs offered: one per service this build lists in
- * `VITE_NDMSPC_SERVICES`, in that order. "Legacy" (the app under `app_old`) is
- * one of them, offered only when the list names it.
+ * `VITE_NDMSPC_SERVICES`, in that order.
  */
 const VARIANTS: readonly VariantTab[] = SERVICES.map((service) => ({
   key: service.key,
   label: service.label,
 }));
 
-/** Whether this build offers the legacy app at all. */
-const HAS_LEGACY = SERVICES.some((service) => service.key === "legacy");
-
-/** The services shown as ordinary panes; the legacy app is mounted separately. */
-const PANE_SERVICES = SERVICES.filter((service) => service.key !== "legacy");
-
 /** Tab keys that have been renamed, so a stored choice still means something. */
-const RENAMED = new Map<string, Variant>([
-  ["classic", "legacy"],
-  ["next", "rooms"],
-]);
+const RENAMED = new Map<string, Variant>([["next", "rooms"]]);
 
 /** What loads before the user picks a tab: the first service in the list. */
 const DEFAULT_VARIANT: Variant = SERVICES[0].key;
@@ -117,11 +103,7 @@ export default function NdmspcAppSwitch({ hideNavigation = false }: { hideNaviga
           returning reconnects and re-lists (its `session.dispose()` closes the
           socket). Nothing is lost that matters: the views are env-driven, and
           the auth session is shared, so a returning view is authenticated at
-          once rather than flashing the sign-in card.
-          The legacy app, when the list offers it, is the exception — it stays
-          mounted, because a hidden WebGL canvas is far cheaper to keep than to
-          rebuild, and `hidden` (display:none) rather than `invisible` keeps its
-          painted layers from lingering over the active view. */}
+          once rather than flashing the sign-in card. */}
       {/* The app's chrome: one bar at the top owning the brand, Help and the account/preferences
           menu (user, analytics, theme). The views keep their own toolbars below it, and the user is
           shown here only — `showUserInfo={false}` stops the views repeating it. */}
@@ -145,12 +127,7 @@ export default function NdmspcAppSwitch({ hideNavigation = false }: { hideNaviga
           >
             <Suspense fallback={null}>
               <div className="relative h-full w-full">
-                {HAS_LEGACY ? (
-                  <div className={cn("absolute inset-0", variant !== "legacy" && "hidden")}>
-                    <NdmspcNgntAppOld />
-                  </div>
-                ) : null}
-                {PANE_SERVICES.map((service) =>
+                {SERVICES.map((service) =>
                   variant === service.key ? (
                     <div key={service.key} className="absolute inset-0">
                       <ServicePane service={service} />
@@ -237,7 +214,7 @@ export default function NdmspcAppSwitch({ hideNavigation = false }: { hideNaviga
   );
 }
 
-/** The view a service shows; `legacy` is mounted separately, so it never arrives here. */
+/** The view a service shows. */
 function ServicePane({ service }: { service: NdmspcService }) {
   if (service.key === "rooms") return <RoomsView />;
   if (service.key === "room") return <RoomView />;
@@ -251,7 +228,7 @@ function ServicePane({ service }: { service: NdmspcService }) {
 
 /**
  * The stored tab, when it is still one of the offered ones — "next" was the rooms
- * view before it became a service of its own, and "classic" is now "legacy".
+ * view before it became a service of its own.
  */
 function readStoredVariant(): Variant {
   try {
