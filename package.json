@@ -41,7 +41,7 @@
   },
   "dependencies": {
     "@base-ui/react": "^1.8.0",
-    "@ndmspc/ndmvr": "v1.4.0-rc.3",
+    "@ndmspc/ndmvr": "v1.4.0",
     "@tailwindcss/vite": "^4.3.0",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
