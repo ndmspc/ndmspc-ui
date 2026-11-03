@@ -1,4 +1,4 @@
 {
   "$schema": "./node_modules/oxfmt/configuration_schema.json",
-  "ignorePatterns": ["dist/**", "page-dist/**", "src/app_old/**"]
+  "ignorePatterns": ["dist/**", "page-dist/**"]
 }

@@ -6,9 +6,8 @@ import babel from "@rolldown/plugin-babel";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 
-// Demo/application build config.
+// Demo/application build config: the page that consumes the library in `src/lib`.
 //
-// Everything under `src/app_old` is the legacy NDMSPC app kept as the demo page.
 // `vite.config.ts` (default) builds the publishable library instead — this file
 // is used by `npm run dev`, `npm run build:app` and `npm run preview`.
 
@@ -54,10 +53,7 @@ export default defineConfig({
   resolve: {
     alias: {
       "@": path.resolve(import.meta.dirname, "./src"),
-      "@resvg/resvg-js": path.resolve(
-        import.meta.dirname,
-        "./src/app_old/lib/resvg-browser-stub.ts",
-      ),
+      "@resvg/resvg-js": path.resolve(import.meta.dirname, "./src/shims/resvg-browser-stub.ts"),
     },
     // Three is also a peer of the library; one instance in dev avoids duplicate
     // state (WebGL contexts) and double prebundling.
@@ -95,7 +91,7 @@ export default defineConfig({
     outDir: "dist",
     emptyOutDir: false,
     // The 3D stack and `@ndmspc/ndmvr`'s bundled dist are inherently large and load lazily with the
-    // pads/legacy app (they are single pre-bundled modules, so no chunking can split them further);
+    // pads (they are single pre-bundled modules, so no chunking can split them further);
     // a multi-MB lazy chunk is expected here, not a regression to chase, so the noise floor is set
     // above what this app legitimately emits.
     chunkSizeWarningLimit: 13000,
@@ -121,33 +117,18 @@ export default defineConfig({
         // fetched before the app runs. Automatic splitting keeps the shims in
         // small shared chunks, so the 3D stack (three.js, react-three-fiber,
         // uikit) and `@ndmspc/ndmvr` stay out of the startup graph entirely;
-        // they load with the pads and the legacy app, which are the only views
-        // that use them.
+        // they load with the pads, the only view that uses them.
       },
     },
   },
   optimizeDeps: {
     exclude: ["@resvg/resvg-js"],
     // Pre-bundle what the shell and the first views need at dev-server start, so
-    // a cold start does not wait on discovery, and opening the pads/legacy app
+    // a cold start does not wait on discovery, and opening the pads
     // does not trigger the optimize + full-reload round-trip. The renderers'
     // own dynamic imports (mermaid, marked, katex) are left to on-demand
     // discovery to keep the cold start quick.
-    include: [
-      "react",
-      "react-dom",
-      "three",
-      "zustand",
-      "axios",
-      "@ndmspc/ndmvr",
-      "keycloak-js",
-      "framer-motion",
-      "react-hook-form",
-      "lucide-react",
-      "@react-three/fiber",
-      "@react-three/drei",
-      "@react-three/uikit",
-    ],
+    include: ["react", "react-dom", "three", "@ndmspc/ndmvr", "keycloak-js", "lucide-react"],
   },
   ssr: {
     // Skip node modules that cause OOM

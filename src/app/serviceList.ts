@@ -7,15 +7,7 @@
 import type { NdmspcToolsView } from "@/lib";
 
 /** A view this build can show. */
-export type NdmspcServiceKey =
-  | "legacy"
-  | "rooms"
-  | "room"
-  | "tools"
-  | "pad"
-  | "schema"
-  | "browser"
-  | "stats";
+export type NdmspcServiceKey = "rooms" | "room" | "tools" | "pad" | "schema" | "browser" | "stats";
 
 /** One offered view, as a tab. */
 export interface NdmspcService {
@@ -28,7 +20,6 @@ export interface NdmspcService {
 
 /** Label per service; the values accepted in the list. */
 export const SERVICE_LABELS: Record<NdmspcServiceKey, string> = {
-  legacy: "Legacy",
   rooms: "Current",
   room: "Room",
   tools: "Tools",
@@ -47,13 +38,11 @@ const FALLBACK: readonly NdmspcService[] = [
 /**
  * Parses the service list: comma-separated keys, in tab order, with an optional
  * `:http` transport on `tools`. Unknown and repeated entries are dropped; an
- * empty result falls back to `room,tools` (the legacy app stays off unless the
- * list names it).
+ * empty result falls back to `room,tools`.
  */
 export function servicesFromEnv(value: string | undefined): NdmspcService[] {
   const services: NdmspcService[] = [];
   const known: readonly NdmspcServiceKey[] = [
-    "legacy",
     "rooms",
     "room",
     "tools",

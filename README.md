@@ -23,7 +23,7 @@ each WebSocket connection must authenticate before it can exchange traffic:
 3. when the Keycloak token is refreshed, the UI re-authenticates on the same
    connection (the refreshed token must keep the same JWT `sub`).
 
-This handshake is implemented in `src/lib/wsAuthManager.ts`. A short grace
+This handshake is implemented in `src/lib/room/NdmspcWsClient.ts`. A short grace
 period distinguishes anonymous servers (they send `welcome` immediately) from
 auth-enabled ones (they stay silent until authenticated), so servers started
 without Keycloak keep working with no code change. When a server demands
@@ -102,8 +102,7 @@ plus `VITE_KEYCLOAK_IDPS="cern|CERN,google|Google"` for brokered buttons, direct
 CERN via `VITE_CERN_OIDC_ISSUER` / `VITE_CERN_OIDC_CLIENT` (optional
 `VITE_CERN_OIDC_TOKEN_ENDPOINT` to route the exchange through a proxy), and
 `VITE_X509_PROBE_URL`. The Next view (`NdmspcApp`) is gated behind
-`NdmspcLogin`, and Keycloak in the legacy `src/app_old` app is disabled so only
-one `keycloak-js` client owns the OAuth redirect.
+`NdmspcLogin`.
 
 ## Room management
 
@@ -238,7 +237,7 @@ comes back. `ndmspc-room-tui --owner <email>` acts the same way from a terminal.
 
 The library ships its own shadcn/ui primitives in `src/lib/components/ui/`
 (`button`, `input`, `label`, `dialog`, `alert-dialog`, `tooltip`), generated for
-**Base UI** (`@base-ui/react`) — not Radix, which the legacy demo app still uses.
+**Base UI** (`@base-ui/react`); `radix-ui` backs only the ported `tabs` primitive.
 They are **internal**: they back the library's components (the room dialogs and
 tooltips) and are not exported from the package, so the public surface stays
 small.

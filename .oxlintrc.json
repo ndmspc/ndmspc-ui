@@ -7,7 +7,7 @@
   "env": {
     "builtin": true
   },
-  "ignorePatterns": ["dist", "page-dist", "src/app_old"],
+  "ignorePatterns": ["dist", "page-dist"],
   "overrides": [
     {
       "files": ["**/*.{ts,tsx}"],
