@@ -102,7 +102,9 @@ build-page:
   script:
     - "sed -i -e 's/^  \\\"version\\\".*/  \\\"version\\\": \\\"'${CI_COMMIT_REF_NAME/v/}'\\\",/g' package.json"
     - CI=true npm ci
-    - CI=true npm run build:page
+    # Stamp the tag being released, not `git describe`: two tags can point at one commit
+    # (v1.4.2 annotated + v1.4.3 lightweight), and describe then picks the annotated one.
+    - CI=true VITE_APP_VERSION="${CI_COMMIT_REF_NAME#v}" npm run build:page
     - tar -czf ndmspc-ui-page.tar.gz -C page-dist .
     - |
       curl --fail --location --header "JOB-TOKEN: ${CI_JOB_TOKEN}" \
@@ -169,7 +171,7 @@ release-next:
   script:
     - "sed -i -e 's/^  \\\"version\\\".*/  \\\"version\\\": \\\"0.0.0-next.'${CI_PIPELINE_IID}'\\\",/g' package.json"
     - CI=true npm ci
-    - CI=true npm run build:page
+    - CI=true VITE_APP_VERSION="0.0.0-next.${CI_PIPELINE_IID}" npm run build:page
     - tar -czf ndmspc-ui-page.tar.gz -C page-dist .
     # Drop the previous "next" package so the upload replaces it cleanly
     # (the registry would otherwise keep two files with the same name).
