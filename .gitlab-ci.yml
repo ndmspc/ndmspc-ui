@@ -4,9 +4,19 @@
 # branch pipeline is the merge gate here (see the note above `test`), so
 # merge-request pipelines are switched off entirely. Tags must stay allowed: they
 # publish the npm package and the packaged page.
+#
+# Only feature branches and `develop` get a pipeline. `main` and the
+# `v<version>-patch` maintenance branches (v1.4-patch, v1.4.0-patch, ...) just
+# receive merges that already passed in their source branch pipeline, and the
+# published artifacts are built from `develop` (pages, release-next) or from
+# tags, so running a pipeline there would only repeat work.
 workflow:
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      when: never
+    - if: $CI_COMMIT_BRANCH == "main"
+      when: never
+    - if: $CI_COMMIT_BRANCH =~ /^v.*-patch$/
       when: never
     - if: $CI_COMMIT_TAG
     - if: $CI_COMMIT_BRANCH
@@ -26,9 +36,7 @@ stages:
 # Gate job. Format and lint run first so a cheap oxfmt/oxlint finding fails
 # before the expensive builds. This is the only place format and lint are
 # enforced (the local pre-commit hook is skipped by `git commit --no-verify`).
-# On main only lint and format run: the branch pipeline must already have
-# passed, so the builds would just duplicate `pages`/`release-next`. Tags only
-# publish artifacts.
+# Tags only publish artifacts.
 test:
   stage: build
   image: $IMAGE
@@ -39,13 +47,10 @@ test:
     - CI=true npm run fmt:check
     - CI=true npm run lint
     - CI=true npm test
-    - if [ -z "$SKIP_BUILD" ]; then CI=true npm run build && CI=true npm run build:app; fi
+    - CI=true npm run build && CI=true npm run build:app
   rules:
     - if: "$CI_COMMIT_TAG"
       when: never
-    - if: "$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH"
-      variables:
-        SKIP_BUILD: "1"
     - when: on_success
 
 cache:
@@ -197,9 +202,9 @@ release-page:
   only:
     - tags
 
-# Publishes the page built from the default branch to a single over-writable
-# "next" slot in the Generic Package Registry. Each run deletes the previous
-# "next" package first, so the download URL always serves the newest main build:
+# Publishes the page built from `develop` to a single over-writable "next" slot
+# in the Generic Package Registry. Each run deletes the previous "next" package
+# first, so the download URL always serves the newest build:
 #   $CI_API_V4_URL/projects/$CI_PROJECT_ID/packages/generic/ndmspc-ui-page/next/ndmspc-ui-page.tar.gz
 release-next:
   stage: deploy
