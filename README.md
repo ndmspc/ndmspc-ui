@@ -360,16 +360,40 @@ https://gitlab.com/api/v4/projects/ndmspc%2Fndmspc-ui/packages/generic/ndmspc-ui
 
 (use `permalink/latest` in place of `<tag>` to always follow the newest release)
 
-For a rolling development pointer, every build of `main` is published by the
+Three names describe what is downloadable:
+
+| Name          | What it serves                                  | Moved by                                  |
+| ------------- | ----------------------------------------------- | ----------------------------------------- |
+| `v1.4.5`      | that tag's page, never overwritten              | the tag's own pipeline                    |
+| `v1.4-stable` | the newest `v1.4.x` page, pre-releases included | every `v1.4.*` tag (`release-stable`)     |
+| `next`        | the newest `develop` build                      | every `develop` pipeline (`release-next`) |
+
+`v1.4-stable` is what lets ndmspc release a 1.4 patch without ndmspc-ui being
+tagged again: ndmspc asks for its own `v1.4.5`, falls back to `v1.4-stable`, and
+only then to `next`. The slot is over-written in place (the previous package
+version is deleted first), so downloading it always yields the latest page of
+the series:
+
+```
+https://gitlab.com/api/v4/projects/ndmspc%2Fndmspc-ui/packages/generic/ndmspc-ui-page/v1.4-stable/ndmspc-ui-page.tar.gz
+```
+
+The page keeps the version of the tag it was built from (a `v1.4-stable` download
+still shows `UI v1.4.5` in the user menu). Two consequences: rebuilding an older
+series tag after a newer one moves the slot backwards (the last pipeline wins),
+and `v1.5-stable` only appears with the first 1.5 tag. Pin an exact tag when a
+byte-identical page matters.
+
+For a rolling development pointer, every build of `develop` is published by the
 `release-next` job to a single over-writable `next` slot in the Generic Package
-Registry, so the URL always serves the latest `main` page:
+Registry, so the URL always serves the latest `develop` page:
 
 ```
 https://gitlab.com/api/v4/projects/ndmspc%2Fndmspc-ui/packages/generic/ndmspc-ui-page/next/ndmspc-ui-page.tar.gz
 ```
 
 Point `_ui_url` above at that URL instead of the release downloads path to track
-`main` (substitute the numeric project id for `ndmspc%2Fndmspc-ui` if you prefer).
+`develop` (substitute the numeric project id for `ndmspc%2Fndmspc-ui` if you prefer).
 
 The archive extracts to a ready-to-serve web root (`index.html` + `assets/`).
 A minimal CMake consumption looks like:

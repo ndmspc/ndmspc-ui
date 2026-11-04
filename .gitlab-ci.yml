@@ -110,8 +110,47 @@ build-page:
       curl --fail --location --header "JOB-TOKEN: ${CI_JOB_TOKEN}" \
         --upload-file ndmspc-ui-page.tar.gz \
         "${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/ndmspc-ui-page/${CI_COMMIT_TAG}/ndmspc-ui-page.tar.gz"
+  artifacts:
+    paths:
+      - ndmspc-ui-page.tar.gz
+    expire_in: 1 week
   only:
     - tags
+
+# Re-publishes the tag's page under <major>.<minor>-stable (v1.4.3 -> v1.4-stable), so
+# ndmspc 1.4.x builds can use the newest 1.4 page without an ndmspc-ui tag per ndmspc
+# tag. The concrete tag keeps its own immutable package (build-page); this slot is
+# replaced each time, like `next`. Pre-release tags move it too: it names the newest
+# published page of the series, final or not.
+release-stable:
+  stage: deploy
+  image: $IMAGE
+  tags:
+    - ndmspc-hosted
+  needs:
+    - build-page
+  # Serialises concurrent tag pipelines: the delete-then-upload below is not atomic.
+  resource_group: release-stable
+  rules:
+    - if: '$CI_COMMIT_TAG =~ /^v?[0-9]+\.[0-9]+\.[0-9]+(-.+)?$/'
+  script:
+    - SERIES="v$(echo "$CI_COMMIT_TAG" | sed -E 's/^v?([0-9]+\.[0-9]+)\..*/\1/')"
+    - export STABLE="${SERIES}-stable"
+    - echo "Publishing ${STABLE} from ${CI_COMMIT_TAG}"
+    # Drop the previous package version so the upload replaces it cleanly (the registry
+    # would otherwise keep two files with the same name), same as release-next.
+    - |
+      PACKAGE_ID=$(node -e 'const [u,t]=process.argv.slice(1);fetch(u,{headers:{"JOB-TOKEN":t}}).then(r=>r.json()).then(l=>{const p=(l||[]).find(x=>x.name==="ndmspc-ui-page"&&x.version===process.env.STABLE);if(p)console.log(p.id)})' \
+        "${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages?package_type=generic&package_name=ndmspc-ui-page&package_version=${STABLE}" \
+        "${CI_JOB_TOKEN}")
+      if [ -n "$PACKAGE_ID" ]; then
+        curl --fail --silent --request DELETE --header "JOB-TOKEN: ${CI_JOB_TOKEN}" \
+          "${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/${PACKAGE_ID}"
+      fi
+    - |
+      curl --fail --location --header "JOB-TOKEN: ${CI_JOB_TOKEN}" \
+        --upload-file ndmspc-ui-page.tar.gz \
+        "${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/ndmspc-ui-page/${STABLE}/ndmspc-ui-page.tar.gz"
 
 # Creates the tag's GitLab Release and links the packaged page. The asset points
 # at the package URL rather than a job artifact, so it never expires.
