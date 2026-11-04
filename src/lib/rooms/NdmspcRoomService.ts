@@ -626,6 +626,11 @@ export class NdmspcRoomService {
       this.busy = false;
       this.setState({ busy: false });
       await this.loadList();
+      // A timer set before the action may still hold the slow floor (nothing was unsettled then):
+      // start the next read from now, so a room that is being created is polled at the configured
+      // rate instead of waiting out the old deadline.
+      this.clearTimer();
+      this.schedule();
     }
     return failure;
   }
@@ -633,18 +638,23 @@ export class NdmspcRoomService {
   private async loadList(): Promise<void> {
     if (this.listing) return;
     this.listing = true;
+    // Abort the request itself on timeout, not just stop waiting for it: a request left pending
+    // holds a dead connection (the router rolled, a socket went away) and the next attempt would
+    // queue behind it. Aborting lets the next poll start a fresh one.
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), LIST_TIMEOUT_MS);
     try {
-      // A cheap read, and the thing the whole view waits on, so it is given a short leash. A router whose
-      // threads are all held refuses the connection and the client then waits for one to free - which may
-      // be never - so without this the view would sit on the client's own five minutes with every action
-      // queued behind it. Timing out says what happened and leaves the next tick to try again.
-      const list = await withTimeout(this.client.list(), LIST_TIMEOUT_MS, "the room list");
-      // Drop the "connecting" placeholder once the router answered; every other
-      // message is a deliberate action result and is kept.
-      const message =
-        this.snapshot.message === CONNECTING_MESSAGE
-          ? this.announceFailures(list.rooms)
-          : this.snapshot.message;
+      // A cheap read, and the thing the whole view waits on, so it is given a short leash. A router
+      // whose threads are all held refuses the connection and the client then waits for one to free
+      // - which may be never - so without this the view would sit on the client's own five minutes
+      // with every action queued behind it. A timeout says what happened and leaves the next tick to
+      // try again.
+      const list = await this.client.list(controller.signal);
+      // Drop the "connecting" placeholder once the router answered, and let a waiting the message
+      // announces end with the waiting itself: a poll must clear `preparing X` the same way a push
+      // does, or a create whose push is a tick late would keep the words on screen after the row is
+      // already ready. Every other message is a deliberate action result and is kept.
+      const message = this.announceFailures(list.rooms);
       // The router's answer decides whether this is an admin *before* the list is filtered: on the
       // first load the stored snapshot does not know yet, and filtering first showed an admin only
       // their own rooms until the next refresh.
@@ -671,8 +681,18 @@ export class NdmspcRoomService {
         lastUpdated: clockNow(),
       });
     } catch (error) {
-      this.handleError(error);
+      // The handshake may have been pinned to a connection that is gone: drop it so the next poll
+      // starts a fresh one instead of waiting out the same dead socket again.
+      this.client.reset();
+      if (controller.signal.aborted) {
+        this.handleError(
+          new Error(`the room list did not answer within ${LIST_TIMEOUT_MS / 1000}s`),
+        );
+      } else {
+        this.handleError(error);
+      }
     } finally {
+      clearTimeout(timer);
       this.listing = false;
     }
   }
@@ -838,9 +858,17 @@ export class NdmspcRoomService {
       ttl: list.ttl,
       admin: typeof list.admin === "boolean" ? list.admin : this.snapshot.admin,
       guest: typeof list.guest === "boolean" ? list.guest : this.snapshot.guest,
-      profiles: list.profiles ?? this.snapshot.profiles,
+      // A registry-only push leaves these out; an empty list is what the reader gives an absent
+      // one, so keep what the last full list said rather than blanking the create/update dialogs.
+      profiles:
+        list.profiles !== undefined && Object.keys(list.profiles).length > 0
+          ? list.profiles
+          : this.snapshot.profiles,
       defaultProfile: list.defaultProfile ?? this.snapshot.defaultProfile,
-      imageTags: list.imageTags ?? this.snapshot.imageTags,
+      imageTags:
+        list.imageTags !== undefined && list.imageTags.length > 0
+          ? list.imageTags
+          : this.snapshot.imageTags,
       currentTag: list.currentTag ?? this.snapshot.currentTag,
       currentImage: list.currentImage ?? this.snapshot.currentImage,
       connected: true,
@@ -937,18 +965,23 @@ export class NdmspcRoomService {
    * How long to wait before reading the list again.
    *
    * The push, when it is live, is what makes a change appear - so a watching view only needs the net
-   * under it, and takes the slow floor whatever is happening. Without the push, the configured interval
-   * is used while a room is still being created (a create whose row is `preparing`, or one waiting for
-   * cluster resources), and a slower one otherwise: the list rarely changes by itself, and the router
-   * serves one request at a time, so polling it hard spends the room's own requests for nothing.
+   * under it. A room still being created is the exception: the push is one publish tick behind, and a
+   * create is the one moment its row matters, so the configured interval carries it even while
+   * watching. Without the push the same interval covers a room waiting for cluster resources; the
+   * list rarely changes by itself otherwise, and polling it hard spends the router's requests for
+   * nothing.
    */
   private pollIntervalMs(): number {
     const configured = this.refreshSeconds * 1000;
     const slow = Math.max(configured * 4, 20000);
+    const preparing =
+      this.asked.size > 0 ||
+      this.snapshot.rooms.some((room) => room.preparing || room.state === "preparing");
+    // A failed read is retried at the configured rate too: otherwise a create whose first poll
+    // failed would wait out the slow floor before anyone looked again.
+    if (preparing || this.snapshot.error !== "") return configured;
     if (this.snapshot.watching) return slow;
-    const unsettled = this.snapshot.rooms.some(
-      (room) => room.preparing || room.state === "preparing" || room.state === "pending",
-    );
+    const unsettled = this.snapshot.rooms.some((room) => room.state === "pending");
     return unsettled ? configured : slow;
   }
 
@@ -987,34 +1020,12 @@ export class NdmspcRoomService {
 }
 
 /**
- * How long the list read may take. Short on purpose: it is a cheap read, it is what the whole view waits
- * on, and a router that is not answering must not hold the view - see `loadList`.
+ * How long the list read may take. Short on purpose: it is a cheap read, it is what the whole view
+ * waits on, and a router that is not answering must not hold the view - see `loadList`. A request
+ * that exceeds this is aborted, so the next poll starts a fresh connection instead of queueing
+ * behind a dead one.
  */
-const LIST_TIMEOUT_MS = 15_000;
-
-/**
- * `promise`, or a rejection after `ms` - whichever comes first.
- *
- * The work is not cancelled, only stopped being waited on: the point is that a caller is never held by a
- * reply that is not coming, not that the request is taken back.
- */
-function withTimeout<T>(promise: Promise<T>, ms: number, what: string): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => {
-      reject(new Error(`${what} did not answer within ${Math.round(ms / 1000)}s`));
-    }, ms);
-    promise.then(
-      (value) => {
-        clearTimeout(timer);
-        resolve(value);
-      },
-      (error: unknown) => {
-        clearTimeout(timer);
-        reject(error instanceof Error ? error : new Error(String(error)));
-      },
-    );
-  });
-}
+const LIST_TIMEOUT_MS = 5_000;
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : "Unknown error";

@@ -369,10 +369,10 @@ Three names describe what is downloadable:
 | `next`        | the newest `develop` build                      | every `develop` pipeline (`release-next`) |
 
 `v1.4-stable` is what lets ndmspc release a 1.4 patch without ndmspc-ui being
-tagged again: ndmspc asks for its own `v1.4.5`, falls back to `v1.4-stable`, and
-only then to `next`. The slot is over-written in place (the previous package
-version is deleted first), so downloading it always yields the latest page of
-the series:
+tagged again: ndmspc asks for `v1.4-stable` first, falls back to its exact tag
+page (`v1.4.5`) when the series slot does not exist, and only then to `next`.
+The slot is over-written in place (the previous package version is deleted
+first), so downloading it always yields the latest page of the series:
 
 ```
 https://gitlab.com/api/v4/projects/ndmspc%2Fndmspc-ui/packages/generic/ndmspc-ui-page/v1.4-stable/ndmspc-ui-page.tar.gz

@@ -29,7 +29,30 @@ function serviceAnswering(
   service: NdmspcRoomService;
 } {
   const calls: { name: string; args: Record<string, unknown> }[] = [];
-  const fetchImpl = vi.fn(async (_url: string, init: RequestInit) => {
+  const fetchImpl = vi.fn(async (url: string, init: RequestInit) => {
+    const href = String(url);
+    // The list is a plain GET on the router's own action (see NdmspcRoomClient.list): it answers
+    // the handler envelope directly, with no MCP handshake.
+    if (href.endsWith("/api/ndmspc/room/list")) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ result: "success", payload: listPayload }),
+      };
+    }
+    // The mutating room actions are plain POSTs on the same `/api` routes (see requestPayload),
+    // named here the way the MCP tool calls were so the tests read the same.
+    const action = href.match(/\/api\/ndmspc\/room\/([a-z]+)$/);
+    if (action !== null && (init.method ?? "GET") === "POST") {
+      const name = `ndmspc_room_${action[1]}`;
+      const args = JSON.parse(String(init.body)) as Record<string, unknown>;
+      calls.push({ name, args });
+      const answer = respond(name, args);
+      const handler = answer.ok
+        ? { result: "success", payload: answer.payload }
+        : { result: "failure", code: answer.code, error: answer.error };
+      return { ok: true, status: 200, json: async () => handler };
+    }
     const request = JSON.parse(String(init.body)) as {
       method: string;
       params: Record<string, unknown>;
