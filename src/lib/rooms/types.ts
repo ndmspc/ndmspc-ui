@@ -162,6 +162,12 @@ export interface NdmspcRoomInfo {
   code: string;
   /** Epoch seconds the creation began. */
   startedAt: number;
+  /**
+   * Seconds the router took from the creation start to the room being ready, as the router measured
+   * it. Absent while it is still starting, for a room that failed or is pending, and for one the
+   * router adopted without its start (a router restart forgets it).
+   */
+  startedIn?: number;
   /** The tokens that open the room; absent for a room that enforces nothing. */
   access?: NdmspcRoomAccess;
   /** What the room's Service declares it may use; absent for one that declares nothing. */

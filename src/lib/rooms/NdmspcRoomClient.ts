@@ -54,6 +54,13 @@ const CLIENT_VERSION = (import.meta.env.VITE_APP_VERSION as string | undefined) 
  */
 const DEFAULT_TIMEOUT_MS = 300_000;
 
+/**
+ * How long the MCP handshake may take. A handshake is a single cheap round-trip, so a pending one is a
+ * dead connection (the router rolled, or a socket went away) - not slow work. Bounding it lets the next
+ * call open a fresh connection instead of waiting out the five-minute call budget.
+ */
+const INITIALIZE_TIMEOUT_MS = 3_000;
+
 /** A room router error: a handler failure, an authentication rejection or a transport problem. */
 export class NdmspcRoomError extends Error {
   /** Router error code, when one was reported (`no_capacity`, `token_expired`, …). */
@@ -115,9 +122,109 @@ export class NdmspcRoomClient {
     return this.endpoint;
   }
 
-  /** Lists the rooms the router is tracking, with the idle TTL. */
-  async list(): Promise<NdmspcRoomList> {
-    return this.roomList(await this.callTool("ndmspc_room_list", { method: "GET" }));
+  /**
+   * Lists the rooms the router is tracking, with the idle TTL.
+   *
+   * A plain GET on the router's own action, not an MCP `tools/call`: the list is what a view polls
+   * while a room starts, and a GET has no session handshake that can get stuck (and is safe to
+   * retry). The handler answers the same envelope the MCP call carries.
+   */
+  async list(signal?: AbortSignal): Promise<NdmspcRoomList> {
+    return this.roomList(await this.requestPayload("ndmspc/room/list", "GET", {}, signal));
+  }
+
+  /**
+   * Calls one of the router's own room actions and returns its payload.
+   *
+   * These are plain `/api/ndmspc/room/...` endpoints, not MCP `tools/call`: they answer the same
+   * handler envelope, the server injects the verified identity, and there is no MCP session
+   * handshake to get stuck on a connection that is gone (the failure an update used to hit).
+   */
+  private async requestPayload(
+    path: string,
+    method: "GET" | "POST",
+    args: Record<string, unknown>,
+    signal?: AbortSignal,
+  ): Promise<Record<string, unknown>> {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+    const forwardAbort = () => controller.abort();
+    if (signal !== undefined) {
+      if (signal.aborted) controller.abort();
+      else signal.addEventListener("abort", forwardAbort, { once: true });
+    }
+    const owner = this.getOwner();
+    const email = this.getOwnerEmail();
+    const body = {
+      ...args,
+      client: CLIENT_NAME,
+      client_version: CLIENT_VERSION,
+      ...(owner === "" ? {} : { owner }),
+      ...(email === "" || email === owner ? {} : { owner_email: email }),
+    };
+    try {
+      const response = await this.fetchImpl(`${this.apiBase}/api/${path}`, {
+        method,
+        headers: {
+          Accept: "application/json",
+          ...(method === "GET" ? {} : { "Content-Type": "application/json" }),
+          ...this.getAuthHeaders(),
+        },
+        ...(method === "GET" ? {} : { body: JSON.stringify(body) }),
+        signal: controller.signal,
+        credentials: this.credentials,
+      });
+      if (!response.ok) {
+        throw new NdmspcRoomError(
+          `The room router answered HTTP ${response.status}`,
+          "",
+          response.status,
+        );
+      }
+      const json: unknown = await response.json().catch(() => null);
+      if (!isRecord(json)) {
+        throw new NdmspcRoomError(
+          "The room router returned an invalid JSON response",
+          "",
+          response.status,
+        );
+      }
+      if (isRecord(json["error"])) {
+        const error = json["error"];
+        throw new NdmspcRoomError(
+          asString(error["message"]) || "The room router rejected the request",
+          asString(error["code"]),
+          response.status,
+        );
+      }
+      if (json["result"] !== "success") {
+        throw new NdmspcRoomError(
+          asString(json["error"]) || "The room router refused the request",
+          asString(json["code"]),
+          response.status,
+        );
+      }
+      return asRecord(json["payload"]);
+    } catch (error) {
+      if (error instanceof NdmspcRoomError) throw error;
+      if (error instanceof DOMException && error.name === "AbortError") {
+        throw new NdmspcRoomError(`The room router did not answer within ${this.timeoutMs} ms`);
+      }
+      throw new NdmspcRoomError(
+        error instanceof Error ? error.message : "Cannot reach the room router",
+      );
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", forwardAbort);
+    }
+  }
+
+  /**
+   * Drops the MCP handshake so the next call starts a new one. A handshake pinned to a connection
+   * that is gone (the router rolled, a socket died) must not be reused by every later call.
+   */
+  reset(): void {
+    this.initializePromise = null;
   }
 
   /**
@@ -217,8 +324,7 @@ export class NdmspcRoomClient {
     room: string,
     options: { wait?: boolean; profile?: string } = {},
   ): Promise<NdmspcRoomOpen> {
-    const payload = await this.callTool("ndmspc_room_open", {
-      method: "POST",
+    const payload = await this.requestPayload("ndmspc/room/open", "POST", {
       room,
       wait: options.wait ?? false,
       // Only sent when asked for: without it the router keeps the profile the room already has, and
@@ -255,8 +361,7 @@ export class NdmspcRoomClient {
       token?: string;
     } = {},
   ): Promise<NdmspcRoomUpgrade> {
-    const payload = await this.callTool("ndmspc_room_upgrade", {
-      method: "POST",
+    const payload = await this.requestPayload("ndmspc/room/upgrade", "POST", {
       room,
       ...(options.token === undefined || options.token === "" ? {} : { token: options.token }),
       // Whether the room follows the deployment from here on, sent with the roll: it is what makes the
@@ -410,11 +515,28 @@ export class NdmspcRoomClient {
   /** Performs the MCP `initialize` handshake once, before the first `tools/call`. */
   private async ensureInitialized(): Promise<void> {
     if (this.initializePromise === null) {
-      this.initializePromise = this.send("initialize", {
-        protocolVersion: PROTOCOL_VERSION,
-        capabilities: {},
-        clientInfo: { name: CLIENT_NAME, version: CLIENT_VERSION },
-      }).then(() => undefined);
+      this.initializePromise = (async () => {
+        // A handshake is one cheap round-trip; a pending one is a dead connection. Bound it, and
+        // forget it on failure so the next call starts a new one rather than reusing a rejection.
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), INITIALIZE_TIMEOUT_MS);
+        try {
+          await this.send(
+            "initialize",
+            {
+              protocolVersion: PROTOCOL_VERSION,
+              capabilities: {},
+              clientInfo: { name: CLIENT_NAME, version: CLIENT_VERSION },
+            },
+            controller.signal,
+          );
+        } catch (error) {
+          this.initializePromise = null;
+          throw error;
+        } finally {
+          clearTimeout(timer);
+        }
+      })();
     }
     return this.initializePromise;
   }
@@ -422,8 +544,11 @@ export class NdmspcRoomClient {
   private async callTool(
     name: string,
     args: Record<string, unknown>,
+    signal?: AbortSignal,
   ): Promise<Record<string, unknown>> {
-    await this.ensureInitialized();
+    // The caller's own budget covers the handshake too: a list that gives up at its timeout must
+    // not still be waiting on a handshake that has none of its own left.
+    await abortable(this.ensureInitialized(), signal);
     // Who this view is, when it knows: the router reads it as an asserted owner, and never lets it
     // override an identity it verified itself. Both names go when the view has both, since an admin
     // list may be written in either - the owner is what names the rooms it creates.
@@ -440,7 +565,7 @@ export class NdmspcRoomClient {
             owner,
             ...(email === "" || email === owner ? {} : { owner_email: email }),
           };
-    const result = await this.send("tools/call", { name, arguments: withOwner });
+    const result = await this.send("tools/call", { name, arguments: withOwner }, signal);
     const handler = unwrapHandler(result);
     if (result["isError"] === true || handler["result"] === "failure") {
       throw new NdmspcRoomError(
@@ -454,10 +579,11 @@ export class NdmspcRoomClient {
   private async send(
     method: string,
     params: Record<string, unknown>,
+    signal?: AbortSignal,
   ): Promise<Record<string, unknown>> {
     const id = this.nextId++;
     const body = JSON.stringify({ jsonrpc: "2.0", id, method, params });
-    const response = await this.post(body);
+    const response = await this.post(body, signal);
     const json: unknown = await response.json().catch(() => null);
     if (!isRecord(json)) {
       throw new NdmspcRoomError(
@@ -496,13 +622,20 @@ export class NdmspcRoomClient {
     return json["result"];
   }
 
-  private async post(body: string): Promise<Response> {
-    return this.postTo(this.endpoint, body);
+  private async post(body: string, signal?: AbortSignal): Promise<Response> {
+    return this.postTo(this.endpoint, body, signal);
   }
 
-  private async postTo(url: string, body: string): Promise<Response> {
+  private async postTo(url: string, body: string, signal?: AbortSignal): Promise<Response> {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+    // A caller may give up sooner than the call budget (the room list does): abort the request with
+    // it, so a dead connection is torn down instead of lingering behind a newer attempt.
+    const forwardAbort = () => controller.abort();
+    if (signal !== undefined) {
+      if (signal.aborted) controller.abort();
+      else signal.addEventListener("abort", forwardAbort, { once: true });
+    }
     try {
       const response = await this.fetchImpl(url, {
         method: "POST",
@@ -529,8 +662,32 @@ export class NdmspcRoomClient {
       );
     } finally {
       clearTimeout(timer);
+      signal?.removeEventListener("abort", forwardAbort);
     }
   }
+}
+
+/**
+ * `task`, or a rejection when `signal` aborts first. The task itself is not cancelled (the request
+ * it is waiting on has its own signal); this only stops the caller being held by it.
+ */
+function abortable<T>(task: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (signal === undefined) return task;
+  if (signal.aborted) return Promise.reject(new DOMException("Aborted", "AbortError"));
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(new DOMException("Aborted", "AbortError"));
+    signal.addEventListener("abort", onAbort, { once: true });
+    task.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (error) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(error);
+      },
+    );
+  });
 }
 
 /** Reads the handler envelope out of an MCP `tools/call` result. */
@@ -728,6 +885,9 @@ function toRoomInfo(value: unknown): NdmspcRoomInfo {
     error: asString(object["error"]),
     code: asString(object["code"]),
     startedAt: asNumber(object["startedAt"]),
+    // How long the router took to bring it up, when it has finished: kept apart from `startedAt`,
+    // because absent means "not ready yet / not known", not "took no time".
+    ...(typeof object["startedIn"] === "number" ? { startedIn: object["startedIn"] } : {}),
     // `toRoomInfo` reads each key explicitly, so the tokens have to be named here or they are
     // dropped on the way in and the detail pane has nothing to show.
     access: toRoomAccess(object["access"]),

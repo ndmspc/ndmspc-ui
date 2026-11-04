@@ -282,6 +282,14 @@ export default function RoomDetail({
         ) : null}
         <Field name="state" value={words.label} />
         {words.tone === "busy" ? <Field name="phase" value={room.phase || "service"} /> : null}
+        {/* The wait itself: while the router is creating the room, how long it has been going (its
+            own creation clock); once it is up, how long it took. The two together are what tells a
+            slow start from a slow list - the row can say `preparing` after the router is ready. */}
+        {room.preparing ? (
+          <Field name="preparing" value={preparingValue(room, now)} />
+        ) : room.startedIn !== undefined ? (
+          <Field name="started in" value={`${room.startedIn}s`} />
+        ) : null}
         <Field name="pods" value={pods} />
         {/* The size it was created at, and what that allows: request → limit. */}
         {room.profile !== undefined && room.profile !== "" ? (
@@ -557,6 +565,13 @@ function expiryValue(room: NdmspcRoomInfo, ttl: number, now: number): string {
   const phrase = roomExpiry(room, ttl, now);
   const at = room.active ? 0 : expiryTime(room.lastSeen, ttl);
   return at > 0 ? `${phrase} (${formatClock(at)})` : phrase;
+}
+
+/** How long the router has been preparing the room, on its own creation clock. */
+function preparingValue(room: NdmspcRoomInfo, now: number): string {
+  if (room.startedAt <= 0) return "…";
+  // `now` is milliseconds; the router's clock is epoch seconds.
+  return `${Math.max(0, Math.floor(now / 1000 - room.startedAt))}s`;
 }
 
 function UrlField({
