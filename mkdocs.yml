@@ -1,0 +1,60 @@
+site_name: NDMSPC UI
+site_url: https://ndmspc.gitlab.io/ndmspc-ui/docs
+repo_name: ndmspc/ndmspc-ui
+repo_url: https://gitlab.com/ndmspc/ndmspc-ui
+edit_uri: edit/develop/docs/
+
+nav:
+  - "Home": index.md
+  - "Getting started": getting-started.md
+  - "Guides":
+      - "Authentication": guides/auth.md
+      - "Rooms": guides/rooms.md
+      - "Tour and help": guides/tour.md
+  - "Releasing the page": releasing.md
+  - "Demo": https://ndmspc.gitlab.io/ndmspc-ui/
+  - "Source": https://gitlab.com/ndmspc/ndmspc-ui
+
+theme:
+  variant: classic
+  features:
+    - toc.follow
+    - navigation.sections
+    - navigation.top
+    - content.code.copy
+  palette:
+    - scheme: default
+      primary: white
+      accent: blue
+      toggle:
+        icon: lucide/moon
+        name: Switch to dark mode
+    - scheme: slate
+      primary: black
+      accent: blue
+      toggle:
+        icon: lucide/sun
+        name: Switch to light mode
+
+plugins:
+  - search
+  - glightbox
+
+markdown_extensions:
+  - admonition
+  - footnotes
+  - attr_list
+  - md_in_html
+  - pymdownx.highlight:
+      anchor_linenums: true
+      line_spans: __span
+      pygments_lang_class: true
+  - pymdownx.inlinehilite
+  - pymdownx.superfences
+  - pymdownx.tabbed:
+      alternate_style: true
+  - pymdownx.details
+  - toc:
+      toc_depth: 3
+      permalink: true
+      title: On this page
