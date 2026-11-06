@@ -227,7 +227,7 @@ export default function NdmspcActionDialog({
         }}
       >
         <DialogContent
-          className="sm:max-w-3xl"
+          className="sm:max-w-[min(48rem,calc(100%-2rem))]"
           // A tour can point at the dialog as a whole (a step's `show: "dialog"`); the field anchors inside
           // it (`field:<name>`) let a step point at one argument instead.
           data-tour="action-dialog"
@@ -235,13 +235,13 @@ export default function NdmspcActionDialog({
           // portalled into that box and covers only it (see workArea.ts).
           {...(workArea === null ? {} : { container: workArea, scoped: true })}
         >
-          <DialogHeader>
+          <DialogHeader className="shrink-0">
             <DialogTitle className="text-sm font-bold uppercase">
               {dialog.title ?? "Action"}
             </DialogTitle>
           </DialogHeader>
 
-          <div className="max-h-[60vh] overflow-auto py-1">
+          <div className="min-h-0 flex-1 overflow-auto py-1">
             {/* The tabs, when the dialog offers more than one thing to do: a strip of the same small,
               muted controls the fields wear, with the active one picked out. One tab needs none. */}
             {tabs.length < 2 ? null : (
@@ -318,7 +318,7 @@ export default function NdmspcActionDialog({
 
           {error === "" ? null : <p className="text-[11px] text-destructive">{error}</p>}
 
-          <DialogFooter>
+          <DialogFooter className="shrink-0">
             <Button
               type="button"
               size="sm"
@@ -355,6 +355,7 @@ export default function NdmspcActionDialog({
               onDownload={macro === "" ? undefined : downloadMacro}
               downloadLabel={`Download ${macroName}`}
               className="max-h-[60vh] rounded-sm border border-border bg-muted/30 p-2"
+              wrap
             />
           </DialogContent>
         </Dialog>
