@@ -418,6 +418,7 @@ export default function NdmspcRunDialog({
                         : undefined
                     }
                     downloadLabel="Download"
+                    wrap
                     downloadHint={
                       canWriteMacro
                         ? "Download this combination as a ROOT macro you can run locally"

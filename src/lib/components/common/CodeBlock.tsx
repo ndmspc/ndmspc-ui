@@ -14,11 +14,19 @@ export interface CodeBlockProps {
   /** The code to show. */
   code: string;
   className?: string;
+  /** Wrap long lines instead of scrolling sideways — for narrow frames such as a dialog. */
+  wrap?: boolean;
 }
 
-export default function CodeBlock({ code, className }: CodeBlockProps): ReactNode {
+export default function CodeBlock({ code, className, wrap = false }: CodeBlockProps): ReactNode {
   return (
-    <pre className={cn("font-mono text-[11px] leading-relaxed", className)}>
+    <pre
+      className={cn(
+        "font-mono text-[11px] leading-relaxed",
+        wrap && "whitespace-pre-wrap break-words",
+        className,
+      )}
+    >
       <code>
         {tokenizeCpp(code).map((token, index) => (
           <span key={index} className={CODE_CLASSES[token.kind]}>

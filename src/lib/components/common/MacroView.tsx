@@ -30,6 +30,8 @@ export interface MacroViewProps {
   downloadHint?: string;
   /** How the code area is sized by the caller's frame (height, padding). */
   className?: string;
+  /** Wrap long lines rather than scrolling sideways, for narrow frames (a dialog, a phone pane). */
+  wrap?: boolean;
 }
 
 export default function MacroView({
@@ -39,6 +41,7 @@ export default function MacroView({
   downloadLabel,
   downloadHint,
   className,
+  wrap = false,
 }: MacroViewProps) {
   const [copied, setCopied] = useState(false);
   useEffect(() => {
@@ -56,12 +59,12 @@ export default function MacroView({
   };
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-2">
-      <div className={cn("min-h-0 flex-1 overflow-auto", className)}>
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2">
+      <div className={cn("min-h-0 min-w-0 flex-1 overflow-auto", className)}>
         {code === "" ? (
           <p className="text-[11px] text-muted-foreground">{note ?? ""}</p>
         ) : (
-          <CodeBlock code={code} />
+          <CodeBlock code={code} wrap={wrap} />
         )}
       </div>
       <div className="flex shrink-0 items-center justify-end gap-2">
