@@ -6,19 +6,77 @@
  * `tree` renderer forwards the node's `action`, the Inspector's `format:"tree"` field sets its value
  * to the node's `id` — so the component itself decides nothing about either.
  *
- * Expansion follows the data: a node with children is shown expanded unless the user collapsed it, so
- * children that arrive later (a lazy load) appear on their own. Expanding a childless-but-expandable
- * node reports it through `onToggle`, so the host can fetch them. A node that can be expanded is
- * navigational — clicking its row opens it, as the chevron does — and only a leaf reports a click, so
- * a directory is never mistaken for something to draw.
+ * A tree shows its shape at once — a folder whose children are already there is drawn open — and from
+ * then on expansion is the user's: what they opened stays open, what they closed stays closed, and
+ * children arriving later (a lazy load, or the server re-sending a folder it happens to have
+ * expanded) do **not** open a folder nobody here clicked. That last part is what keeps one click from
+ * rearranging a tree somebody else was looking at.
+ *
+ * The seed is a **snapshot** taken when the tree becomes a different tree (`nodeShape`): the folders
+ * that had children then, and only those. It is not recomputed per render, so a folder that gains
+ * children later is not swept open with it — the same reason the array itself is not compared, since
+ * the host rebuilds the nodes on every render.
+ *
+ * Expanding a childless-but-expandable node reports it through `onToggle`, so the host can fetch them;
+ * the node opens straight away, so they are shown when they land. A node that can be expanded is
+ * navigational — clicking its row opens it, as the chevron does — and only a leaf reports a click, so a
+ * directory is never mistaken for something to draw.
  */
-import { ChevronDown, ChevronRight, FileText, Folder } from "lucide-react";
+import {
+  ChevronDown,
+  ChevronRight,
+  ChevronsDownUp,
+  ChevronsUpDown,
+  FileText,
+  Folder,
+} from "lucide-react";
 import { useState } from "react";
 import type { ReactNode } from "react";
 
-import { allOpen, defaultOpenIds, isExpandable, visibleRows } from "../../tree/model";
+import { allOpen, defaultOpenIds, isExpandable, nodeShape, visibleRows } from "../../tree/model";
 import type { NdmspcTreeBadge, NdmspcTreeNode } from "../../tree/model";
 import { cn } from "../../utils";
+
+/**
+ * What the user has opened, per tree, remembered **outside** the component.
+ *
+ * A tree can be remounted under it at any moment — the Inspector rebuilds its form when the tool's
+ * schema changes, which drawing an object does — and state held inside the component dies with it. That
+ * is what made a collapsed folder come back open: every publish re-seeded the expansion from the data,
+ * and the data still had that folder's children (the server never forgets a path it expanded). Keeping
+ * the choice here, keyed by the tree's own ids, is what survives the remount.
+ *
+ * Seeded once per tree with the folders that had children when it was first seen, so a known tree shows
+ * its shape at once; afterwards only a click changes it.
+ */
+const openedByTree = new Map<string, ReadonlySet<string>>();
+
+/** How many trees' expansions are remembered; the oldest is dropped beyond this. */
+const KEEP_TREES = 16;
+
+function openedFor(shape: string, nodes: NdmspcTreeNode[]): ReadonlySet<string> {
+  const remembered = openedByTree.get(shape);
+  if (remembered !== undefined) {
+    // Re-inserted so the map's order stays least-recently-used-first, which is what `keepOpen` trims.
+    openedByTree.delete(shape);
+    openedByTree.set(shape, remembered);
+    return remembered;
+  }
+  const seed = defaultOpenIds({ nodes });
+  keepOpen(shape, seed);
+  return seed;
+}
+
+/** Remember one tree's expansion; `ids` is the whole open set. */
+function keepOpen(shape: string, ids: ReadonlySet<string>): void {
+  openedByTree.delete(shape);
+  openedByTree.set(shape, ids);
+  while (openedByTree.size > KEEP_TREES) {
+    const oldest = openedByTree.keys().next();
+    if (oldest.done === true) break;
+    openedByTree.delete(oldest.value);
+  }
+}
 
 export interface NdmspcTreeProps {
   /** The top-level nodes to draw. */
@@ -57,14 +115,16 @@ export default function NdmspcTree({
   controls = true,
   className,
 }: NdmspcTreeProps) {
-  // Only what the user collapsed is kept: everything else is derived, so a lazy load (children
-  // arriving in a new value) shows up without an effect syncing the prop into state.
-  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
-
-  const openable = defaultOpenIds({ nodes });
-  const open = new Set(openable);
-  for (const id of collapsed) open.delete(id);
+  /**
+   * What is open for this tree — read from the store, so a remount does not lose it (see `openedByTree`).
+   *
+   * The component keeps a counter only to re-render after a click; the set itself lives outside.
+   */
+  const shape = nodeShape(nodes);
+  const [, redraw] = useState(0);
+  const open = openedFor(shape, nodes);
   const rows = visibleRows({ nodes }, open);
+  const openable = defaultOpenIds({ nodes });
   const everyOpen = allOpen({ nodes }, open);
 
   if (rows.length === 0) {
@@ -75,20 +135,21 @@ export default function NdmspcTree({
     );
   }
 
+  const setOpen = (ids: ReadonlySet<string>) => {
+    keepOpen(shape, ids);
+    redraw((count) => count + 1);
+  };
+
   const toggle = (node: NdmspcTreeNode) => {
     if (disabled) return;
     const hasChildren = node.children !== undefined && node.children.length > 0;
-    if (!hasChildren) {
-      // Nothing loaded yet: ask the host for the children.
-      onToggle?.(node, true);
-      return;
-    }
-    setCollapsed((current) => {
-      const next = new Set(current);
-      if (next.has(node.id)) next.delete(node.id);
-      else next.add(node.id);
-      return next;
-    });
+    const ids = new Set(open);
+    if (ids.has(node.id)) ids.delete(node.id);
+    else ids.add(node.id);
+    setOpen(ids);
+    // Nothing loaded yet: ask the host for the children. The node is already marked open, so they are
+    // shown the moment they arrive (see the module comment).
+    if (!hasChildren) onToggle?.(node, true);
   };
 
   /**
@@ -106,18 +167,33 @@ export default function NdmspcTree({
   };
 
   return (
-    <div className={cn("font-mono text-[11px] leading-5 select-none", className)}>
+    <div
+      className={cn(
+        "relative font-mono text-[11px] leading-5 select-none",
+        // The control sits in the corner rather than on a line of its own, so it does not push the
+        // tree down. That band is kept clear of row text here, since the rows are block children of
+        // this box and shrink to the content width.
+        controls && openable.size > 0 && "pr-6",
+        className,
+      )}
+    >
       {controls && openable.size > 0 ? (
-        <div className="flex justify-end">
-          <button
-            type="button"
-            disabled={disabled}
-            onClick={() => setCollapsed(everyOpen ? new Set(openable) : new Set<string>())}
-            className="rounded px-1 py-0.5 text-[10px] uppercase text-muted-foreground hover:bg-muted/50 hover:text-foreground disabled:pointer-events-none disabled:opacity-50"
-          >
-            {everyOpen ? "Collapse all" : "Expand all"}
-          </button>
-        </div>
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={() => setOpen(everyOpen ? new Set<string>() : openable)}
+          title={everyOpen ? "Collapse every open folder" : "Open every folder"}
+          aria-label={everyOpen ? "Collapse all" : "Expand all"}
+          className="absolute top-0 right-0 z-10 rounded p-0.5 text-muted-foreground transition-colors hover:bg-muted/50 hover:text-foreground disabled:pointer-events-none disabled:opacity-50"
+        >
+          {/* Two arrows pointing at each other while everything is open (what the press will do is
+              close it), pointing apart when something is closed. */}
+          {everyOpen ? (
+            <ChevronsDownUp className="h-3.5 w-3.5" />
+          ) : (
+            <ChevronsUpDown className="h-3.5 w-3.5" />
+          )}
+        </button>
       ) : null}
       {rows.map(({ node, depth }) => {
         const expandable = isExpandable(node);

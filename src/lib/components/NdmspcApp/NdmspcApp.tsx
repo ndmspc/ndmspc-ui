@@ -8,11 +8,7 @@ import NdmspcAuthProvider from "../../react/NdmspcAuthProvider";
 import NdmspcLogin from "../NdmspcLogin/NdmspcLogin";
 import NdmspcRoom from "../NdmspcRoom/NdmspcRoom";
 import NdmspcRooms from "../NdmspcRooms/NdmspcRooms";
-
-/** The room this tab is in, remembered in `sessionStorage` so a reload returns to it — the version
- *  notice reloads the page, and a room left open should not become the room list. Per tab, because it
- *  is that tab's room. */
-const ENTERED_KEY = "ndmspc:entered-room";
+import { ENTERED_KEY } from "./enteredRoom";
 
 /** Which room the app is showing, and how it was entered. */
 type EnteredRoom = { apiUrl: string; room: NdmspcRoomEntry };

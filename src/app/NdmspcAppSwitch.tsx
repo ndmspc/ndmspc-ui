@@ -9,7 +9,10 @@ import {
   NdmspcNotifications,
   NdmspcRoomLink,
   NdmspcTour,
+  ROOM_GONE_EVENT,
 } from "@/lib";
+import { clearRememberedRoomLink } from "@/lib/components/NdmspcRoomLink/roomLinkStorage";
+import { forgetEnteredRoom } from "@/lib/components/NdmspcApp/enteredRoom";
 import { env } from "@/lib/utils/runtimeEnv";
 import { runningEntry, uiVersionLabel } from "./version";
 import {
@@ -93,6 +96,20 @@ export default function NdmspcAppSwitch({ hideNavigation = false }: { hideNaviga
       // Storage unavailable (e.g. private mode): keep the in-memory selection.
     }
   }, [variant]);
+
+  // The room this page showed was deleted from another browser: bring up the rooms list. The room pane
+  // raises the event (it has no way to know which views this build serves), and the stored entries are
+  // cleared with it so a reload lands on the list rather than re-entering a room that is gone. A build
+  // with no rooms view leaves the user where they are: the notice it already showed is the message.
+  useEffect(() => {
+    const onRoomGone = () => {
+      clearRememberedRoomLink();
+      forgetEnteredRoom();
+      if (VARIANTS.some((tab) => tab.key === "rooms")) setVariant("rooms");
+    };
+    window.addEventListener(ROOM_GONE_EVENT, onRoomGone);
+    return () => window.removeEventListener(ROOM_GONE_EVENT, onRoomGone);
+  }, []);
 
   return (
     <>

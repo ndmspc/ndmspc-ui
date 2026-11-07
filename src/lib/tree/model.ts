@@ -102,6 +102,18 @@ export function visibleRows(tree: NdmspcTree, open: ReadonlySet<string>): TreeRo
 }
 
 /**
+ * What makes two node lists the same tree, for a component that keeps the user's expansion.
+ *
+ * Only the **top-level** ids: a folder's children arriving (a lazy load) leaves this unchanged, so the
+ * user's own open/closed choices survive it, while another file's listing — different keys at the top
+ * — is a different tree and starts from its own shape. Comparing the array itself would not do: a host
+ * that rebuilds the nodes on every render (the Inspector does) would reset the expansion each time.
+ */
+export function nodeShape(nodes: NdmspcTreeNode[]): string {
+  return nodes.map((node) => node.id).join("\n");
+}
+
+/**
  * The nodes a tree should start expanded: every node that already has children, so a loaded tree
  * shows its shape at once.
  */

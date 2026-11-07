@@ -57,6 +57,15 @@ function sceneHistogram(object: NdmspcRenderable | undefined) {
   }
 }
 
+/** The ROOT class of the histogram a pad shows (`TH2F`, …), or `""` when it holds none. */
+function padHistogramType(layout: NdmspcPadLayout, padId: string): string {
+  const pad = layout.pads.find((one) => one.id === padId);
+  const tab = pad?.tabs.find((one) => one.id === pad?.activeTabId) ?? pad?.tabs[0];
+  const root = sceneHistogram(tab?.objects.find((one) => one.kind === "jsroot"));
+  const typename = root?._typename;
+  return typeof typename === "string" ? typename : "";
+}
+
 export interface NdmspcPadViewProps {
   /**
    * The pads to start from. Taken once — later changes are ignored, since the pads (and everything a
@@ -180,8 +189,9 @@ export default function NdmspcPadView({
   const [show3D, setShow3D] = useState(false);
   const [stlOpen, setStlOpen] = useState(false);
   // What the STL dialog offers: the pads that hold a histogram right now, read when it is opened so a
-  // pad drawn since the last visit is there.
-  const [stlPads, setStlPads] = useState<{ id: string; label: string }[]>([]);
+  // pad drawn since the last visit is there. The histogram class is carried too — the dialog shows it
+  // in the pad label and offers the shape options that class has.
+  const [stlPads, setStlPads] = useState<{ id: string; label: string; type: string }[]>([]);
   const [sceneTarget, setSceneTarget] = useState<HTMLDivElement | null>(null);
   useEffect(() => {
     window.dispatchEvent(
@@ -347,7 +357,11 @@ export default function NdmspcPadView({
             title="Download a pad's histogram as STL for 3D printing"
             onClick={() => {
               setStlPads(
-                listHistogramExportPads().map((id) => ({ id, label: histogramExportPadLabel(id) })),
+                listHistogramExportPads().map((id) => ({
+                  id,
+                  label: histogramExportPadLabel(id),
+                  type: padHistogramType(viewport.layout, id),
+                })),
               );
               setStlOpen(true);
             }}

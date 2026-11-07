@@ -14,13 +14,14 @@ import {
   DialogHeader,
   DialogTitle,
 } from "../ui/dialog";
+import { Input } from "../ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select";
 
 export interface StlExportDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  /** The pads that hold a histogram — what the picker offers. */
-  pads: { id: string; label: string }[];
+  /** The pads that hold a histogram — what the picker offers, with the histogram class each holds. */
+  pads: { id: string; label: string; type: string }[];
   /** The pad the dialog starts on (the 3D scene's own). */
   padId: string;
 }
@@ -35,13 +36,87 @@ const CONTENT_OPTIONS = [
 
 type ContentKey = (typeof CONTENT_OPTIONS)[number]["key"];
 
+/** Resolution presets: the voxel edge the export fuses the solid on. */
+const RESOLUTIONS = [
+  { key: "draft", label: "Draft", voxelMm: 1 },
+  { key: "normal", label: "Normal", voxelMm: undefined },
+  { key: "fine", label: "Fine", voxelMm: 0.25 },
+] as const;
+
+type ResolutionKey = (typeof RESOLUTIONS)[number]["key"];
+
 function errorText(error: unknown): string {
   if (error instanceof Error) return error.message;
   return String(error);
 }
 
-function sizeText(result: { sizeMm: { x: number; y: number; z: number } }): string {
-  return `${result.sizeMm.x.toFixed(1)} × ${result.sizeMm.y.toFixed(1)} × ${result.sizeMm.z.toFixed(1)} mm`;
+function sizeText(size: { x: number; y: number; z: number }): string {
+  return `${size.x.toFixed(1)} × ${size.y.toFixed(1)} × ${size.z.toFixed(1)} mm`;
+}
+
+/** A labelled number field; empty or unparsable input falls back to the current value. */
+function NumberField({
+  label,
+  hint,
+  value,
+  min,
+  max,
+  step,
+  onChange,
+}: {
+  label: string;
+  hint?: string;
+  value: number;
+  min: number;
+  max: number;
+  step: number;
+  onChange: (value: number) => void;
+}) {
+  return (
+    <label className="flex items-start gap-2 text-xs">
+      <span className="w-32 shrink-0 pt-1.5 text-muted-foreground uppercase">{label}</span>
+      <span className="flex min-w-0 flex-col gap-0.5">
+        <Input
+          type="number"
+          min={min}
+          max={max}
+          step={step}
+          // Rounded for display only: a value that went through a float32 (the scene's own storage)
+          // would otherwise read back as 0.6000000238418579.
+          value={Number(value.toFixed(4))}
+          onChange={(event) => {
+            const next = Number(event.target.value);
+            if (Number.isFinite(next)) onChange(Math.min(Math.max(next, min), max));
+          }}
+          className="h-8 w-24"
+        />
+        {hint !== undefined && <span className="text-[10px] text-muted-foreground">{hint}</span>}
+      </span>
+    </label>
+  );
+}
+
+/** A checkbox with its label on one line. */
+function CheckField({
+  label,
+  checked,
+  onChange,
+}: {
+  label: string;
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+}) {
+  return (
+    <label className="flex items-center gap-2 text-sm">
+      <input
+        type="checkbox"
+        className="accent-primary"
+        checked={checked}
+        onChange={(event) => onChange(event.target.checked)}
+      />
+      {label}
+    </label>
+  );
 }
 
 export default function StlExportDialog({
@@ -54,10 +129,27 @@ export default function StlExportDialog({
   // that goes away (cleared while the dialog was open) falls back to the first one offered: a select
   // pointing at a value that is not among its items would render blank.
   const [selected, setSelected] = useState(initialPadId);
-  const padId = pads.some((pad) => pad.id === selected) ? selected : (pads[0]?.id ?? initialPadId);
+  const pad = pads.find((one) => one.id === selected) ?? pads[0];
+  const padId = pad?.id ?? initialPadId;
+  const type = pad?.type ?? "";
+  const is3d = /^TH3/.test(type);
+  const is2d = /^TH2/.test(type);
+  const is1d = !is3d && !is2d;
+
   const [sizeMm, setSizeMm] = useState(100);
+  const [resolution, setResolution] = useState<ResolutionKey>("normal");
+  const [barFraction, setBarFraction] = useState(0.6);
+  const [depthFraction, setDepthFraction] = useState(0.4);
+  const [connectorWidthMm, setConnectorWidthMm] = useState(0.8);
+  const [edgeWidthMm, setEdgeWidthMm] = useState(0.8);
+  const [cage, setCage] = useState(true);
+  const [showShape, setShowShape] = useState(false);
+
   const [plate, setPlate] = useState(false);
   const [fused, setFused] = useState(false);
+  const [plateWidthMm, setPlateWidthMm] = useState(100);
+  const [plateThicknessMm, setPlateThicknessMm] = useState(1.5);
+  const [mirror, setMirror] = useState(false);
   const [content, setContent] = useState<Record<ContentKey, boolean>>({
     title: true,
     name: true,
@@ -75,8 +167,23 @@ export default function StlExportDialog({
     await new Promise((resolve) => setTimeout(resolve, 0));
 
     const options: HistogramExportOptions = { maxSizeMm: sizeMm };
+    const voxelMm = RESOLUTIONS.find((one) => one.key === resolution)?.voxelMm;
+    if (voxelMm !== undefined) options.voxelMm = voxelMm;
+    if (is3d) {
+      options.connectorWidthMm = connectorWidthMm;
+      options.edgeWidthMm = edgeWidthMm;
+      options.cage = cage;
+    } else {
+      options.barFraction = barFraction;
+      if (is1d) options.depthFraction = depthFraction;
+    }
     if (plate) {
-      options.label = content;
+      options.label = {
+        ...content,
+        maxWidthMm: plateWidthMm,
+        plateThicknessMm,
+        mirror,
+      };
       options.labelFused = fused;
     }
 
@@ -99,7 +206,13 @@ export default function StlExportDialog({
     }
 
     downloadBinary(result.fileName, result.bytes, "model/stl");
-    setNote(`${result.triangleCount} triangles · ${sizeText(result)}`);
+    setNote(`${result.triangleCount} triangles · ${sizeText(result.sizeMm)} in total`);
+  };
+
+  /** Another pad's model may be a different shape, and the note described the previous file. */
+  const choosePad = (next: string) => {
+    setSelected(next);
+    setNote(null);
   };
 
   return (
@@ -113,72 +226,168 @@ export default function StlExportDialog({
         <DialogHeader>
           <DialogTitle>Export STL</DialogTitle>
           <DialogDescription>
-            Writes pad "{padId}" as a binary STL for 3D printing.
+            {type === "" ? (
+              <>Write pad "{padId}" as a binary STL for 3D printing.</>
+            ) : (
+              <>
+                Write pad "{padId}" ({type}) as a binary STL for 3D printing.
+              </>
+            )}
           </DialogDescription>
         </DialogHeader>
 
-        <div className="flex flex-col gap-3">
-          {pads.length > 1 && (
+        <div className="flex max-h-[65vh] flex-col gap-3 overflow-y-auto pr-1">
+          {pads.length > 0 ? (
             <label className="flex items-center gap-2 text-xs">
-              <span className="w-24 text-muted-foreground uppercase">Pad</span>
+              <span className="w-32 shrink-0 text-muted-foreground uppercase">Pad</span>
               <Select
                 value={padId}
                 onValueChange={(next) => {
-                  if (next === null) return;
-                  setSelected(next);
-                  // The note describes the previous pad's file; it does not apply to this one.
-                  setNote(null);
+                  if (next !== null) choosePad(next);
                 }}
               >
-                <SelectTrigger aria-label="Pad" className="h-8 w-44">
+                <SelectTrigger aria-label="Pad" className="h-8 w-52">
                   <SelectValue>
-                    {(current) => pads.find((pad) => pad.id === current)?.label ?? String(current)}
+                    {(current) => pads.find((one) => one.id === current)?.label ?? String(current)}
                   </SelectValue>
                 </SelectTrigger>
                 <SelectContent>
-                  {pads.map((pad) => (
-                    <SelectItem key={pad.id} value={pad.id} label={pad.label}>
-                      {pad.label}
+                  {pads.map((one) => (
+                    <SelectItem key={one.id} value={one.id} label={one.label}>
+                      {one.label}
                     </SelectItem>
                   ))}
                 </SelectContent>
               </Select>
             </label>
+          ) : (
+            <p className="text-xs text-muted-foreground">
+              No pad holds a histogram yet — draw one, then export it here.
+            </p>
           )}
 
+          <NumberField
+            label="Model size"
+            hint="Longest side of the histogram in mm. A label plate is added below it, so the file ends up larger."
+            value={sizeMm}
+            min={10}
+            max={300}
+            step={5}
+            onChange={setSizeMm}
+          />
+
           <label className="flex items-center gap-2 text-xs">
-            <span className="w-24 text-muted-foreground uppercase">Size (mm)</span>
-            <input
-              type="number"
-              min={10}
-              max={300}
-              value={sizeMm}
-              onChange={(event) => setSizeMm(Number(event.target.value) || 100)}
-              className="h-8 w-24 rounded-lg border border-input bg-transparent px-2.5 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
-            />
+            <span className="w-32 shrink-0 text-muted-foreground uppercase">Resolution</span>
+            <Select
+              value={resolution}
+              onValueChange={(next) => {
+                if (next === "draft" || next === "normal" || next === "fine") setResolution(next);
+              }}
+            >
+              <SelectTrigger aria-label="Resolution" className="h-8 w-52">
+                <SelectValue>
+                  {(current) =>
+                    RESOLUTIONS.find((one) => one.key === current)?.label ?? String(current)
+                  }
+                </SelectValue>
+              </SelectTrigger>
+              <SelectContent>
+                {RESOLUTIONS.map((one) => (
+                  <SelectItem key={one.key} value={one.key} label={one.label}>
+                    {one.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
           </label>
 
-          <label className="flex items-center gap-2 text-sm">
-            <input
-              type="checkbox"
-              className="accent-primary"
-              checked={plate}
-              onChange={(event) => setPlate(event.target.checked)}
-            />
-            Include label plate
-          </label>
+          {type !== "" && (
+            <div className="flex flex-col gap-2">
+              <button
+                type="button"
+                className="self-start text-xs text-muted-foreground underline underline-offset-2"
+                onClick={() => setShowShape((shown) => !shown)}
+              >
+                {showShape ? "Hide shape options" : "Shape options"}
+              </button>
+              {showShape && (
+                <div className="flex flex-col gap-2 border-l border-border pl-3">
+                  {is3d ? (
+                    <>
+                      <NumberField
+                        label="Connector"
+                        hint="Width of the rods between neighbouring bins, in mm."
+                        value={connectorWidthMm}
+                        min={0.2}
+                        max={3}
+                        step={0.1}
+                        onChange={setConnectorWidthMm}
+                      />
+                      <CheckField label="Cage around the cube" checked={cage} onChange={setCage} />
+                      {cage && (
+                        <NumberField
+                          label="Cage edge"
+                          hint="Width of the open wireframe edges, in mm."
+                          value={edgeWidthMm}
+                          min={0.2}
+                          max={3}
+                          step={0.1}
+                          onChange={setEdgeWidthMm}
+                        />
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      <NumberField
+                        label="Bar height"
+                        hint="Tallest bar as a fraction of the footprint."
+                        value={barFraction}
+                        min={0.05}
+                        max={2}
+                        step={0.05}
+                        onChange={setBarFraction}
+                      />
+                      {is1d && (
+                        <NumberField
+                          label="Bar depth"
+                          hint="Depth of the bars as a fraction of the width."
+                          value={depthFraction}
+                          min={0.1}
+                          max={1}
+                          step={0.05}
+                          onChange={setDepthFraction}
+                        />
+                      )}
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
+          <CheckField label="Include label plate" checked={plate} onChange={setPlate} />
 
           {plate && (
             <div className="ml-6 flex flex-col gap-2">
-              <label className="flex items-center gap-2 text-sm">
-                <input
-                  type="checkbox"
-                  className="accent-primary"
-                  checked={fused}
-                  onChange={(event) => setFused(event.target.checked)}
-                />
-                Fuse plate with the model
-              </label>
+              <CheckField label="Fuse plate with the model" checked={fused} onChange={setFused} />
+              <NumberField
+                label="Plate width"
+                hint="Width of the text plate in mm."
+                value={plateWidthMm}
+                min={20}
+                max={300}
+                step={5}
+                onChange={setPlateWidthMm}
+              />
+              <NumberField
+                label="Plate thickness"
+                hint="Thickness of the plate and the height of the raised text."
+                value={plateThicknessMm}
+                min={0.6}
+                max={6}
+                step={0.1}
+                onChange={setPlateThicknessMm}
+              />
               <div className="flex flex-wrap gap-x-4 gap-y-1">
                 {CONTENT_OPTIONS.map((option) => (
                   <label key={option.key} className="flex items-center gap-2 text-xs">
@@ -197,6 +406,7 @@ export default function StlExportDialog({
                   </label>
                 ))}
               </div>
+              <CheckField label="Mirror text" checked={mirror} onChange={setMirror} />
             </div>
           )}
 

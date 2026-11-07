@@ -7,6 +7,19 @@
  */
 import type { NdmspcDialog } from "../dialog/types";
 
+/**
+ * How many automatic reconnect attempts are made before the client gives up.
+ *
+ * A room the platform rolled comes back on the first or second try, so the cap is well above that. A
+ * room that was deleted never comes back, and retrying it for ever leaves the user waiting under a
+ * dialog that only ever says "opening"; six attempts across the backoff schedule is about a minute —
+ * long enough not to abandon a slow pod start, short enough to hand the decision back.
+ *
+ * Lives here rather than in the client because the session's own wait reads it, and a view needs the
+ * same number to say how many tries it made.
+ */
+export const MAX_RECONNECT_ATTEMPTS = 6;
+
 /** Lifecycle the websocket client reports. */
 export type NdmspcWsPhase =
   | "idle" // not connected / intentionally disconnected
@@ -171,6 +184,15 @@ export interface NdmspcWsState {
    * is coming back — keep what is on screen — from one that is genuinely down.
    */
   reconnecting: boolean;
+  /**
+   * Whether the automatic reconnect has given up.
+   *
+   * A socket the platform closes is retried on its own; a room that was deleted, or one whose pod
+   * never comes back, is retried just as often and never answers. Rather than reconnecting for ever
+   * under a wait dialog that keeps saying "opening", the client stops after
+   * {@link MAX_RECONNECT_ATTEMPTS} and sets this, so a view can ask whether to try again.
+   */
+  reconnectExhausted: boolean;
   /** Host:port the socket is pointed at, for display. */
   endpoint: string;
   /** Epoch-ms of the last heartbeat. */

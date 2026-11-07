@@ -12,6 +12,7 @@
  */
 import { randomUUID } from "../compatibility/cryptoCompatibility";
 import { defaultHandlers, wsRoleOf } from "./handlers";
+import { MAX_RECONNECT_ATTEMPTS } from "./types";
 import type {
   NdmspcHandlerContext,
   NdmspcLogEntry,
@@ -514,13 +515,27 @@ export class NdmspcWsClient {
    *
    * The delay doubles up to half a minute, and resets once a connection is open, so a restarted
    * router is picked up in a second or so while a long outage costs one attempt every 30s.
+   *
+   * It does not go on for ever. A room that was deleted, or one whose pod never comes back, answers
+   * nothing however often it is asked, and retrying it silently leaves the user under a wait dialog
+   * that only ever says "opening". After {@link MAX_RECONNECT_ATTEMPTS} the client stops and says so
+   * (`reconnectExhausted`), which is what lets a view ask whether to try again.
    */
   private scheduleReconnect(): void {
+    if (this.reconnectAttempts >= MAX_RECONNECT_ATTEMPTS) {
+      this.setState({ reconnecting: false, reconnectExhausted: true });
+      this.logEntry(
+        "error",
+        "retry",
+        `gave up after ${MAX_RECONNECT_ATTEMPTS} attempts — the room may no longer exist`,
+      );
+      return;
+    }
     const delay = Math.min(30000, 1000 * 2 ** this.reconnectAttempts);
     this.reconnectAttempts += 1;
     // A socket that is coming back is not a drop: a view keeps what the connection had rather than
     // blinking to its empty state, and the data is replaced in place once the connection is up again.
-    this.setState({ reconnecting: true });
+    this.setState({ reconnecting: true, reconnectExhausted: false });
     this.logEntry("info", "retry", `reconnecting in ${delay} ms`);
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null;
@@ -671,6 +686,10 @@ export class NdmspcWsClient {
       // (It stays set while the socket is connecting/authenticating, so a view does not blink between
       // the close and the handshake that follows it.)
       if (patch.phase === "ready") next.reconnecting = false;
+      // Touching the socket again (a manual Connect, a reconnect that got through or a deliberate
+      // disconnect) is a fresh start for the retry budget, so a room that was given up on can be
+      // asked for again without the caller having to reset anything.
+      if (patch.phase === "connecting" || patch.phase === "idle") next.reconnectExhausted = false;
     }
     this.snapshot = Object.freeze(next);
     for (const listener of this.listeners) listener();
@@ -684,6 +703,7 @@ const INITIAL_STATE: NdmspcWsState = {
   role: null,
   connected: false,
   reconnecting: false,
+  reconnectExhausted: false,
   endpoint: "",
   lastHeartbeat: null,
   heartbeat: null,

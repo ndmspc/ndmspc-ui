@@ -60,12 +60,14 @@ import { notify } from "../../notifications";
 import { controlToolName, groupTools, messageOf } from "../../tools";
 import { clearTourContext, countDraw, openHelp, setTourContext, startToolTour } from "../../tour";
 import { useNdmspcRoom } from "../../react/useNdmspcRoom";
+import { useRoomLifecycle } from "../../react/useRoomLifecycle";
 import { useOptionalNdmspcAuth } from "../../react/useOptionalNdmspcAuth";
-import { roomApiPath, roomIdOf, roomRouterBaseOf } from "../../room";
+import { MAX_RECONNECT_ATTEMPTS, roomApiPath, roomIdOf, roomRouterBaseOf } from "../../room";
 import type { NdmspcMessageHandler, NdmspcRoomFile, NdmspcWsPhase } from "../../room";
 import type { NdmspcRoomAccess, NdmspcRoomAccessLevel } from "../../rooms/types";
 import { roomUrlWithToken } from "../../rooms/url";
 import { NdmspcRoomClient } from "../../rooms/NdmspcRoomClient";
+import { ROOM_GONE_EVENT } from "../../rooms/lifecycle";
 import type { NdmspcToolsView } from "../../tools";
 import { cn } from "../../utils";
 import { rememberedSignIn } from "../NdmspcLogin/remember";
@@ -637,6 +639,17 @@ export default function NdmspcRoom({
   };
 
   /**
+   * Ask for the room again after the automatic reconnect gave up.
+   *
+   * A fresh attempt, not a continuation: `connect` starts the retry budget over, so this either brings
+   * the room back or runs the schedule once more before saying so again.
+   */
+  const reconnect = () => {
+    setWantConnected(true);
+    room$.connect();
+  };
+
+  /**
    * The room's recent server log lines, read from its own `/api` (not the websocket: polling must not
    * register an activity). The room keeps the last lines in memory, so this works without a log file.
    */
@@ -1036,6 +1049,39 @@ export default function NdmspcRoom({
     };
   }, [serverStartedAt, routerClient, roomId, roomSession]);
 
+  /**
+   * Somebody else acted on this room from another browser.
+   *
+   * - **Deleted**: say so, then leave. `onExit` clears the link's parameters (so a reload shows the app
+   *   rather than re-entering a room that is gone), and the window event is what the app listens for to
+   *   bring up its rooms list — the library cannot know which views a build serves.
+   * - **Rolled**: the room was updated onto another revision. This page is the one the old revision
+   *   served, so the existing "reload" banner says exactly the right thing.
+   *
+   * `checkNow` is the socket giving up: the pane already knows the room stopped answering, so the
+   * router is asked right then instead of waiting out the poll — which turns "did not answer after 6
+   * attempts" into "it was deleted" as soon as that is known.
+   */
+  useRoomLifecycle({
+    client: routerClient,
+    room: roomId,
+    checkNow: room$.reconnectExhausted,
+    onEvent: (event) => {
+      if (event.type === "rolled") {
+        setRoomUpdated(true);
+        return;
+      }
+      notify({
+        level: "error",
+        title: `Room "${roomId}" was deleted`,
+        description:
+          "It was removed from another browser. You are being taken back to the rooms list.",
+      });
+      onExit?.();
+      window.dispatchEvent(new CustomEvent(ROOM_GONE_EVENT, { detail: { room: roomId } }));
+    },
+  });
+
   return (
     <TooltipProvider delay={300}>
       <div
@@ -1316,6 +1362,7 @@ export default function NdmspcRoom({
               phase={room$.phase}
               clients={room$.clients}
               reconnecting={room$.reconnecting}
+              exhausted={room$.reconnectExhausted}
               // A room that cannot get past authentication has one way out, and the chip already says
               // what it is (`sign-in required`): it goes straight there rather than opening a panel whose
               // only useful button is the same thing. Any other phase opens the panel, as before.
@@ -1410,6 +1457,31 @@ export default function NdmspcRoom({
               title="Dismiss"
             >
               ✕
+            </button>
+          </div>
+        ) : null}
+
+        {/* The automatic reconnect ran out of attempts: the room stopped answering and no more tries are
+            made on their own. Usually it was deleted (or its pod never came back), so say what happened
+            and leave the choice — trying again is one click, and the room's own URL may be edited in the
+            settings dialog if it moved. Nothing is retried behind the user's back from here. */}
+        {room$.reconnectExhausted && !connected ? (
+          <div
+            role="alert"
+            className="flex flex-wrap items-center gap-2 border-b border-amber-500/40 bg-amber-500/10 px-3 py-1.5 text-[11px] text-foreground"
+          >
+            <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-600" />
+            <span>
+              The connection to this room was lost, and it did not answer after{" "}
+              {MAX_RECONNECT_ATTEMPTS} attempts. It may have been deleted or stopped.
+            </span>
+            <button
+              type="button"
+              onClick={reconnect}
+              className="ml-auto flex items-center gap-1 rounded-full bg-primary px-2.5 py-0.5 font-medium text-primary-foreground transition-colors hover:bg-primary/90"
+            >
+              <RefreshCw className="h-3 w-3" />
+              Reconnect
             </button>
           </div>
         ) : null}
@@ -2087,6 +2159,7 @@ function StatusChip({
   phase,
   clients,
   reconnecting,
+  exhausted = false,
   onClick,
   title = "Server info",
 }: {
@@ -2094,6 +2167,8 @@ function StatusChip({
   clients: number | null;
   /** Whether a lost connection is being brought back (see `NdmspcWsState.reconnecting`). */
   reconnecting: boolean;
+  /** Whether the automatic reconnect gave up, so the chip says so instead of "disconnected". */
+  exhausted?: boolean;
   onClick: () => void;
   /** What hovering it says; `Server info` by default, and what the click will do when it is not that. */
   title?: string;
@@ -2112,7 +2187,9 @@ function StatusChip({
         ? "connected"
         : phase === "auth_error"
           ? "sign-in required"
-          : "disconnected";
+          : exhausted
+            ? "reconnect failed"
+            : "disconnected";
   return (
     <button
       type="button"

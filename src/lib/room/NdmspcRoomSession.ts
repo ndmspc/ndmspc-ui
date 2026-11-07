@@ -708,12 +708,20 @@ export class NdmspcRoomSession {
   /**
    * Records the connection itself as a wait while the socket is opening or authenticating, so the
    * app-wide overlay covers loading a room the same way it covers a run. It ends the moment the
-   * connection is ready (or fails); a reconnect starts a fresh one, and the overlay's own short
-   * delay keeps a brief blip from flashing.
+   * connection is ready (or fails, or the client gives up retrying); the overlay's own short delay
+   * keeps a brief blip from flashing.
+   *
+   * A **reconnect** never raises it: only a connection that is being established for the first time
+   * is worth blocking the page for, and the row's status chip already says "reconnecting".
    */
   private syncConnectionActivity(): void {
-    const phase = this.ws.getState().phase;
-    const busy = phase === "connecting" || phase === "authenticating";
+    const state = this.ws.getState();
+    const phase = state.phase;
+    // A **reconnect** is not something to wait behind: the socket was up, the platform or the network
+    // took it, and the client is bringing it back. Blocking the page for that covered the room's own
+    // content with "Room · opening" on every routine close — and, when the room was gone for good, over
+    // and over with nothing the user could do. A first connection is still a wait worth showing.
+    const busy = (phase === "connecting" || phase === "authenticating") && !state.reconnecting;
     if (!busy) {
       this.connectionActivity?.end();
       this.connectionActivity = null;

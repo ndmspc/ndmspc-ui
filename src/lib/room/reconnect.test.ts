@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getActivityState } from "../activity";
 import { connectionDropped, NdmspcRoomSession } from "./NdmspcRoomSession";
 import { NdmspcWsClient } from "./NdmspcWsClient";
+import { MAX_RECONNECT_ATTEMPTS } from "./types";
 
 /** Every socket the client has opened, newest last. */
 let sockets: FakeSocket[] = [];
@@ -179,5 +180,92 @@ describe("whether a connection that is down has dropped the room's data", () => 
     expect(connectionDropped({ connected: false, reconnecting: true })).toBe(false);
     expect(connectionDropped({ connected: false, reconnecting: false })).toBe(true);
     expect(connectionDropped({ connected: true, reconnecting: false })).toBe(false);
+  });
+});
+
+describe("a room that stops answering", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    sockets = [];
+    vi.stubGlobal("WebSocket", FakeSocket);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  /** Runs the backoff schedule, failing every socket it opens, until the client stops asking. */
+  function failEveryAttempt(client: NdmspcWsClient): void {
+    for (let i = 0; i < MAX_RECONNECT_ATTEMPTS + 2; i++) {
+      vi.advanceTimersByTime(30_000);
+      latest().drop();
+      if (client.getState().reconnectExhausted) return;
+    }
+  }
+
+  it("gives up, rather than reconnecting for ever", () => {
+    const client = new NdmspcWsClient({ wsUrl: "ws://room", getToken: () => "" });
+    client.connect();
+    latest().accept();
+    latest().deliver({ event: "welcome" });
+    expect(client.getState().phase).toBe("ready");
+
+    // The room is gone: every socket that follows is dropped without an answer.
+    latest().drop();
+    failEveryAttempt(client);
+
+    const state = client.getState();
+    expect(state.reconnectExhausted).toBe(true);
+    expect(state.reconnecting).toBe(false);
+    // It stops: no further socket is opened once it has given up.
+    const opened = sockets.length;
+    vi.advanceTimersByTime(60_000);
+    expect(sockets).toHaveLength(opened);
+    client.dispose();
+  });
+
+  it("asks again when the user reconnects, with a fresh budget", () => {
+    const client = new NdmspcWsClient({ wsUrl: "ws://room", getToken: () => "" });
+    client.connect();
+    latest().accept();
+    latest().deliver({ event: "welcome" });
+    latest().drop();
+    failEveryAttempt(client);
+    expect(client.getState().reconnectExhausted).toBe(true);
+
+    client.connect();
+    expect(client.getState().reconnectExhausted).toBe(false);
+    expect(client.getState().phase).toBe("connecting");
+
+    // And it comes back: the flag stays clear once it is ready again.
+    latest().accept();
+    latest().deliver({ event: "welcome" });
+    expect(client.getState().phase).toBe("ready");
+    expect(client.getState().reconnectExhausted).toBe(false);
+    client.dispose();
+  });
+
+  it("does not block the page with the opening wait while reconnecting", () => {
+    /** The labels currently on the overlay — the connection wait is one of them, or is not. */
+    const waits = () => getActivityState().operations.map((operation) => operation.label);
+
+    const session = new NdmspcRoomSession({ apiUrl: "http://room/api" });
+    session.start();
+    // First connection: the wait is right, and it says what it is doing.
+    expect(waits()).toContain("Room · opening");
+
+    latest().accept();
+    latest().deliver({ event: "welcome" });
+    expect(waits()).not.toContain("Room · opening");
+
+    // The platform closes it and the client retries: no overlay over a reconnect. (The tool list may
+    // raise its own wait here; only the connection one is under test.)
+    latest().drop();
+    vi.advanceTimersByTime(1000);
+    expect(session.getState().phase).toBe("connecting");
+    expect(session.getState().reconnecting).toBe(true);
+    expect(waits()).not.toContain("Room · opening");
+    session.dispose();
   });
 });

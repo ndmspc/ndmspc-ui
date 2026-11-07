@@ -6,6 +6,8 @@
 export { NdmspcRoomClient, NdmspcRoomError } from "./NdmspcRoomClient";
 export { NdmspcRoomService } from "./NdmspcRoomService";
 export { roomBaseUrl, roomMcpEndpoint, roomPageUrl, roomServingUrl, roomServingWsUrl } from "./url";
+export { GONE_CONFIRMATIONS, lifecycleOf, ROOM_GONE_EVENT, shouldWatchRoom } from "./lifecycle";
+export type { RoomLifecycleBaseline, RoomLifecycleEvent } from "./lifecycle";
 export type {
   NdmspcRoomAccess,
   NdmspcRoomAccessLevel,

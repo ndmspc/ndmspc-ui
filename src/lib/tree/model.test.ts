@@ -3,7 +3,15 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { allOpen, defaultOpenIds, isExpandable, nodesOf, readTree, visibleRows } from "./model";
+import {
+  allOpen,
+  defaultOpenIds,
+  isExpandable,
+  nodeShape,
+  nodesOf,
+  readTree,
+  visibleRows,
+} from "./model";
 
 /** A small tree: a root folder holding a leaf and a folder with one leaf. */
 const TREE = {
@@ -159,6 +167,20 @@ describe("visibleRows", () => {
 describe("defaultOpenIds", () => {
   it("opens every node that already has children", () => {
     expect([...defaultOpenIds(readTree(TREE)!)]).toEqual(["ntuple"]);
+  });
+});
+
+describe("nodeShape", () => {
+  it("is the top-level ids, so a folder's children arriving is the same tree", () => {
+    const before = readTree(TREE)!.nodes;
+    const after = before.map((node) =>
+      node.id === "ntuple" ? { ...node, children: [{ id: "late", label: "late" }] } : node,
+    );
+    expect(nodeShape(after)).toBe(nodeShape(before));
+  });
+
+  it("differs between two listings, so another file starts from its own shape", () => {
+    expect(nodeShape(readTree(TREE)!.nodes)).not.toBe(nodeShape([{ id: "other", label: "other" }]));
   });
 });
 
