@@ -28,6 +28,7 @@ export {
 export type { NdmspcBusyAction } from "./busy";
 export { roomApiBase, roomApiPath, roomIdOf, roomMcpUrl, roomRouterBaseOf, roomWsUrl } from "./url";
 export type { NdmspcRoomUrlOptions } from "./url";
+export { MAX_RECONNECT_ATTEMPTS } from "./types";
 export type {
   NdmspcClientSample,
   NdmspcCombinationNode,

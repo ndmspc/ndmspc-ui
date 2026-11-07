@@ -79,12 +79,15 @@ export {
   NdmspcRoomClient,
   NdmspcRoomError,
   NdmspcRoomService,
+  ROOM_GONE_EVENT,
   roomBaseUrl,
   roomMcpEndpoint,
   roomPageUrl,
   roomServingUrl,
   roomServingWsUrl,
 } from "./rooms";
+export { useRoomLifecycle } from "./react/useRoomLifecycle";
+export type { RoomLifecycleBaseline, RoomLifecycleEvent } from "./rooms";
 export type {
   NdmspcRoomAccess,
   NdmspcRoomAccessLevel,

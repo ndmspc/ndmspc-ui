@@ -12,6 +12,7 @@ function makeState(): NdmspcWsState {
     role: null,
     connected: true,
     reconnecting: false,
+    reconnectExhausted: false,
     endpoint: "",
     lastHeartbeat: null,
     heartbeat: null,

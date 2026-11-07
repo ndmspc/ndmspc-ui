@@ -42,6 +42,12 @@ import type { NdmspcToolsView } from "../../tools";
 import { messageOf } from "../../tools";
 import NdmspcLogin from "../NdmspcLogin/NdmspcLogin";
 import { Button } from "../ui/button";
+import {
+  clearRememberedRoomLink,
+  readRememberedRoomLink,
+  rememberRoomLink,
+} from "./roomLinkStorage";
+import type { NdmspcRoomLinkValue } from "./roomLinkStorage";
 
 // The room (and, through it, the pads' ndmvr/jsroot stack) is only entered when a
 // room link is actually present, so its code is fetched then rather than with
@@ -49,14 +55,7 @@ import { Button } from "../ui/button";
 const NdmspcRoom = lazy(() => import("../NdmspcRoom/NdmspcRoom"));
 
 /** The link a page was opened with: the room, the token that opens it, and its level. */
-export interface NdmspcRoomLinkValue {
-  /** Room id (the `?room=` value). */
-  room: string;
-  /** Access token that opens the room; "" for a room that enforces nothing. */
-  token: string;
-  /** The level the link was handed out at, or `null` when it carries no token. */
-  level: NdmspcRoomAccessLevel | null;
-}
+export type { NdmspcRoomLinkValue } from "./roomLinkStorage";
 
 export interface NdmspcRoomLinkProps {
   /** Content shown when the page carries no room link. */
@@ -90,8 +89,6 @@ export interface NdmspcRoomLinkProps {
   className?: string;
 }
 
-const LINK_KEY = "ndmspc:room-link";
-
 /**
  * How long the router is given to answer whether it still has the room. Short: it is a local check, and
  * a slow or absent answer must not hold the page - it falls back to entering the room as before.
@@ -122,40 +119,6 @@ function readRoomLink(search: string): NdmspcRoomLinkValue | null {
   // one read-only value is the read-write default - an older link carries no level.
   const level: NdmspcRoomAccessLevel = params.get(ROOM_LEVEL_PARAM) === "ro" ? "ro" : "rw";
   return { room, token, level: token === "" ? null : level };
-}
-
-function rememberRoomLink(link: NdmspcRoomLinkValue): void {
-  try {
-    sessionStorage.setItem(LINK_KEY, JSON.stringify(link));
-  } catch {
-    // Storage unavailable: the link simply does not survive a redirect.
-  }
-}
-
-function readRememberedRoomLink(): NdmspcRoomLinkValue | null {
-  try {
-    const raw = sessionStorage.getItem(LINK_KEY);
-    if (raw === null) return null;
-    const parsed: unknown = JSON.parse(raw);
-    if (typeof parsed !== "object" || parsed === null) return null;
-    const { room, token, level } = parsed as Record<string, unknown>;
-    if (typeof room !== "string" || room === "") return null;
-    return {
-      room,
-      token: typeof token === "string" ? token : "",
-      level: level === "ro" || level === "rw" ? level : null,
-    };
-  } catch {
-    return null;
-  }
-}
-
-function clearRememberedRoomLink(): void {
-  try {
-    sessionStorage.removeItem(LINK_KEY);
-  } catch {
-    // Nothing to clear.
-  }
 }
 
 /** Drops the link's parameters from the address bar, so leaving a room leaves no token. */
