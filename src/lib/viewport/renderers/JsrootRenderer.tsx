@@ -15,6 +15,7 @@
 import { useEffect, useRef } from "react";
 
 import { messageOf } from "../../tools";
+import { nameTitleOf } from "./named";
 import type { NdmspcActionReporter, NdmspcRenderHandlers } from "../types";
 import type { NdmspcRendererProps } from "./index";
 
@@ -123,7 +124,16 @@ export default function JsrootRenderer({ object, onAction }: NdmspcRendererProps
               applySize();
             })
             .catch((reason: unknown) => {
-              if (!cancelled) element.textContent = messageOf(reason);
+              if (cancelled) return;
+              // A class with a name and a title but nothing to paint ("cannot be shown with draw"):
+              // printing what the object is beats printing the refusal.
+              const named = nameTitleOf(root);
+              if (named === null) {
+                element.textContent = messageOf(reason);
+                return;
+              }
+              element.textContent =
+                named.title === "" ? named.name : `${named.name} — ${named.title}`;
             });
         };
 

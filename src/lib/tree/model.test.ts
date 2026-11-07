@@ -3,7 +3,7 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { defaultOpenIds, isExpandable, nodesOf, readTree, visibleRows } from "./model";
+import { allOpen, defaultOpenIds, isExpandable, nodesOf, readTree, visibleRows } from "./model";
 
 /** A small tree: a root folder holding a leaf and a folder with one leaf. */
 const TREE = {
@@ -168,5 +168,17 @@ describe("isExpandable", () => {
     expect(isExpandable(tree.nodes[0]!)).toBe(false);
     expect(isExpandable(tree.nodes[1]!)).toBe(true);
     expect(isExpandable({ id: "d", label: "d", expandable: true })).toBe(true);
+  });
+});
+
+describe("allOpen", () => {
+  it("is true only when every node with children is open", () => {
+    const tree = readTree(TREE)!;
+    expect(allOpen(tree, new Set(["ntuple"]))).toBe(true);
+    expect(allOpen(tree, new Set())).toBe(false);
+  });
+
+  it("is false for a tree with nothing to open, so no control is shown", () => {
+    expect(allOpen({ nodes: [{ id: "a", label: "a" }] }, new Set())).toBe(false);
   });
 });

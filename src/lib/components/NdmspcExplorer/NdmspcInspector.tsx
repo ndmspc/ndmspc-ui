@@ -24,6 +24,7 @@ import {
   withLiveDefaults,
 } from "../../explorer/actions";
 import SchemaFields from "../../explorer/schemaFields";
+import { formKey } from "../../explorer/formKey";
 import { openToolStep } from "../../explorer/openToolStep";
 import type { NdmspcMcpTool } from "../../mcp";
 import type { NdmspcRoomSession } from "../../room/NdmspcRoomSession";
@@ -217,7 +218,7 @@ function RootActions({
         const schema = actionSchema(tool, workspace);
         return (
           <ActionForm
-            key={`${tool.name}:${defaultsKey(schema)}`}
+            key={`${tool.name}:${formKey(schema)}`}
             session={session}
             tool={tool}
             schema={schema}
@@ -257,7 +258,7 @@ function ChildActions({
           const schema = actionSchema(tool, workspace);
           return (
             <ActionForm
-              key={`${tool.name}:${defaultsKey(schema)}`}
+              key={`${tool.name}:${formKey(schema)}`}
               session={session}
               tool={tool}
               schema={schema}
@@ -555,13 +556,4 @@ function actionSchema(
 ): Record<string, unknown> | undefined {
   const short = splitToolName(tool.name).action;
   return withLiveDefaults(tool.inputSchema, workspace?.properties?.[short]);
-}
-
-/**
- * A form's identity: it is remounted when the server's defaults for it change, so a form opened
- * before the room's answer arrives still starts from the live values. Typing does not change this
- * key — only the server's defaults do.
- */
-function defaultsKey(schema: Record<string, unknown> | undefined): string {
-  return JSON.stringify(defaultArguments(schema));
 }

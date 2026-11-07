@@ -37,12 +37,15 @@ import LogRenderer from "./LogRenderer";
 import LogStringRenderer from "./LogStringRenderer";
 import MarkdownRenderer from "./MarkdownRenderer";
 import MermaidRenderer from "./MermaidRenderer";
+import NamedRenderer from "./NamedRenderer";
 import RenderersRenderer from "./RenderersRenderer";
 import TreeRenderer from "./TreeRenderer";
 import { logStringOf } from "./logString";
+import { namedOf } from "./named";
 import {
   JSON_SAMPLE,
   JSROOT_SAMPLE,
+  NAMED_SAMPLE,
   LOG_SAMPLE,
   MARKDOWN_SAMPLE,
   MERMAID_SAMPLE,
@@ -126,6 +129,15 @@ registerRenderer({
   label: "jsroot",
   Component: JsrootRenderer,
   sample: JSROOT_SAMPLE,
+});
+// A TNamed has a name and a title but nothing to draw, so jsroot refuses it ("cannot be shown with
+// draw"): print the two strings instead. Claimed by shape, like the log string above.
+registerRenderer({
+  id: "named",
+  label: "Name and title",
+  Component: NamedRenderer,
+  canRender: (object) => namedOf(object.value) !== null,
+  sample: NAMED_SAMPLE,
 });
 registerRenderer({
   id: "markdown",

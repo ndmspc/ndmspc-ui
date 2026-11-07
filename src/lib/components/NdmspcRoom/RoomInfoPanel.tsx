@@ -30,6 +30,13 @@ export interface RoomInfoPanelProps {
   onClose: () => void;
 }
 
+/** What the room's `/api` bootstrap says about itself. */
+interface ServerInfo {
+  name: string;
+  version: string;
+  root: string;
+}
+
 /** The tag half of an image reference: everything after the last `:` (`repo/base:v1.4.0` -> `v1.4.0`).
  *  A reference that names no tag reads as itself, so nothing is hidden by the shorter label. */
 function imageTagOf(image: string): string {
@@ -45,12 +52,16 @@ export default function RoomInfoPanel({
   onClose,
 }: RoomInfoPanelProps) {
   const now = useNow();
-  const [server, setServer] = useState<{ name: string; version: string; root: string } | null>(
-    null,
-  );
+  // The `/api` bootstrap belongs to the connection the room answered on: a rolled room runs a fresh
+  // server (its start time moves) and a disconnected one has none to describe. The answer is kept with
+  // the key it was read for and only used while that key is current, so an old release is never shown
+  // as if the room still reported it — derived here rather than cleared from an effect.
+  const connectionKey = room.connected ? `${apiUrl}@${room.serverStartedAt ?? ""}` : "";
+  const [fetched, setFetched] = useState<{ key: string; info: ServerInfo | null } | null>(null);
+  const server = fetched !== null && fetched.key === connectionKey ? fetched.info : null;
 
-  // Server name/version and ROOT interpreter from the `/api` root bootstrap, while the panel is open.
   useEffect(() => {
+    if (connectionKey === "") return;
     let cancelled = false;
     fetch(apiUrl, {
       method: "GET",
@@ -66,24 +77,25 @@ export default function RoomInfoPanel({
         ) => {
           if (cancelled) return;
           const info = data?.state?.server;
-          setServer(
-            info
+          setFetched({
+            key: connectionKey,
+            info: info
               ? {
                   name: typeof info.name === "string" ? info.name : "",
                   version: typeof info.version === "string" ? info.version : "",
                   root: typeof info.root === "string" ? info.root : "",
                 }
               : null,
-          );
+          });
         },
       )
       .catch(() => {
-        if (!cancelled) setServer(null);
+        if (!cancelled) setFetched({ key: connectionKey, info: null });
       });
     return () => {
       cancelled = true;
     };
-  }, [apiUrl]);
+  }, [apiUrl, connectionKey]);
 
   // Any refusal by authentication is one the viewer can only answer by signing in — an expired token
   // included, which is the common case while working. Naming the two codes it started with left the most
@@ -102,15 +114,20 @@ export default function RoomInfoPanel({
   const reportedVersion = `${server !== null && server.name !== "" ? `${server.name} ` : ""}v${serverVersion}`;
   const versionLabel =
     serverVersion !== "" ? reportedVersion : runImage === "" ? "" : imageTagOf(runImage);
+  // The interpreter only exists once the room answered; the row simply leaves it out otherwise, while
+  // Version keeps its image-tag fallback.
+  const rootVersion = server !== null ? server.root : "";
+  // One line: the server release and the ROOT it runs, each as its own `v<version>`.
+  const rootLabel = rootVersion === "" ? "" : `v${rootVersion}`;
+  const versionLine = [versionLabel, rootLabel === "" ? "" : `ROOT ${rootLabel}`]
+    .filter((part) => part !== "")
+    .join("  ·  ");
   const versionTitle =
     serverVersion !== ""
-      ? runImage === ""
-        ? `the room reports ${reportedVersion}`
-        : `${runImage} — the room reports ${reportedVersion}`
+      ? `${runImage === "" ? "" : `${runImage} — `}the room reports ${reportedVersion}${
+          rootLabel === "" ? "" : `, ROOT ${rootLabel}`
+        }`
       : runImage;
-  // The interpreter only exists once the room answered; an offline panel shows no ROOT row rather
-  // than an empty one, while Version keeps its image-tag fallback.
-  const rootVersion = server !== null ? server.root : "";
 
   return (
     <div className="absolute right-3 top-12 z-40 max-h-[calc(100%-4rem)] w-[28rem] max-w-[calc(100vw-1.5rem)] overflow-auto rounded-lg border-2 border-border bg-card p-4 shadow-2xl">
@@ -129,28 +146,17 @@ export default function RoomInfoPanel({
       <div className="space-y-3 text-[12px]">
         <Section label="Version">
           <p className="font-mono text-[11px] leading-relaxed text-foreground">
-            {versionLabel !== "" ? (
-              // The ndmspc-server release the room reports. The image it was rolled onto is one hover away,
-              // and the Image row below shows it whole.
+            {versionLine !== "" ? (
+              // The ndmspc-server release the room reports and the ROOT it runs, one line each as `v...`.
+              // The image it was rolled onto is one hover away, and the Image row below shows it whole.
               <span className="truncate" title={versionTitle}>
-                {versionLabel}
+                {versionLine}
               </span>
             ) : (
               <span className="text-muted-foreground">Server Unknown</span>
             )}
           </p>
         </Section>
-
-        {rootVersion !== "" ? (
-          <Section label="ROOT">
-            <p
-              className="font-mono text-[11px] leading-relaxed text-foreground"
-              title="ROOT interpreter this room runs"
-            >
-              {rootVersion}
-            </p>
-          </Section>
-        ) : null}
 
         <Section label="Status">
           <div className="flex items-center justify-between gap-3">

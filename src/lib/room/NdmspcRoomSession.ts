@@ -152,6 +152,8 @@ export class NdmspcRoomSession {
   private stats: NdmspcServerStats | null = null;
   /** Last heartbeat the stats were sampled from, and the sample before it. */
   private sampledHeartbeat: Record<string, unknown> | null = null;
+  /** The connection the sampled stats belong to; a change of it drops them (see `sampleStats`). */
+  private lastConnected: boolean | null = null;
   private lastSample: { at: number; system: Record<string, unknown> } | null = null;
   private started = false;
   private unsubscribe: (() => void) | null = null;
@@ -305,6 +307,7 @@ export class NdmspcRoomSession {
     this.stats = null;
     this.sampledHeartbeat = null;
     this.lastSample = null;
+    this.lastConnected = null;
     this.inFlight.clear();
     // Nothing is connected, so no action is the room's to show (the overlay reads this, not the session).
     clearRoomBusy();
@@ -818,6 +821,19 @@ export class NdmspcRoomSession {
    * between two samples — the reason this runs here and not in the component.
    */
   private sampleStats(): void {
+    const connected = this.ws.getState().connected;
+    if (connected !== this.lastConnected) {
+      // The readings belong to the connection they were sampled on: a socket that just came up starts
+      // from nothing (the CPU rate only exists between two samples), and one that went down takes them
+      // with it rather than leaving the last numbers on screen as if the room still reported them.
+      this.lastConnected = connected;
+      this.stats = null;
+      this.sampledHeartbeat = null;
+      this.lastSample = null;
+      publishRoomReadings({ stats: null, heartbeat: null });
+    }
+    if (!connected) return;
+
     const heartbeat = this.ws.getState().heartbeat;
     if (heartbeat === this.sampledHeartbeat) return;
     this.sampledHeartbeat = heartbeat;

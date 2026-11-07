@@ -34,6 +34,7 @@ import type {
 import NdmspcViewport from "../NdmspcViewport";
 import type { NdmspcPadLayoutPatch } from "../NdmspcViewport";
 import { Button } from "../ui/button";
+import StlExportDialog from "./StlExportDialog";
 
 /** How many actions the log keeps. */
 const ACTION_LOG_LIMIT = 20;
@@ -60,6 +61,11 @@ export interface NdmspcPadViewProps {
   objects?: NdmspcRenderable[];
   /** Follow this room's stream; without it the view is a plain display. */
   session?: NdmspcRoomSession;
+  /**
+   * The 3D scene's pad this view publishes to and exports. The histogram shown in 3D and the one
+   * written to STL are always the same pad.
+   */
+  scenePadId?: string;
   /**
    * The tool group whose pads are shown. Each group keeps its own drawings, so a group switch clears
    * the view and restores that group's objects rather than adding to the one before (see
@@ -111,6 +117,7 @@ export default function NdmspcPadView({
   layout,
   objects,
   session,
+  scenePadId = "pad1",
   group,
   sessionId,
   vertical = false,
@@ -165,6 +172,7 @@ export default function NdmspcPadView({
   /** Whether the grid's own toolbar is folded out; folded away it is, on a narrow screen. */
   const [showTools, setShowTools] = useState(false);
   const [show3D, setShow3D] = useState(false);
+  const [stlOpen, setStlOpen] = useState(false);
   const [sceneTarget, setSceneTarget] = useState<HTMLDivElement | null>(null);
   useEffect(() => {
     window.dispatchEvent(
@@ -210,12 +218,12 @@ export default function NdmspcPadView({
     if (supported)
       void histogramSubjectGet()
         .next({
-          id: "pad1",
+          id: scenePadId,
           obj: root.nested ?? root,
           opts: { render: root.nested ? "ndmvr" : "jsroot" },
         })
         .catch(console.error);
-  }, [session, viewport.layout, viewport.active]);
+  }, [session, scenePadId, viewport.layout, viewport.active]);
 
   // The grid is remembered per key, and a caller passes the group's own key, so switching groups brings
   // back that group's own arrangement — its rows, columns, page and pad in hand. It is **replaced**, not
@@ -307,6 +315,15 @@ export default function NdmspcPadView({
             Pads
           </Button>
           <span className="text-xs font-medium">3D</span>
+          <Button
+            type="button"
+            variant="outline"
+            size="xs"
+            title={`Download pad "${scenePadId}" as STL for 3D printing`}
+            onClick={() => setStlOpen(true)}
+          >
+            STL
+          </Button>
           <span className="ml-auto">{trailing}</span>
         </div>
       )}
@@ -409,6 +426,7 @@ export default function NdmspcPadView({
           ) : null}
         </div>
       </div>
+      <StlExportDialog open={stlOpen} onOpenChange={setStlOpen} padId={scenePadId} />
     </div>
   );
 }

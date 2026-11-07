@@ -124,6 +124,20 @@ export function isExpandable(node: NdmspcTreeNode): boolean {
   return node.expandable === true || (node.children !== undefined && node.children.length > 0);
 }
 
+/**
+ * Whether every node that can be open is open — what makes the tree's single control read
+ * "Collapse all" rather than "Expand all". A tree with nothing to open answers false, so it shows no
+ * control at all.
+ */
+export function allOpen(tree: NdmspcTree, open: ReadonlySet<string>): boolean {
+  const openable = defaultOpenIds(tree);
+  if (openable.size === 0) return false;
+  for (const id of openable) {
+    if (!open.has(id)) return false;
+  }
+  return true;
+}
+
 /** Read a node list, dropping anything that is not a usable node. */
 function readNodes(values: unknown[]): NdmspcTreeNode[] {
   const nodes: NdmspcTreeNode[] = [];
