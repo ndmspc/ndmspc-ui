@@ -125,3 +125,13 @@ export const TREE_SAMPLE: NdmspcRenderable = {
     ],
   },
 };
+
+/** A TNamed — a name and a title, nothing jsroot can draw; for the name-and-title renderer. */
+export const NAMED_SAMPLE: NdmspcRenderable = {
+  kind: "jsroot",
+  value: {
+    _typename: "TNamed",
+    fName: "example",
+    fTitle: '{"axis":"pt","levels":[1,2,3]}',
+  },
+};

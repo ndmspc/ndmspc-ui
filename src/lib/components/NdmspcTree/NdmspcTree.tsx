@@ -16,7 +16,7 @@ import { ChevronDown, ChevronRight, FileText, Folder } from "lucide-react";
 import { useState } from "react";
 import type { ReactNode } from "react";
 
-import { defaultOpenIds, isExpandable, visibleRows } from "../../tree/model";
+import { allOpen, defaultOpenIds, isExpandable, visibleRows } from "../../tree/model";
 import type { NdmspcTreeBadge, NdmspcTreeNode } from "../../tree/model";
 import { cn } from "../../utils";
 
@@ -38,6 +38,11 @@ export interface NdmspcTreeProps {
   onToggle?: (node: NdmspcTreeNode, open: boolean) => void;
   /** What to say when there is nothing to draw. */
   empty?: ReactNode;
+  /**
+   * Show the expand-all/collapse-all control above the tree. One button that flips: it reads
+   * "Collapse all" once everything with children is open. Default true.
+   */
+  controls?: boolean;
   className?: string;
 }
 
@@ -49,15 +54,18 @@ export default function NdmspcTree({
   onBadgeClick,
   onToggle,
   empty,
+  controls = true,
   className,
 }: NdmspcTreeProps) {
   // Only what the user collapsed is kept: everything else is derived, so a lazy load (children
   // arriving in a new value) shows up without an effect syncing the prop into state.
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
 
-  const open = defaultOpenIds({ nodes });
+  const openable = defaultOpenIds({ nodes });
+  const open = new Set(openable);
   for (const id of collapsed) open.delete(id);
   const rows = visibleRows({ nodes }, open);
+  const everyOpen = allOpen({ nodes }, open);
 
   if (rows.length === 0) {
     return (
@@ -99,6 +107,18 @@ export default function NdmspcTree({
 
   return (
     <div className={cn("font-mono text-[11px] leading-5 select-none", className)}>
+      {controls && openable.size > 0 ? (
+        <div className="flex justify-end">
+          <button
+            type="button"
+            disabled={disabled}
+            onClick={() => setCollapsed(everyOpen ? new Set(openable) : new Set<string>())}
+            className="rounded px-1 py-0.5 text-[10px] uppercase text-muted-foreground hover:bg-muted/50 hover:text-foreground disabled:pointer-events-none disabled:opacity-50"
+          >
+            {everyOpen ? "Collapse all" : "Expand all"}
+          </button>
+        </div>
+      ) : null}
       {rows.map(({ node, depth }) => {
         const expandable = isExpandable(node);
         const isOpen = open.has(node.id);
