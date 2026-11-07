@@ -14,11 +14,14 @@ import {
   DialogHeader,
   DialogTitle,
 } from "../ui/dialog";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select";
 
 export interface StlExportDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  /** The 3D scene's pad whose histogram is written out. */
+  /** The pads that hold a histogram — what the picker offers. */
+  pads: { id: string; label: string }[];
+  /** The pad the dialog starts on (the 3D scene's own). */
   padId: string;
 }
 
@@ -41,7 +44,17 @@ function sizeText(result: { sizeMm: { x: number; y: number; z: number } }): stri
   return `${result.sizeMm.x.toFixed(1)} × ${result.sizeMm.y.toFixed(1)} × ${result.sizeMm.z.toFixed(1)} mm`;
 }
 
-export default function StlExportDialog({ open, onOpenChange, padId }: StlExportDialogProps) {
+export default function StlExportDialog({
+  open,
+  onOpenChange,
+  pads,
+  padId: initialPadId,
+}: StlExportDialogProps) {
+  // Kept in state so the choice survives while the dialog stays mounted, like the other options. A pad
+  // that goes away (cleared while the dialog was open) falls back to the first one offered: a select
+  // pointing at a value that is not among its items would render blank.
+  const [selected, setSelected] = useState(initialPadId);
+  const padId = pads.some((pad) => pad.id === selected) ? selected : (pads[0]?.id ?? initialPadId);
   const [sizeMm, setSizeMm] = useState(100);
   const [plate, setPlate] = useState(false);
   const [fused, setFused] = useState(false);
@@ -105,6 +118,34 @@ export default function StlExportDialog({ open, onOpenChange, padId }: StlExport
         </DialogHeader>
 
         <div className="flex flex-col gap-3">
+          {pads.length > 1 && (
+            <label className="flex items-center gap-2 text-xs">
+              <span className="w-24 text-muted-foreground uppercase">Pad</span>
+              <Select
+                value={padId}
+                onValueChange={(next) => {
+                  if (next === null) return;
+                  setSelected(next);
+                  // The note describes the previous pad's file; it does not apply to this one.
+                  setNote(null);
+                }}
+              >
+                <SelectTrigger aria-label="Pad" className="h-8 w-44">
+                  <SelectValue>
+                    {(current) => pads.find((pad) => pad.id === current)?.label ?? String(current)}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  {pads.map((pad) => (
+                    <SelectItem key={pad.id} value={pad.id} label={pad.label}>
+                      {pad.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </label>
+          )}
+
           <label className="flex items-center gap-2 text-xs">
             <span className="w-24 text-muted-foreground uppercase">Size (mm)</span>
             <input

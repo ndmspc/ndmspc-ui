@@ -11,7 +11,13 @@
  */
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import type { ReactNode } from "react";
-import { histogramSubjectGet } from "@ndmspc/ndmvr";
+import {
+  configSubjectGet,
+  histogramExportPadLabel,
+  histogramSubjectGet,
+  listConfiguredHistogramPads,
+  listHistogramExportPads,
+} from "@ndmspc/ndmvr";
 import { parse } from "jsroot";
 
 import { SlidersHorizontal } from "lucide-react";
@@ -173,6 +179,9 @@ export default function NdmspcPadView({
   const [showTools, setShowTools] = useState(false);
   const [show3D, setShow3D] = useState(false);
   const [stlOpen, setStlOpen] = useState(false);
+  // What the STL dialog offers: the pads that hold a histogram right now, read when it is opened so a
+  // pad drawn since the last visit is there.
+  const [stlPads, setStlPads] = useState<{ id: string; label: string }[]>([]);
   const [sceneTarget, setSceneTarget] = useState<HTMLDivElement | null>(null);
   useEffect(() => {
     window.dispatchEvent(
@@ -205,25 +214,41 @@ export default function NdmspcPadView({
     ...(sessionId === undefined ? {} : { sessionId }),
   });
 
-  // The current pad's histogram feeds the one local NDMVR scene, even while Pads is visible.
+  // Every pad's histogram feeds the one local NDMVR scene, under the pad's own id: the scene mounts a
+  // wrapper per configured pad, so each of them is drawn — and each can be named in the STL export.
   useEffect(() => {
     if (!session) return;
-    const pad =
-      viewport.layout.pads.find((one) => one.id === viewport.active?.padId) ??
-      viewport.layout.pads[0];
-    const tab = pad?.tabs.find((one) => one.id === pad.activeTabId) ?? pad?.tabs[0];
-    const object = tab?.objects.find((one) => one.kind === "jsroot");
-    const root = sceneHistogram(object);
-    const supported = root?.nested || /^TH[123]\w*$|^TProfile\w*$/.test(root?._typename ?? "");
-    if (supported)
+    const pads = viewport.layout.pads;
+    if (pads.length === 0) return;
+    // A pad the configuration does not know about has no wrapper to receive it, so ask for one first.
+    const missing = pads
+      .map((one) => one.id)
+      .filter((id) => !listConfiguredHistogramPads().includes(id));
+    if (missing.length > 0) {
+      const grid = configSubjectGet().getHistogramGridConfig();
+      configSubjectGet().appendPads(missing, "simple", {
+        scale: grid?.scale ?? { x: 20, y: 10, z: 10 },
+        padding: grid?.padding ?? { x: 0, y: 0, z: 0 },
+        origin: grid?.origin ?? { x: -10, y: 0, z: -5 },
+      });
+    }
+    for (const pad of pads) {
+      const tab = pad.tabs.find((one) => one.id === pad.activeTabId) ?? pad.tabs[0];
+      const object = tab?.objects.find((one) => one.kind === "jsroot");
+      const root = sceneHistogram(object);
+      const supported = root?.nested || /^TH[123]\w*$|^TProfile\w*$/.test(root?._typename ?? "");
+      // A pad with nothing drawable is left alone: jsroot cannot build a 3D object from nothing, so the
+      // scene would only report a failure. The pad keeps what it showed until it is drawn into again.
+      if (!supported) continue;
       void histogramSubjectGet()
         .next({
-          id: scenePadId,
+          id: pad.id,
           obj: root.nested ?? root,
           opts: { render: root.nested ? "ndmvr" : "jsroot" },
         })
         .catch(console.error);
-  }, [session, scenePadId, viewport.layout, viewport.active]);
+    }
+  }, [session, viewport.layout]);
 
   // The grid is remembered per key, and a caller passes the group's own key, so switching groups brings
   // back that group's own arrangement — its rows, columns, page and pad in hand. It is **replaced**, not
@@ -319,8 +344,13 @@ export default function NdmspcPadView({
             type="button"
             variant="outline"
             size="xs"
-            title={`Download pad "${scenePadId}" as STL for 3D printing`}
-            onClick={() => setStlOpen(true)}
+            title="Download a pad's histogram as STL for 3D printing"
+            onClick={() => {
+              setStlPads(
+                listHistogramExportPads().map((id) => ({ id, label: histogramExportPadLabel(id) })),
+              );
+              setStlOpen(true);
+            }}
           >
             STL
           </Button>
@@ -426,7 +456,7 @@ export default function NdmspcPadView({
           ) : null}
         </div>
       </div>
-      <StlExportDialog open={stlOpen} onOpenChange={setStlOpen} padId={scenePadId} />
+      <StlExportDialog open={stlOpen} onOpenChange={setStlOpen} pads={stlPads} padId={scenePadId} />
     </div>
   );
 }
