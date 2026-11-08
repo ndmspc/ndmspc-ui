@@ -4,7 +4,7 @@
  * Presentational: rows are clickable and reflect the router's state, including
  * the creation phases a room goes through while the router prepares it.
  */
-import { AlertTriangle, Loader2, Lock } from "lucide-react";
+import { AlertTriangle, Loader2, Lock, Trash2 } from "lucide-react";
 import { useRef, useState, useSyncExternalStore } from "react";
 import type { PointerEvent, ReactNode } from "react";
 
@@ -16,6 +16,7 @@ import {
 } from "../../rooms/acknowledgedErrors";
 import type { NdmspcRoomInfo } from "../../rooms/types";
 import { cn } from "../../utils";
+import { Button } from "../ui/button";
 import {
   formatAge,
   resourcesLabel,
@@ -54,6 +55,16 @@ export interface RoomTableProps {
   onCheck?: (room: string, on: boolean) => void;
   /** Ticks every room listed, or clears them all. */
   onCheckAll?: (on: boolean) => void;
+  /**
+   * The row's primary action: enter its room. Everything else done *to* the room is in the inspector
+   * beside its details, so the table stays a list of rooms rather than a toolbar; delete is the one
+   * exception, offered beside Enter for the room a user wants gone.
+   */
+  onEnter?: (room: NdmspcRoomInfo) => void;
+  /** Deletes a row's room (the caller confirms first). */
+  onDelete?: (room: NdmspcRoomInfo) => void;
+  /** Whether a mutating action is in flight: the row's actions wait with it. */
+  busy?: boolean;
 }
 
 export default function RoomTable({
@@ -68,6 +79,9 @@ export default function RoomTable({
   checked = [],
   onCheck,
   onCheckAll,
+  onEnter,
+  onDelete,
+  busy = false,
 }: RoomTableProps) {
   // How wide each column is, once somebody has dragged its edge. A column nobody has touched keeps its
   // share of the width instead (see `columnTemplate`), so the table still fills the pane.
@@ -169,6 +183,12 @@ export default function RoomTable({
                   Lifetime
                 </HeaderCell>
               </div>
+              {/* The row actions are not a column of a room: the header keeps the same width so the
+                  cells line up, and says nothing visible (the buttons name themselves). Pinned to the
+                  right edge, so a narrow pane that scrolls its columns sideways still offers them. */}
+              <span className="sticky right-0 z-20 flex w-[6.5rem] shrink-0 justify-end border-l border-border/50 bg-background pl-1">
+                <span className="sr-only">Actions</span>
+              </span>
             </div>
           </div>
           <div className="min-h-0 flex-1">
@@ -191,6 +211,9 @@ export default function RoomTable({
                   checked={room.room !== "" && checked.includes(room.room)}
                   onCheck={onCheck}
                   onClick={() => onSelect(index)}
+                  onEnter={onEnter}
+                  onDelete={onDelete}
+                  busy={busy}
                 />
               ))
             )}
@@ -322,6 +345,9 @@ function RoomRow({
   checked = false,
   onCheck,
   onClick,
+  onEnter,
+  onDelete,
+  busy = false,
 }: {
   room: NdmspcRoomInfo;
   now: number;
@@ -335,12 +361,21 @@ function RoomRow({
   checked?: boolean;
   onCheck?: (room: string, on: boolean) => void;
   onClick: () => void;
+  onEnter?: (room: NdmspcRoomInfo) => void;
+  onDelete?: (room: NdmspcRoomInfo) => void;
+  busy?: boolean;
 }) {
   // For a room still being created, "seen" is how long its creation has run.
   const seenAt = room.preparing && room.startedAt > 0 ? room.startedAt : room.lastSeen;
   // A room off the deployment's current tag: the Update action can bring it up to date.
   const imageTag = room.imageTag ?? "";
   const dueUpdate = imageTag !== "" && currentTag !== "" && imageTag !== currentTag;
+  // The row's action state, read from the same words the cells show. The row keeps the single Enter
+  // action; a room that is not ready is entered from the inspector's "enter when active" option, not
+  // from here, so the table stays a list of rooms rather than a set of queueing controls.
+  const words = roomState(room);
+  const noPods = words.tone === "busy" || words.tone === "waiting";
+  const noCapacity = words.label === "no capacity";
 
   return (
     // The row is the box beside the room's own button, not one control: a checkbox inside a button is
@@ -348,7 +383,9 @@ function RoomRow({
     // picks a room to delete, the row shows it in the pane.
     <div
       className={cn(
-        "flex items-center gap-2 px-3 py-1.5 text-xs transition-colors",
+        // The row's height is the action buttons' (24px) plus this padding: 28px, the height the
+        // text-only rows had before the actions moved here.
+        "group flex items-center gap-2 px-3 py-0.5 text-xs transition-colors",
         selected ? "bg-accent text-accent-foreground" : "hover:bg-muted/60",
       )}
     >
@@ -442,6 +479,56 @@ function RoomRow({
           {room.preparing ? formatAge(seenAt, now) : roomExpiry(room, ttl, now)}
         </span>
       </button>
+      {/* Enter, and the one destructive shortcut beside it: a plain text button for entering, a trash
+          icon for deleting (the caller confirms). Everything else done *to* the room is in the
+          inspector. Always drawn (not hover-only), so a touch pointer and a keyboard reach them.
+          Pinned to the right edge: when the pane is narrow the columns scroll sideways, and these must
+          not be the thing that scrolls away. Its background matches the row's so the columns passing
+          under it are hidden. */}
+      <span
+        className={cn(
+          "sticky right-0 z-10 flex w-[5.75rem] shrink-0 items-center justify-end gap-0.5 border-l border-border/50 pl-1",
+          selected ? "bg-accent" : "bg-background group-hover:bg-muted",
+        )}
+      >
+        {onEnter ? (
+          <Button
+            type="button"
+            variant="outline"
+            size="xs"
+            disabled={busy || noPods}
+            onClick={() => onEnter(room)}
+            aria-label={`Enter ${room.room}`}
+            title={
+              room.preparing
+                ? "The room is still being created — select it to enter when it is active"
+                : noCapacity
+                  ? (room.wakeError ?? "The cluster has no room to start this room right now")
+                  : words.tone === "waiting"
+                    ? "The room is waiting for cluster resources — select it to enter when it is active"
+                    : `Enter ${room.room}`
+            }
+            // The walkthrough's "enter the room" step points at the selected row's button.
+            {...(selected ? { "data-tour": "rooms-enter" } : {})}
+          >
+            Enter
+          </Button>
+        ) : null}
+        {onDelete ? (
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-xs"
+            disabled={busy}
+            onClick={() => onDelete(room)}
+            aria-label={`Delete ${room.room}`}
+            title={`Delete ${room.room}`}
+            className="shrink-0 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+          </Button>
+        ) : null}
+      </span>
     </div>
   );
 }

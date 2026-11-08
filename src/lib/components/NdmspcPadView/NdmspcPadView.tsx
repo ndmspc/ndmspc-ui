@@ -20,7 +20,7 @@ import {
 } from "@ndmspc/ndmvr";
 import { parse } from "jsroot";
 
-import { SlidersHorizontal } from "lucide-react";
+import { Box, ChevronDown, Download, SlidersHorizontal } from "lucide-react";
 
 import {
   getCombinationState,
@@ -30,6 +30,7 @@ import {
 } from "../../explorer/state";
 import type { NdmspcRoomSession } from "../../room";
 import { cn } from "../../utils";
+import { env } from "../../utils/runtimeEnv";
 import { sessionDispatcher, useNdmspcViewport } from "../../viewport";
 import type {
   NdmspcActionReporter,
@@ -40,7 +41,22 @@ import type {
 import NdmspcViewport from "../NdmspcViewport";
 import type { NdmspcPadLayoutPatch } from "../NdmspcViewport";
 import { Button } from "../ui/button";
+import { Menu, MenuContent, MenuItem, MenuTrigger } from "../ui/menu";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select";
 import StlExportDialog from "./StlExportDialog";
+
+/** The renderers the 3D scene can draw a histogram with: the native one, or jsroot's view. */
+type SceneRenderer = "ndmvr" | "jsroot";
+
+/**
+ * The renderer a 3D view starts with, from `VITE_NDMSPC_3D_RENDERER`.
+ *
+ * Read through the runtime env so a deployment can set it on the server without rebuilding the
+ * page. Anything other than `ndmvr` starts on jsroot - the JSON/ROOT view - which is the default
+ * for now; set `VITE_NDMSPC_3D_RENDERER=ndmvr` to make the native renderer the default again.
+ */
+const DEFAULT_SCENE_RENDERER: SceneRenderer =
+  (env("VITE_NDMSPC_3D_RENDERER") ?? "").toLowerCase() === "ndmvr" ? "ndmvr" : "jsroot";
 
 /** How many actions the log keeps. */
 const ACTION_LOG_LIMIT = 20;
@@ -64,6 +80,59 @@ function padHistogramType(layout: NdmspcPadLayout, padId: string): string {
   const root = sceneHistogram(tab?.objects.find((one) => one.kind === "jsroot"));
   const typename = root?._typename;
   return typeof typename === "string" ? typename : "";
+}
+
+/**
+ * The 2D/3D switch.
+ *
+ * Both modes are named, so it reads as a choice rather than a one-way button. It is the same
+ * segmented control the rooms view uses for its scope: one bordered group, the active segment filled
+ * with the primary colour, the inactive one muted. That keeps the toolbar's smallest control
+ * recognisable across the app.
+ */
+function ViewModeToggle({
+  show3D,
+  onChange,
+}: {
+  show3D: boolean;
+  onChange: (value: boolean) => void;
+}) {
+  return (
+    <div
+      className="inline-flex items-center rounded-md border border-border bg-background p-0.5"
+      role="group"
+      aria-label="Pad view"
+    >
+      <button
+        type="button"
+        aria-pressed={!show3D}
+        title="Show the 2D pads"
+        onClick={() => onChange(false)}
+        className={cn(
+          "rounded px-2 py-0.5 text-[11px] font-medium transition-colors",
+          show3D
+            ? "text-muted-foreground hover:text-foreground"
+            : "bg-primary text-primary-foreground",
+        )}
+      >
+        2D
+      </button>
+      <button
+        type="button"
+        aria-pressed={show3D}
+        title="Show the 3D scene"
+        onClick={() => onChange(true)}
+        className={cn(
+          "rounded px-2 py-0.5 text-[11px] font-medium transition-colors",
+          show3D
+            ? "bg-primary text-primary-foreground"
+            : "text-muted-foreground hover:text-foreground",
+        )}
+      >
+        3D
+      </button>
+    </div>
+  );
 }
 
 export interface NdmspcPadViewProps {
@@ -187,6 +256,9 @@ export default function NdmspcPadView({
   /** Whether the grid's own toolbar is folded out; folded away it is, on a narrow screen. */
   const [showTools, setShowTools] = useState(false);
   const [show3D, setShow3D] = useState(false);
+  // jsroot is the current deployment default (`VITE_NDMSPC_3D_RENDERER`), and NDMVR is the native
+  // alternative: only it produces the printable geometry the STL export needs.
+  const [renderer, setRenderer] = useState<SceneRenderer>(DEFAULT_SCENE_RENDERER);
   const [stlOpen, setStlOpen] = useState(false);
   // What the STL dialog offers: the pads that hold a histogram right now, read when it is opened so a
   // pad drawn since the last visit is there. The histogram class is carried too — the dialog shows it
@@ -200,7 +272,9 @@ export default function NdmspcPadView({
     return () => {
       window.dispatchEvent(new CustomEvent("ndmspc:scene-target", { detail: null }));
     };
-  }, [show3D, sceneTarget]);
+    // Re-create the 3D scene when the renderer changes: the host keeps the previous renderer's
+    // objects in the scene, so switching from JSROOT to NDMVR left both drawn at once.
+  }, [show3D, sceneTarget, renderer]);
   // The host can hand the pad back while the 3D viewer is still loading (its wait dialog offers
   // Close): leaving 3D here dispatches the null target above, so the host stops waiting for a surface
   // this pad no longer shows.
@@ -224,41 +298,37 @@ export default function NdmspcPadView({
     ...(sessionId === undefined ? {} : { sessionId }),
   });
 
-  // Every pad's histogram feeds the one local NDMVR scene, under the pad's own id: the scene mounts a
-  // wrapper per configured pad, so each of them is drawn — and each can be named in the STL export.
+  // Only the scene's own pad feeds the 3D scene: it mounts one wrapper, and the STL export names the
+  // same pad. Sending every pad put each of their histograms in the scene at once.
   useEffect(() => {
     if (!session) return;
-    const pads = viewport.layout.pads;
-    if (pads.length === 0) return;
+    const pad = viewport.layout.pads.find((one) => one.id === scenePadId);
+    if (pad === undefined) return;
     // A pad the configuration does not know about has no wrapper to receive it, so ask for one first.
-    const missing = pads
-      .map((one) => one.id)
-      .filter((id) => !listConfiguredHistogramPads().includes(id));
-    if (missing.length > 0) {
+    if (!listConfiguredHistogramPads().includes(pad.id)) {
       const grid = configSubjectGet().getHistogramGridConfig();
-      configSubjectGet().appendPads(missing, "simple", {
+      configSubjectGet().appendPads([pad.id], "simple", {
         scale: grid?.scale ?? { x: 20, y: 10, z: 10 },
         padding: grid?.padding ?? { x: 0, y: 0, z: 0 },
         origin: grid?.origin ?? { x: -10, y: 0, z: -5 },
       });
     }
-    for (const pad of pads) {
-      const tab = pad.tabs.find((one) => one.id === pad.activeTabId) ?? pad.tabs[0];
-      const object = tab?.objects.find((one) => one.kind === "jsroot");
-      const root = sceneHistogram(object);
-      const supported = root?.nested || /^TH[123]\w*$|^TProfile\w*$/.test(root?._typename ?? "");
-      // A pad with nothing drawable is left alone: jsroot cannot build a 3D object from nothing, so the
-      // scene would only report a failure. The pad keeps what it showed until it is drawn into again.
-      if (!supported) continue;
-      void histogramSubjectGet()
-        .next({
-          id: pad.id,
-          obj: root.nested ?? root,
-          opts: { render: root.nested ? "ndmvr" : "jsroot" },
-        })
-        .catch(console.error);
-    }
-  }, [session, viewport.layout]);
+    const tab = pad.tabs.find((one) => one.id === pad.activeTabId) ?? pad.tabs[0];
+    const object = tab?.objects.find((one) => one.kind === "jsroot");
+    const root = sceneHistogram(object);
+    const supported = root?.nested || /^TH[123]\w*$|^TProfile\w*$/.test(root?._typename ?? "");
+    // A pad with nothing drawable is left alone: jsroot cannot build a 3D object from nothing, so the
+    // scene would only report a failure. The pad keeps what it showed until it is drawn into again.
+    if (!supported) return;
+    void histogramSubjectGet()
+      .next({
+        id: pad.id,
+        // ndmvr takes the nested payload when it has one; jsroot always reads the full ROOT object.
+        obj: renderer === "ndmvr" ? (root.nested ?? root) : root,
+        opts: { render: renderer },
+      })
+      .catch(console.error);
+  }, [session, viewport.layout, renderer, scenePadId]);
 
   // The grid is remembered per key, and a caller passes the group's own key, so switching groups brings
   // back that group's own arrangement — its rows, columns, page and pad in hand. It is **replaced**, not
@@ -327,14 +397,21 @@ export default function NdmspcPadView({
     : viewport.layout;
   const page = shownLayout.page ?? 0;
   const pages = Math.max(shownLayout.maxPads ?? 1, 1);
+  /** Opens the STL dialog with the pads that hold a histogram right now. */
+  const openStlExport = () => {
+    setStlPads(
+      listHistogramExportPads().map((id) => ({
+        id,
+        label: histogramExportPadLabel(id),
+        type: padHistogramType(viewport.layout, id),
+      })),
+    );
+    setStlOpen(true);
+  };
   const heading = (
     <>
       {leading}
-      {session && (
-        <Button type="button" variant="outline" size="xs" onClick={() => setShow3D(true)}>
-          3D
-        </Button>
-      )}
+      {session && <ViewModeToggle show3D={show3D} onChange={setShow3D} />}
     </>
   );
 
@@ -346,28 +423,60 @@ export default function NdmspcPadView({
     >
       {show3D && (
         <div className="flex shrink-0 items-center gap-2 border-b border-border px-2 py-1">
-          <Button type="button" variant="outline" size="xs" onClick={() => setShow3D(false)}>
-            Pads
-          </Button>
-          <span className="text-xs font-medium">3D</span>
-          <Button
-            type="button"
-            variant="outline"
-            size="xs"
-            title="Download a pad's histogram as STL for 3D printing"
-            onClick={() => {
-              setStlPads(
-                listHistogramExportPads().map((id) => ({
-                  id,
-                  label: histogramExportPadLabel(id),
-                  type: padHistogramType(viewport.layout, id),
-                })),
-              );
-              setStlOpen(true);
+          <ViewModeToggle show3D={show3D} onChange={setShow3D} />
+          <span className="text-[10px] tracking-wide text-muted-foreground uppercase">
+            Renderer
+          </span>
+          <Select
+            value={renderer}
+            items={{ ndmvr: "NDMVR", jsroot: "JSROOT" }}
+            onValueChange={(value) => {
+              if (value === "ndmvr" || value === "jsroot") setRenderer(value);
             }}
           >
-            STL
-          </Button>
+            <SelectTrigger
+              className="h-6 w-24 rounded-sm border-none bg-muted/30 px-2 text-[10px]"
+              aria-label="3D renderer"
+              title="Draw the 3D scene with NDMVR (the native renderer) or JSROOT (the ROOT/JSON view)"
+            >
+              <SelectValue>{renderer === "ndmvr" ? "NDMVR" : "JSROOT"}</SelectValue>
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="ndmvr" label="NDMVR" className="text-[10px]">
+                NDMVR
+              </SelectItem>
+              <SelectItem value="jsroot" label="JSROOT" className="text-[10px]">
+                JSROOT
+              </SelectItem>
+            </SelectContent>
+          </Select>
+          <Menu>
+            <MenuTrigger
+              render={
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="xs"
+                  disabled={renderer !== "ndmvr"}
+                  title={
+                    renderer === "ndmvr"
+                      ? "Export the 3D view"
+                      : "STL export needs the NDMVR renderer"
+                  }
+                />
+              }
+            >
+              <Download className="h-3.5 w-3.5" />
+              Export
+              <ChevronDown className="h-3 w-3" />
+            </MenuTrigger>
+            <MenuContent>
+              <MenuItem onClick={openStlExport}>
+                <Box className="h-3.5 w-3.5 shrink-0" />
+                STL (3D printing)
+              </MenuItem>
+            </MenuContent>
+          </Menu>
           <span className="ml-auto">{trailing}</span>
         </div>
       )}

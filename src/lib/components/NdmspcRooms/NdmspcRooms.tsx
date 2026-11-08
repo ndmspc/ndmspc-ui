@@ -41,6 +41,7 @@ import type {
   NdmspcRoomRestoreResult,
   NdmspcRoomViewer,
 } from "../../rooms/types";
+import { roomServingUrl } from "../../rooms/url";
 import { cn } from "../../utils";
 import NdmspcStats from "../NdmspcStats";
 import { Button } from "../ui/button";
@@ -215,7 +216,12 @@ export default function NdmspcRooms({
    * put the selection on a different room. Empty means "the first room", which is what a fresh view
    * shows.
    */
-  const [selectedRoom, setSelectedRoom] = useState("");
+  const [selectedRoom, setSelectedRoom] = useState(() => rooms.justUsed?.room ?? "");
+  /**
+   * The room the inspector has queued to open as soon as the router reports it active. The intent
+   * lives here, not on the row: the table keeps its one Enter action.
+   */
+  const [enterWhenActive, setEnterWhenActive] = useState("");
   /**
    * The rooms ticked in the table, by id: the rows a delete-several would take. Held by id for the same
    * reason the selection is - a list that reorders under an index would tick the wrong room - and
@@ -549,14 +555,81 @@ export default function NdmspcRooms({
    * its size and what is on screen. Nothing in it is about the room, so it is what you hand to somebody
    * else - they import it into a room of their own.
    */
-  const exportRoom = () => {
-    if (current === null) return;
+  const exportRoom = (room: string) => {
     setNotice("");
-    const room = current.room;
     void rooms.exportRoom(room).then((config) => {
       if (config !== null) downloadJson(`ndmspc-room-${room}-${dateStamp()}.json`, config);
     });
   };
+
+  /**
+   * Enters a room: what a row's Enter (and the walkthrough) does. Entering opens the room, so it is in
+   * use from here on - the list is told, so the row reads active while the cluster catches up. An idle
+   * room behind the deployment is rolled onto it first when the room follows the deployment (see
+   * `needsUpdateOnEntry`); a locked room is left on the revision it runs.
+   */
+  const enterRoom = (apiUrl: string, entry: NdmspcRoomEntry) => {
+    // Entering a room is asking for that room: select its row first, so the pane is on it before the
+    // room takes over - and so the view comes back with the same row selected (see the initializer of
+    // `selectedRoom` and the `justUsed` marker).
+    setSelectedRoom(entry.id);
+    // Entering consumes the inspector's "enter when active" intent, whichever path got here.
+    setEnterWhenActive("");
+    const room = shownRooms.find((one) => one.room === entry.id);
+    // A room still starting is not in use yet: the click opens its page and waits, but the row must
+    // keep saying preparing/waiting until the router reports the pod - not read active from the click.
+    const starting =
+      room !== undefined &&
+      (room.preparing || room.state === "pending" || room.wakeWaiting === true);
+    if (!starting) rooms.markUsed(entry.id);
+    if (
+      room === undefined ||
+      !needsUpdateOnEntry(room, { image: rooms.currentImage, tag: rooms.currentTag })
+    ) {
+      onEnterRoom?.(apiUrl, entry);
+      return;
+    }
+    setAskUpdate({ apiUrl, entry, room });
+  };
+
+  /** A row's Enter: the same entry path, with that room's read-write link. */
+  const enterRow = (room: NdmspcRoomInfo) => {
+    const access = room.access;
+    const apiUrl = roomServingUrl(baseUrl, room.room, access ? access.rw : "");
+    enterRoom(apiUrl, {
+      id: room.room,
+      name: room.name,
+      level: access ? "rw" : null,
+      access,
+      ...(room.image === undefined || room.image === "" ? {} : { image: room.image }),
+    });
+  };
+
+  // Keep the latest entry callback in a ref: the effect below should react to the list, not re-run
+  // because a handler was rebuilt on every render.
+  const enterRowRef = useRef(enterRow);
+  // Refreshing the ref is the point of this effect: it must track the handler rebuilt each render,
+  // while the opening effect below reacts only to the list and the queued room.
+  useEffect(() => {
+    enterRowRef.current = enterRow;
+  }, [enterRow]);
+
+  // The inspector's "enter when active" option. A preparing/waiting room opens once the router says
+  // it is active; an idle room that cannot start yet opens once capacity frees (entering it then is
+  // what wakes it). `enterRoom` clears the intent, so this fires once.
+  useEffect(() => {
+    if (enterWhenActive === "") return;
+    const room = shownRooms.find((one) => one.room === enterWhenActive);
+    if (room === undefined) return;
+    const canOpen =
+      room.active === true ||
+      (!room.preparing && room.ready && room.state === "ready" && room.wakeable !== false);
+    if (!canOpen) return;
+    // Deferred: opening the room updates this view's state, and the effect must not do that while it
+    // is still synchronising with the list.
+    const timer = window.setTimeout(() => enterRowRef.current(room), 0);
+    return () => window.clearTimeout(timer);
+  }, [enterWhenActive, shownRooms]);
 
   const message = notice !== "" ? notice : rooms.error !== "" ? rooms.error : rooms.message;
 
@@ -578,9 +651,14 @@ export default function NdmspcRooms({
         setNotice("");
         setSelectedRoom(shownRooms[next]?.room ?? "");
       }}
+      busy={rooms.busy}
+      onEnter={enterRow}
+      onDelete={(room) => askDelete([room.room])}
     />
   );
 
+  // The inspector repeats the room's actions beside its details, so a selected room is one pane's worth
+  // of work: the table's row keeps Enter and delete, the rest of the actions live here.
   const detail = (
     <RoomDetail
       room={current}
@@ -590,11 +668,18 @@ export default function NdmspcRooms({
       ttl={rooms.ttl}
       busy={rooms.busy}
       showOwner={showOwner}
+      enterWhenActive={current !== null && enterWhenActive === current.room}
+      onEnterWhenActiveChange={(on) => {
+        setEnterWhenActive(on && current !== null ? current.room : "");
+      }}
+      onEnter={enterRoom}
       onDelete={() => {
         if (current === null) return;
         askDelete([current.room]);
       }}
-      onExport={exportRoom}
+      onExport={() => {
+        if (current !== null) exportRoom(current.room);
+      }}
       onEdit={() => {
         setNotice("");
         setDialog("edit");
@@ -606,29 +691,6 @@ export default function NdmspcRooms({
       onClearSession={() => {
         if (current === null) return;
         askClear(current.room);
-      }}
-      onEnter={(apiUrl, entry) => {
-        // Entering opens the room, so it is in use from here on: which room it was is
-        // remembered on the service, so the row it came from reads as active while the
-        // cluster catches up - including after this view is unmounted to show the room.
-        rooms.markUsed(entry.id);
-        const room = shownRooms.find((one) => one.room === entry.id);
-        // An idle room that is behind the deployment is put on its image before it is entered - but only
-        // when the room was asked to follow (see `needsUpdateOnEntry`): a locked room is left on the
-        // revision it runs, and an active room is never rolled out from under whoever is in it. The entry
-        // waits for the roll, since Knative keeps serving the old revision until the new one is ready -
-        // entering at once would open the very page the update was meant to replace.
-        if (
-          room === undefined ||
-          !needsUpdateOnEntry(room, { image: rooms.currentImage, tag: rooms.currentTag })
-        ) {
-          onEnterRoom?.(apiUrl, entry);
-          return;
-        }
-        // Behind the deployment: ask here, at the door. The room is idle (see the rule), so it can be rolled
-        // without ever being loaded - which is the point of asking before going in rather than waking the old
-        // revision, entering it, and replacing it under the person who just walked in.
-        setAskUpdate({ apiUrl, entry, room });
       }}
     />
   );

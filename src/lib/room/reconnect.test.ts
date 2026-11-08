@@ -246,6 +246,31 @@ describe("a room that stops answering", () => {
     client.dispose();
   });
 
+  it("keeps the opening wait through the first connection's retries", () => {
+    /** The labels currently on the overlay — the connection wait is one of them, or is not. */
+    const waits = () => getActivityState().operations.map((operation) => operation.label);
+
+    const session = new NdmspcRoomSession({ apiUrl: "http://room/api" });
+    session.start();
+    expect(waits()).toContain("Room · opening");
+
+    // The cold room refuses the first socket while its pod starts. The client retries, and that is
+    // the same opening wait - not a reconnect of a room that was already up.
+    latest().drop();
+    expect(session.getState().phase).toBe("idle");
+    expect(session.getState().reconnecting).toBe(true);
+    expect(waits()).toContain("Room · opening");
+
+    vi.advanceTimersByTime(1000);
+    expect(session.getState().phase).toBe("connecting");
+    expect(waits()).toContain("Room · opening");
+
+    latest().accept();
+    latest().deliver({ event: "welcome" });
+    expect(waits()).not.toContain("Room · opening");
+    session.dispose();
+  });
+
   it("does not block the page with the opening wait while reconnecting", () => {
     /** The labels currently on the overlay — the connection wait is one of them, or is not. */
     const waits = () => getActivityState().operations.map((operation) => operation.label);

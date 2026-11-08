@@ -191,13 +191,9 @@ export default function NdmspcExplorer({
   // session, so a Run is visible where it was started.
   const padsPane = (
     <div className="flex h-full min-h-0 flex-col" data-tour="room-pads">
-      {/* The pane's name and its focus button are the pads' *toolbar's* own leading, so there is one row
-          rather than two. A narrow screen folds that toolbar away and shows the leading itself (see the
-          pads view), and the empty view has no toolbar, so it leads with it too. */}
+      {/* The pads' toolbar carries the view mode and the focus button; there is no separate pane
+          label, so the 2D and 3D toolbars start from the same control. */}
       <NdmspcPadView
-        leading={
-          <span className="text-[10px] tracking-wide text-muted-foreground uppercase">Pads</span>
-        }
         trailing={
           <Button
             type="button"

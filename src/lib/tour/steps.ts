@@ -70,7 +70,7 @@ const DEFAULT_STEPS: readonly NdmspcTourStep[] = [
     id: "rooms.enter",
     target: "rooms-enter",
     title: "Enter the room",
-    body: "Once it is active, press Enter to go in — everything you do happens inside the room.",
+    body: "Once it is active, press Enter at the end of its row to go in — everything you do happens inside the room.",
     placement: "bottom",
     when: onList,
     // Pressing Enter is the interaction, so there is no Next to press: the step follows the user into

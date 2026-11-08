@@ -130,6 +130,19 @@ export class NdmspcRoomService {
    * remembered and the second call does nothing.
    */
   private sentTopics: string[] | null = null;
+  /**
+   * The router process the last full list came from ("" when it did not name itself).
+   *
+   * A push socket can outlive the rollout that replaced its router: the old pod keeps serving the
+   * connections it already has, and its registry can disagree with the one the polls reach. The
+   * view treats the poll as the truth and ignores pushes from any other process (see `applyPushed`).
+   */
+  private routerInstance = "";
+  /**
+   * The foreign router instances whose pushes have already been ignored and reconnected away from,
+   * so a socket that lands on one again cannot make the view reconnect in a loop.
+   */
+  private readonly foreignPushes = new Set<string>();
   /** The topics this view is showing: the rooms list, and the selected room's session. */
   private topics: string[] = ["rooms"];
   /** The document listener that reads the list again when this view is shown (see below). */
@@ -650,6 +663,10 @@ export class NdmspcRoomService {
       // with every action queued behind it. A timeout says what happened and leaves the next tick to
       // try again.
       const list = await this.client.list(controller.signal);
+      // The full list is the poll's own truth, and it names the process it came from: pushes are
+      // accepted only from that process (see `applyPushed`). A router that does not name itself
+      // leaves the guard off rather than freezing the view on one process.
+      this.routerInstance = list.instance ?? "";
       // Drop the "connecting" placeholder once the router answered, and let a waiting the message
       // announces end with the waiting itself: a poll must clear `preparing X` the same way a push
       // does, or a create whose push is a tick late would keep the words on screen after the row is
@@ -778,6 +795,21 @@ export class NdmspcRoomService {
   }
 
   /**
+   * Closes a push socket that belongs to a router other than the one the polls reach, and opens a
+   * new one through the route - which sends new connections to the router that is current now.
+   *
+   * The list is read first, so the view is right even if the socket cannot open; the interval is
+   * scheduled as the net under it.
+   */
+  private reconnectWatcher(): void {
+    if (this.watcher === null) return;
+    this.stopWatcher();
+    void this.loadList();
+    this.schedule();
+    this.startWatcher();
+  }
+
+  /**
    * Says what the view is showing, so the router pushes exactly that: the list, and one room's session.
    * Sent again when the set changes - the router replaces a socket's topics, so a room the view has
    * moved off costs nothing. An empty room means the list alone.
@@ -851,7 +883,33 @@ export class NdmspcRoomService {
     const raw = this.listFromEnvelope(envelope);
     if (raw === null) return;
     const list = this.client.roomList(raw);
-    const rooms = list.rooms;
+    if (
+      list.instance !== undefined &&
+      list.instance !== "" &&
+      this.routerInstance !== "" &&
+      list.instance !== this.routerInstance
+    ) {
+      // This socket is still attached to a router the rollout replaced. Its registry is not the one
+      // the polls read - it can call a room pending that is already active - so this push is not
+      // news. Read the list again and reopen the socket through the route, once per foreign router:
+      // the new connection lands on the process that is current now, and its pushes count again.
+      if (!this.foreignPushes.has(list.instance)) {
+        this.foreignPushes.add(list.instance);
+        setTimeout(() => this.reconnectWatcher(), 0);
+      }
+      return;
+    }
+    // A push is registry-only, and its live snapshot can be a tick older than the poll that saw the
+    // pod. Do not let it downgrade a room the view has just seen active to pending/waiting: the full
+    // read is the authority for the live view, and the next one settles it. This is what made an
+    // active room blink between active and waiting.
+    const previous = new Map(this.snapshot.rooms.map((room) => [room.room, room]));
+    const rooms = list.rooms.map((room) => {
+      const old = previous.get(room.room);
+      if (old === undefined || old.active !== true || room.active === true) return room;
+      if (room.state !== "pending") return room;
+      return { ...room, active: true, replicas: old.replicas };
+    });
     const isAdmin = list.admin === true || this.snapshot.admin === true;
     this.setState({
       rooms: this.visibleRooms(rooms, isAdmin),
@@ -912,8 +970,28 @@ export class NdmspcRoomService {
       if (room.state !== "preparing" && this.announcesRoom(message, room.room)) message = "";
       const announced = this.asked.get(room.room);
       if (announced === undefined || announced) continue;
+      // An idle room the router cannot start: it exists, so a bare `ready` would clear the message -
+      // but entering it would fail, which is what the person who just asked for it needs to know.
+      if (room.state === "ready" && room.wakeable === false) {
+        message = `cannot start ${room.room}: ${
+          room.wakeError === undefined || room.wakeError === ""
+            ? "the cluster has no room for it right now"
+            : room.wakeError
+        }`;
+        this.asked.set(room.room, true);
+        continue;
+      }
       if (room.state === "ready") {
         this.asked.delete(room.room);
+        continue;
+      }
+      // Waiting for cluster resources is not a failure: say what it is waiting for, once, and keep
+      // looking - the router is polled faster while any room is in this state.
+      if (room.state === "pending" || room.code === "no_capacity") {
+        message = `waiting for cluster resources for ${room.room}: ${
+          room.error === "" ? "the cluster has not placed its pod" : room.error
+        }`;
+        this.asked.set(room.room, true);
         continue;
       }
       if (room.state !== "failed") continue;
@@ -964,25 +1042,29 @@ export class NdmspcRoomService {
   /**
    * How long to wait before reading the list again.
    *
-   * The push, when it is live, is what makes a change appear - so a watching view only needs the net
-   * under it. A room still being created is the exception: the push is one publish tick behind, and a
-   * create is the one moment its row matters, so the configured interval carries it even while
-   * watching. Without the push the same interval covers a room waiting for cluster resources; the
-   * list rarely changes by itself otherwise, and polling it hard spends the router's requests for
-   * nothing.
+   * The push is registry-only: it reports a room being created or coming ready, but the **live** view
+   * (replicas, active, and a pending room's convergence) comes from a full read. So a watching view
+   * still needs a regular one, and while anything is unsettled it needs the configured interval:
+   * a room waiting for resources is converged by the read, and an idle room the cluster could not
+   * start changes the moment capacity frees. Otherwise 5s keeps a room that woke (or went idle) from
+   * looking stuck for the old 20s floor.
    */
   private pollIntervalMs(): number {
     const configured = this.refreshSeconds * 1000;
-    const slow = Math.max(configured * 4, 20000);
-    const preparing =
+    const slow = Math.max(configured * 2, 5000);
+    const busy =
       this.asked.size > 0 ||
-      this.snapshot.rooms.some((room) => room.preparing || room.state === "preparing");
-    // A failed read is retried at the configured rate too: otherwise a create whose first poll
-    // failed would wait out the slow floor before anyone looked again.
-    if (preparing || this.snapshot.error !== "") return configured;
-    if (this.snapshot.watching) return slow;
-    const unsettled = this.snapshot.rooms.some((room) => room.state === "pending");
-    return unsettled ? configured : slow;
+      this.snapshot.error !== "" ||
+      this.snapshot.rooms.some(
+        (room) =>
+          room.preparing ||
+          room.state === "preparing" ||
+          room.state === "pending" ||
+          // An idle room with nowhere to start changes as soon as capacity frees, and that is the
+          // moment the view has to stop calling it unstartable.
+          (room.ready && room.wakeable === false),
+      );
+    return busy ? configured : slow;
   }
 
   private clearTimer(): void {

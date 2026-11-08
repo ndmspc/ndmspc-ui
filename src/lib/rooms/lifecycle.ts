@@ -13,7 +13,15 @@ export type RoomLifecycleEvent =
   /** The room no longer exists: its Knative Service is gone. */
   | { type: "gone" }
   /** The room is serving a different revision than before — it was rolled onto another image. */
-  | { type: "rolled"; revision: string };
+  | { type: "rolled"; revision: string }
+  /**
+   * The room exists but cannot be started where it is: the router's wake probe found no room for it on
+   * the cluster (or a wake already left a pod the scheduler refuses). This is why a socket that never
+   * opened may be capacity, not deletion.
+   */
+  | { type: "blocked"; code: string; error: string }
+  /** The room can be started again (the blocked state ended), so a reconnect may now work. */
+  | { type: "resumed" };
 
 /**
  * The window event the room pane raises when the room it showed was deleted.
@@ -29,6 +37,21 @@ export interface RoomLifecycleBaseline {
   exists: boolean;
   /** The revision it served then ("" until the router reports one). */
   revision: string;
+  /** Whether the router said it could not be started then (see the `blocked` event). */
+  blocked: boolean;
+}
+
+/** Whether a status answer says the room exists but cannot be started where it is. */
+function blockedNow(status: NdmspcRoomStatus): boolean {
+  // A room held up by other rooms' terminating pods is waiting for them, not terminally blocked: the
+  // router says so in `wakeWaiting`, and the page keeps waiting for the room to come up.
+  if (status.wakeWaiting === true) return false;
+  // A pending room is a start in flight or waiting for resources: entering it opens the page, which
+  // keeps waiting and connects when the room becomes active. Nothing is terminal about that.
+  if (status.state === "pending") return false;
+  // Only an idle room (Ready, no pod) whose wake cannot be placed is blocked right now; there is no
+  // start to wait for until capacity frees.
+  return status.wakeable === false;
 }
 
 /**
@@ -51,9 +74,21 @@ export function lifecycleOf(
   const next: RoomLifecycleBaseline = {
     exists: status.exists,
     revision: status.revision ?? "",
+    blocked: blockedNow(status),
   };
   if (status.exists === false) return { event: { type: "gone" }, baseline: next };
-  if (baseline === null) return { event: null, baseline: next };
+
+  const blocked: RoomLifecycleEvent = {
+    type: "blocked",
+    code: status.code ?? "no_capacity",
+    error: status.wakeError ?? status.error ?? "",
+  };
+  // The first answer establishes the baseline - except for a blocked room, which is the answer the
+  // viewer is waiting for: the socket has not opened, and "it exists" is not the useful half.
+  if (baseline === null) return { event: next.blocked ? blocked : null, baseline: next };
+  if (next.blocked !== baseline.blocked) {
+    return { event: next.blocked ? blocked : { type: "resumed" }, baseline: next };
+  }
   if (baseline.revision === "" || next.revision === "") return { event: null, baseline: next };
   if (baseline.revision === next.revision) return { event: null, baseline: next };
   return { event: { type: "rolled", revision: next.revision }, baseline: next };

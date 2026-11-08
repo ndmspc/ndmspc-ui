@@ -33,7 +33,14 @@ A cross-origin router must answer the CORS `OPTIONS` preflight for `POST /api/mc
 
 A room is listed with the router's own state: `preparing`, **waiting** (`pending` on the wire, i.e.
 the cluster has no resources yet), `idle`, `active`, `failed` / `killed`. A waiting room is kept and
-comes up on its own; its **Enter** button stays disabled until it is ready.
+comes up on its own; its **Enter** button stays disabled until it is ready, and the row says how long
+it has been waiting (`pendingSince`).
+
+An **idle** room stays **`idle`** even when the router's probe finds no node to start it on: the
+capacity reading is a warning about the next start, not the room's state. The detail pane shows it in
+amber (`wakeError`) and Enter stays available — the room reads `waiting` only once a start is actually
+requested and its pod cannot be placed. If it still cannot start after entering, a dialog explains why
+and offers the way back to the rooms list.
 
 The view polls every 2 s (pausable). A room the router reports no tokens for shows plain URLs; one
 with tokens carries them in every link.
