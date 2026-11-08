@@ -297,6 +297,11 @@ export class NdmspcRoomClient {
     return {
       rooms: asArray(payload["rooms"]).map(toRoomInfo),
       ttl: asNumber(payload["ttl"]),
+      // How long a room may wait for resources before the router reports it failed (0 = for ever):
+      // absent means the router does not bound it, which a view must not read as "0".
+      pendingTtl: payload["pendingTtl"] === undefined ? undefined : asNumber(payload["pendingTtl"]),
+      // Which router process answered: a push from a socket left on an older one is not a poll's news.
+      instance: asString(payload["instance"]) || undefined,
       // Absent means the router did not say - an older one - which is not the same as "no".
       admin: payload["admin"] === undefined ? undefined : payload["admin"] === true,
       guest: payload["guest"] === undefined ? undefined : payload["guest"] === true,
@@ -884,6 +889,14 @@ function toRoomInfo(value: unknown): NdmspcRoomInfo {
     phase: asString(object["phase"]) as NdmspcRoomPhase | "",
     error: asString(object["error"]),
     code: asString(object["code"]),
+    // Whether an idle room could be started when the router probed it, and why not: absent means the
+    // router did not say (it does not probe every room), which is not the same as "it could not".
+    ...(typeof object["wakeable"] === "boolean" ? { wakeable: object["wakeable"] } : {}),
+    ...(typeof object["wakeWaiting"] === "boolean" ? { wakeWaiting: object["wakeWaiting"] } : {}),
+    wakeError: asString(object["wakeError"]),
+    wakeCheckedAt: asNumber(object["wakeCheckedAt"]),
+    // When a pending room started waiting for resources: what its age is counted from.
+    pendingSince: asNumber(object["pendingSince"]),
     startedAt: asNumber(object["startedAt"]),
     // How long the router took to bring it up, when it has finished: kept apart from `startedAt`,
     // because absent means "not ready yet / not known", not "took no time".

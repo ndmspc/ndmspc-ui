@@ -220,6 +220,18 @@ export default function NdmspcRoomLink({
       // router (its route is not there yet) and land the visitor in the router's own server.
       .open(room, { wait: true })
       .then((opened) => {
+        // A room the cluster has no room for is a successful call that produced no room to enter:
+        // say what it is waiting for and leave the retry here, rather than re-pointing the link at a
+        // room whose pod will never start.
+        if (opened.state === "pending" || opened.code === "no_capacity") {
+          setCreateError(
+            opened.error !== undefined && opened.error !== ""
+              ? opened.error
+              : (opened.wakeError ??
+                  "The cluster has no room for this room right now. Try again when capacity frees."),
+          );
+          return;
+        }
         const token = opened.access?.rw ?? "";
         setLink({ room, token, level: token === "" ? null : "rw" });
         rePointRoomLink(room, token);

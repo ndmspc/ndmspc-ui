@@ -160,6 +160,22 @@ export interface NdmspcRoomInfo {
   error: string;
   /** Failure code, e.g. `no_capacity` (a pending room reports it too). */
   code: string;
+  /**
+   * Whether an **idle** room could be started right now, as the router probed it (a room that is Ready
+   * with no pod, which is the normal resting state). Absent when it was not probed.
+   */
+  wakeable?: boolean;
+  /**
+   * Whether an idle room is held up by **other rooms' terminating pods**: their reservations are still
+   * held, so the cluster cannot place this room yet - it is waiting for them, not idle.
+   */
+  wakeWaiting?: boolean;
+  /** Why an idle room cannot start now: the scheduler's message, or what the cluster is short of. */
+  wakeError?: string;
+  /** Epoch seconds the wake probe last ran. */
+  wakeCheckedAt?: number;
+  /** Epoch seconds a pending room started waiting for cluster resources (0/absent when it is not). */
+  pendingSince?: number;
   /** Epoch seconds the creation began. */
   startedAt: number;
   /**
@@ -269,6 +285,21 @@ export interface NdmspcRoomList {
   /** Idle TTL in seconds, after which a room is deleted. */
   ttl: number;
   /**
+   * How long a room may wait for cluster resources before the router reports it failed (0 = for ever).
+   * Absent for a router that does not bound the wait.
+   */
+  pendingTtl?: number;
+  /**
+   * The router process that answered, when it names itself.
+   *
+   * A push socket can outlive the rollout that replaced its router: the old pod keeps serving its
+   * connections, and its registry can disagree with the one the polls reach (a room it still calls
+   * pending may already be active in the new router). A view compares this with the last full list
+   * and ignores a push from a different router rather than letting the row blink between the two.
+   * Absent from a router that does not name itself.
+   */
+  instance?: string;
+  /**
    * The pod profiles this deployment offers, by name, with what each one grants. Absent for a
    * deployment that offers none, in which case there is nothing to choose.
    */
@@ -350,6 +381,14 @@ export interface NdmspcRoomStatus {
   session?: string;
   error?: string;
   code?: string;
+  /** Whether an idle room could be started right now, and why not (see {@link NdmspcRoomInfo.wakeable}). */
+  wakeable?: boolean;
+  /** Whether the room is held up by other rooms' terminating pods (see {@link NdmspcRoomInfo.wakeWaiting}). */
+  wakeWaiting?: boolean;
+  wakeError?: string;
+  wakeCheckedAt?: number;
+  /** Epoch seconds a pending room started waiting for cluster resources (see {@link NdmspcRoomInfo.pendingSince}). */
+  pendingSince?: number;
   /** The tokens that open the room; absent for a room that enforces nothing. */
   access?: NdmspcRoomAccess;
   /** What the room's Service declares it may use (see {@link NdmspcRoomResources}). */
@@ -387,6 +426,14 @@ export interface NdmspcRoomOpen {
   session?: string;
   error?: string;
   code?: string;
+  /** Whether an idle room could be started right now, and why not (see {@link NdmspcRoomInfo.wakeable}). */
+  wakeable?: boolean;
+  /** Whether the room is held up by other rooms' terminating pods (see {@link NdmspcRoomInfo.wakeWaiting}). */
+  wakeWaiting?: boolean;
+  wakeError?: string;
+  wakeCheckedAt?: number;
+  /** Epoch seconds a pending room started waiting for cluster resources (see {@link NdmspcRoomInfo.pendingSince}). */
+  pendingSince?: number;
   /** The tokens that open the room; absent for a room that enforces nothing. */
   access?: NdmspcRoomAccess;
   /** Who the room belongs to, when the router knows (see {@link NdmspcRoomInfo.owner}). */

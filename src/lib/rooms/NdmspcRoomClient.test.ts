@@ -59,6 +59,27 @@ describe("NdmspcRoomClient.roomList", () => {
     // Absent is "the router did not say", which is not the same as "no".
     expect(client.roomList({ rooms: [], ttl: 0 }).guest).toBeUndefined();
   });
+
+  it("reads the waiting-for-terminating advisory", () => {
+    const client = clientAnswering({});
+    const list = client.roomList({
+      rooms: [{ room: "one", wakeable: false, wakeWaiting: true }],
+      ttl: 0,
+    });
+    expect(list.rooms[0]?.wakeWaiting).toBe(true);
+    // Absent is "the router did not say", not "no".
+    expect(
+      client.roomList({ rooms: [{ room: "one" }], ttl: 0 }).rooms[0]?.wakeWaiting,
+    ).toBeUndefined();
+  });
+
+  it("reads the router process that answered", () => {
+    const client = clientAnswering({});
+
+    expect(client.roomList({ rooms: [], ttl: 0, instance: "router-a" }).instance).toBe("router-a");
+    // An older router that does not name itself leaves the guard off.
+    expect(client.roomList({ rooms: [], ttl: 0 }).instance).toBeUndefined();
+  });
 });
 
 /**

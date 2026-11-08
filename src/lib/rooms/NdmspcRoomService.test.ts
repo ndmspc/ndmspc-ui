@@ -101,6 +101,62 @@ describe("NdmspcRoomService list visibility", () => {
   });
 });
 
+describe("NdmspcRoomService push source", () => {
+  /** The service's push handler, called the way its socket calls it. */
+  function push(service: NdmspcRoomService, payload: Record<string, unknown>): void {
+    const target = service as unknown as {
+      applyPushed: (envelope: unknown) => void;
+    };
+    target.applyPushed({ result: "success", payload });
+  }
+
+  it("keeps a room active when a stale push still calls it pending", async () => {
+    const { service } = serviceAnswering(() => success(), {
+      instance: "router-new",
+      rooms: [{ room: "one", state: "ready", ready: true, active: true, replicas: 1 }],
+      ttl: 60,
+    });
+    await service.refresh();
+
+    // The push's live snapshot can be a tick older than the poll that saw the pod; it must not
+    // downgrade the row to waiting.
+    push(service, {
+      instance: "router-new",
+      rooms: [{ room: "one", state: "pending", active: false, replicas: 0 }],
+      ttl: 60,
+    });
+    expect(service.getState().rooms[0]?.active).toBe(true);
+    expect(service.getState().rooms[0]?.state).toBe("pending");
+  });
+
+  it("ignores a push from a router other than the one the polls reach", async () => {
+    const { service } = serviceAnswering(() => success(), {
+      instance: "router-new",
+      rooms: [{ room: "one", state: "ready", ready: true }],
+      ttl: 60,
+    });
+    await service.refresh();
+
+    // A socket left on the router the rollout replaced still calls the room pending. Applying it
+    // would make the row flip between the poll's ready and the push's pending at every tick.
+    push(service, {
+      instance: "router-old",
+      rooms: [{ room: "one", state: "pending" }],
+      ttl: 60,
+    });
+    expect(service.getState().rooms.map((room) => room.room)).toEqual(["one"]);
+    expect(service.getState().rooms[0]?.state).toBe("ready");
+
+    // The router the polls reach is still heard: its pushes are the live view.
+    push(service, {
+      instance: "router-new",
+      rooms: [{ room: "two", state: "ready", ready: true }],
+      ttl: 60,
+    });
+    expect(service.getState().rooms.map((room) => room.room)).toEqual(["two"]);
+  });
+});
+
 describe("NdmspcRoomService.applyMany", () => {
   it("resizes and rolls every room, one at a time, in the order it was given", async () => {
     const { calls, service } = serviceAnswering(() => success());

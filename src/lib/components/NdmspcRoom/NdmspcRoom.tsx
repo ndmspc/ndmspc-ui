@@ -342,6 +342,18 @@ export default function NdmspcRoom({
   /** Whether the room's own settings are showing: what it is, and what this view talks to. */
   const [settingsOpen, setSettingsOpen] = useState(false);
   /**
+   * Why the router says this room cannot be started right now, when it does. A socket that never
+   * opens is otherwise indistinguishable from a room that was deleted; this is what tells them apart
+   * (the router probes it, see `room/status`'s `wakeable`/`wakeError`).
+   */
+  const [startBlocked, setStartBlocked] = useState("");
+  /**
+   * The connection failures the user has already dismissed, by key - so a later, different failure
+   * opens the dialog again while a dismissed one does not keep coming back. A key rather than a boolean
+   * because a blocked room's reason and a bare timeout are different failures.
+   */
+  const [dismissedConnectFailures, setDismissedConnectFailures] = useState<string[]>([]);
+  /**
    * Whether the socket should be open: the initial `autoConnect`, plus every time
    * the user asks for one. A URL applied while connected carries the wish into
    * the rebuilt session, so it reconnects instead of sitting idle.
@@ -648,6 +660,47 @@ export default function NdmspcRoom({
     setWantConnected(true);
     room$.connect();
   };
+
+  /**
+   * A socket that cannot open leaves an empty room behind a "reconnecting" chip. The router's wake
+   * probe already knows when the room cannot be started (no capacity, or a refused pod), and the socket
+   * gives up after its retry budget; either is said in a dialog with the way back, rather than leaving
+   * the user staring at an empty page with no way out.
+   */
+  const connectFailure = connected
+    ? ""
+    : room$.reconnectExhausted
+      ? "exhausted"
+      : startBlocked !== ""
+        ? `blocked:${startBlocked}`
+        : "";
+  const connectFailed = connectFailure !== "" && !dismissedConnectFailures.includes(connectFailure);
+  const dismissConnectFailure = () => {
+    if (connectFailure === "") return;
+    setDismissedConnectFailures((seen) =>
+      seen.includes(connectFailure) ? seen : [...seen, connectFailure],
+    );
+  };
+  /** Ask again, and let a later timeout open the dialog again (a known blocked reason stays dismissed). */
+  const retryConnection = () => {
+    setDismissedConnectFailures((seen) => seen.filter((key) => key !== "exhausted"));
+    reconnect();
+  };
+  /**
+   * The "Room · opening…" wait is a global activity and paints above this dialog, and the socket can
+   * stay in `connecting` for as long as the activator holds the request. Once the failure is known,
+   * stop waiting: the dialog is the answer, and Try again starts a fresh connection.
+   */
+  const stoppedWaiting = useRef(false);
+  useEffect(() => {
+    if (!connectFailed) {
+      stoppedWaiting.current = false;
+      return;
+    }
+    if (stoppedWaiting.current) return;
+    stoppedWaiting.current = true;
+    room$.disconnect();
+  }, [connectFailed, room$]);
 
   /**
    * The room's recent server log lines, read from its own `/api` (not the websocket: polling must not
@@ -1067,6 +1120,18 @@ export default function NdmspcRoom({
     room: roomId,
     checkNow: room$.reconnectExhausted,
     onEvent: (event) => {
+      if (event.type === "blocked") {
+        // The room exists and the router named why it cannot start: the banner below says that
+        // instead of guessing at a deletion.
+        setStartBlocked(event.error);
+        return;
+      }
+      if (event.type === "resumed") {
+        // The room can start again. Nothing reconnects by itself: a room must not wake because a
+        // viewer left its page open - Try again / Reconnect is the deliberate act.
+        setStartBlocked("");
+        return;
+      }
       if (event.type === "rolled") {
         setRoomUpdated(true);
         return;
@@ -1472,12 +1537,22 @@ export default function NdmspcRoom({
           >
             <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-600" />
             <span>
-              The connection to this room was lost, and it did not answer after{" "}
-              {MAX_RECONNECT_ATTEMPTS} attempts. It may have been deleted or stopped.
+              {startBlocked !== "" ? (
+                <>
+                  This room exists, but the cluster has no room to start it right now
+                  {startBlocked !== "" ? ` — ${startBlocked}` : ""}. It starts by itself when
+                  capacity frees; reconnect then.
+                </>
+              ) : (
+                <>
+                  The connection to this room was lost, and it did not answer after{" "}
+                  {MAX_RECONNECT_ATTEMPTS} attempts. It may have been deleted or stopped.
+                </>
+              )}
             </span>
             <button
               type="button"
-              onClick={reconnect}
+              onClick={retryConnection}
               className="ml-auto flex items-center gap-1 rounded-full bg-primary px-2.5 py-0.5 font-medium text-primary-foreground transition-colors hover:bg-primary/90"
             >
               <RefreshCw className="h-3 w-3" />
@@ -1485,6 +1560,52 @@ export default function NdmspcRoom({
             </button>
           </div>
         ) : null}
+
+        {/* The room never answered, or the router says it cannot be started: an empty room behind a
+            "reconnecting" chip has no way out on its own, so say what happened and offer the rooms list
+            or another try. The inline banner below stays as the quiet reminder once this is dismissed. */}
+        <Dialog
+          open={connectFailed}
+          onOpenChange={(open) => {
+            if (!open) dismissConnectFailure();
+          }}
+        >
+          {/* Above the app's global layers (the activity overlay at z-10000 and the tour at z-10005):
+              a room that cannot open is the thing the user has to act on, whatever else is showing. */}
+          <DialogContent className="z-[10020]" overlayClassName="z-[10015]">
+            <DialogHeader>
+              <DialogTitle>Cannot open “{title}”</DialogTitle>
+              <DialogDescription>
+                {startBlocked !== ""
+                  ? `The room could not be started: ${startBlocked}`
+                  : `The room did not answer after ${MAX_RECONNECT_ATTEMPTS} attempts. It may still be starting, or it may no longer exist.`}
+              </DialogDescription>
+            </DialogHeader>
+            <DialogFooter>
+              {onExit ? (
+                <Button
+                  type="button"
+                  onClick={() => {
+                    dismissConnectFailure();
+                    onExit();
+                  }}
+                >
+                  Back to rooms
+                </Button>
+              ) : null}
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => {
+                  dismissConnectFailure();
+                  retryConnection();
+                }}
+              >
+                Try again
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
 
         {/* The room's own settings: what the room is (its size, a config to put into it — the same
             form the rooms view's Edit opens), and what this view talks to (the URL, the tool list).

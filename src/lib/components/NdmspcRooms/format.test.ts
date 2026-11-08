@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { NdmspcRoomInfo } from "../../rooms/types";
-import { downloadText, roomExpiry, roomExpiryTitle } from "./format";
+import { downloadText, roomExpiry, roomExpiryTitle, roomState } from "./format";
 
 /** A room as `room/list` reports it, with only what a case cares about changed. */
 function room(over: Partial<NdmspcRoomInfo> = {}): NdmspcRoomInfo {
@@ -70,6 +70,78 @@ describe("a room that is not in use", () => {
   it("reports a room being created by how long its creation has run", () => {
     const creating = room({ preparing: true, lastSeen: SINCE });
     expect(roomExpiryTitle(creating, NOW)).toBe("creating");
+  });
+});
+
+describe("a room's state", () => {
+  it("says no capacity when an idle room has nowhere to start", () => {
+    // The room is idle but cannot be entered now: the state word says why, and the hint carries the
+    // router's own reason.
+    const words = roomState(
+      room({ wakeable: false, wakeError: "no node has room for a 'xlarge' room" }),
+    );
+    expect(words.label).toBe("no capacity");
+    expect(words.tone).toBe("waiting");
+    expect(words.hint).toContain("no node has room");
+  });
+
+  it("reads a room held up by other rooms' terminating pods as no capacity", () => {
+    // Their reservations are still held, so this room cannot start yet - but it is idle, not a start
+    // in flight: the state says no capacity and the hint names the terminating rooms.
+    const words = roomState(
+      room({
+        wakeable: false,
+        wakeWaiting: true,
+        wakeError: "waiting for other rooms to finish terminating",
+      }),
+    );
+    expect(words.label).toBe("no capacity");
+    expect(words.tone).toBe("waiting");
+    expect(words.hint).toContain("terminating");
+  });
+
+  it("reads a running pod as active even while the registry still says pending", () => {
+    // The pod is the evidence; a registry that has not converged yet must not make the row flicker
+    // between active and waiting.
+    const words = roomState(room({ state: "pending", active: true, ready: true }));
+    expect(words.label).toBe("active");
+    expect(words.tone).toBe("active");
+  });
+
+  it("reads a start in flight that the cluster cannot place as waiting", () => {
+    const words = roomState(
+      room({
+        state: "pending",
+        code: "no_capacity",
+        error: "0/1 nodes are available: 1 Insufficient cpu",
+      }),
+    );
+    expect(words.label).toBe("waiting");
+    expect(words.tone).toBe("waiting");
+    expect(words.hint).toContain("Insufficient cpu");
+  });
+
+  it("reads a failed creation as failed, even with code no_capacity", () => {
+    const words = roomState(
+      room({
+        state: "failed",
+        code: "no_capacity",
+        error: "the cluster had no room for this room's pod for 30m",
+        ready: false,
+      }),
+    );
+    expect(words.label).toBe("failed");
+    expect(words.tone).toBe("failed");
+  });
+
+  it("reads a room that can be started as a plain idle", () => {
+    const words = roomState(room({ wakeable: true }));
+    expect(words.label).toBe("idle");
+    expect(words.hint).not.toContain("no room");
+  });
+
+  it("reads a running room as active", () => {
+    expect(roomState(room({ replicas: 1, active: true })).label).toBe("active");
   });
 });
 

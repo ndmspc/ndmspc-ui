@@ -42,14 +42,30 @@ export function roomState(room: NdmspcRoomInfo): RoomStateWords {
       hint: phase !== "" ? `being created (${phase})` : "being created",
     };
   }
-  if (room.state === "pending" || code === "no_capacity") {
+  // A running pod is the strongest evidence of what a room is doing. The registry may still say
+  // pending for a moment after the pod starts (or a stale push may say so): the room is active, not
+  // waiting - and it must not flicker between the two.
+  if (room.active) {
+    return {
+      label: "active",
+      tone: "active",
+      hint: "somebody is in it - a room with a running pod is never swept",
+    };
+  }
+  // A room's state is what it is doing. `waiting` is the one that is not a resting state: a start was
+  // requested for the room and the cluster cannot place its pod. A capacity *prediction* for an idle
+  // room is an advisory (`wakeable`), not a state - the room is still idle until somebody asks it to
+  // start, and its hint says whether that will have to wait.
+  if (room.state === "pending") {
     return {
       label: "waiting",
       tone: "waiting",
       hint: error !== "" ? error : "waiting for cluster resources",
     };
   }
-  if (error !== "" || room.state === "failed") {
+  // The state is what says a creation failed. A stale reason merged into a ready row (a push made
+  // between full reads) is not one: the room is up, and its reason is no longer anything to show.
+  if (room.state === "failed") {
     return {
       label: code === "container_error" ? "killed" : "failed",
       tone: "failed",
@@ -57,19 +73,39 @@ export function roomState(room: NdmspcRoomInfo): RoomStateWords {
     };
   }
   if (room.ready) {
-    return room.active
-      ? {
-          label: "active",
-          tone: "active",
-          hint: "somebody is in it - a room with a running pod is never swept",
-        }
-      : {
-          label: "idle",
-          tone: "idle",
-          hint: "no pods - a room wakes when it is used, and the router deletes it when its expiry runs out",
-        };
+    // Idle, but there is nowhere to start it: the state says why, so the disabled Enter is not a
+    // mystery - whether the shortage is plain capacity or another room's pods still terminating
+    // (`wakeWaiting`; the hint carries that reason). Amber like a wait, because that is what it is.
+    if (room.wakeable === false) {
+      return {
+        label: "no capacity",
+        tone: "waiting",
+        hint: `no pods — the cluster has no room to start it right now${
+          room.wakeError !== undefined && room.wakeError !== "" ? `: ${room.wakeError}` : ""
+        }`,
+      };
+    }
+    return {
+      label: "idle",
+      tone: "idle",
+      hint: "no pods - a room wakes when it is used, and the router deletes it when its expiry runs out",
+    };
   }
   return { label: "not ready", tone: "unknown", hint: "the room is not serving" };
+}
+
+/**
+ * How long a room has been waiting for cluster resources, for a pending row: `waiting 12m`.
+ *
+ * The router reports when the wait began (`pendingSince`) and bounds it (`pendingTtl`), so a view can
+ * say more than "still waiting" - and a row that has waited most of its time reads differently from
+ * one that just started.
+ */
+export function pendingAge(room: NdmspcRoomInfo, nowMs: number): string {
+  if (room.state !== "pending" || room.pendingSince === undefined || room.pendingSince <= 0) {
+    return "";
+  }
+  return `waiting ${formatSeconds(Math.max(0, Math.floor(nowMs / 1000) - room.pendingSince))}`;
 }
 
 /** The ceiling a room declares: its limits, or else the requests. The rooms table shows these. */

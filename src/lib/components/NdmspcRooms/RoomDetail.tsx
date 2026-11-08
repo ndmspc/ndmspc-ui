@@ -37,6 +37,7 @@ import {
   expiryTime,
   formatAge,
   formatClock,
+  pendingAge,
   resourceRange,
   roomExpiry,
   roomState,
@@ -46,7 +47,9 @@ import {
 const COPY_NOTICE_MS = 1600;
 
 export interface RoomDetailProps {
+  /** The room to inspect, or `null` when none is selected. */
   room: NdmspcRoomInfo | null;
+  /** The router's base URL, for the links the pane hands out. */
   baseUrl: string;
   now: number;
   busy: boolean;
@@ -78,6 +81,13 @@ export interface RoomDetailProps {
    * the detail pane offers no clear-session action.
    */
   onClearSession?: () => void;
+  /**
+   * Whether this room is queued to open as soon as the router reports it active - the inspector's
+   * "enter when active" option, for a room that is preparing or waiting.
+   */
+  enterWhenActive?: boolean;
+  /** Toggles that intent. Omitted when the pane cannot offer it. */
+  onEnterWhenActiveChange?: (on: boolean) => void;
   /** Whether to show whose room it is (see `RoomTableProps.showOwner`). */
   showOwner?: boolean;
   /** The router's idle TTL in seconds (`0` = rooms are kept indefinitely). */
@@ -100,6 +110,8 @@ export default function RoomDetail({
   onExport,
   onEdit,
   onClearSession,
+  enterWhenActive = false,
+  onEnterWhenActiveChange,
   showOwner = false,
   ttl = 0,
   session = null,
@@ -156,6 +168,21 @@ export default function RoomDetail({
   const words = roomState(room);
   /** Whether the room has no pod yet: it is being created, or waiting for one the cluster can place. */
   const noPods = words.tone === "busy" || words.tone === "waiting";
+  /**
+   * An idle room the router found nowhere to start. The Service is fine, so it still reads `idle`;
+   * the capacity reading is an advisory shown beside it, not a reason to refuse entering.
+   */
+  const cannotStart = room.wakeable === false;
+  /** The idle case of it: the room is not being started, there is simply nowhere to start it. */
+  const idleButCannotStart = cannotStart && !room.active && room.state !== "pending";
+  /**
+   * A room that is preparing/waiting will become active by itself; an idle room with no capacity can
+   * be entered as soon as capacity frees. Both can be queued from this pane; a startable idle room
+   * has a working Enter, so it needs no queue.
+   */
+  const canEnterWhenActive =
+    (noPods || idleButCannotStart) && onEnterWhenActiveChange !== undefined;
+  const waitingFor = pendingAge(room, now);
   const pods = noPods ? "–" : String(room.replicas);
   // A room the router gave tokens to refuses traffic without one, so the links handed out carry the
   // token of the level being looked at: one room issues a read-write and a read-only link. The page
@@ -192,14 +219,13 @@ export default function RoomDetail({
               at, which is read-write: the links below are handed out read-only by default, but coming in
               to work is not the same act as giving somebody a link. A room the router is still creating,
               or one waiting for cluster resources, has nothing to enter yet, so the button waits with it:
-              the state below says which of the two it is. */}
+              the state below says which of the two it is. The same action is on the room's row. */}
           {onEnter ? (
             <Button
               type="button"
               variant="outline"
               size="sm"
-              disabled={noPods}
-              data-tour="rooms-enter"
+              disabled={busy || noPods}
               onClick={() =>
                 onEnter(enterUrl, {
                   id: room.room,
@@ -213,10 +239,12 @@ export default function RoomDetail({
               }
               title={
                 room.preparing
-                  ? "The room is still being created"
-                  : words.tone === "waiting"
-                    ? "The room is waiting for cluster resources"
-                    : "Enter the room"
+                  ? "The room is still being created — use “Enter when active” below"
+                  : idleButCannotStart
+                    ? (room.wakeError ?? "The cluster has no room to start this room right now")
+                    : words.tone === "waiting"
+                      ? "The room is waiting for cluster resources — use “Enter when active” below"
+                      : "Enter the room"
               }
             >
               <ArrowUpRight className="h-3.5 w-3.5" />
@@ -272,6 +300,25 @@ export default function RoomDetail({
         </div>
       </div>
 
+      {canEnterWhenActive ? (
+        <label className="flex items-start gap-2 text-[11px] text-muted-foreground">
+          <input
+            type="checkbox"
+            className="mt-0.5 h-3.5 w-3.5 accent-primary"
+            checked={enterWhenActive}
+            onChange={(event) => onEnterWhenActiveChange?.(event.target.checked)}
+          />
+          <span>
+            {idleButCannotStart ? "Enter when capacity frees" : "Enter when the room is active"}
+            <span className="block text-[10px] text-muted-foreground/80">
+              {idleButCannotStart
+                ? "It opens here as soon as the cluster has room for it."
+                : "It opens here as soon as the cluster reports it active."}
+            </span>
+          </span>
+        </label>
+      ) : null}
+
       <div className="flex flex-col gap-1">
         <Field name="resource" value={room.name} />
         {showOwner ? <Field name="owner" value={room.owner ? room.owner : "–"} /> : null}
@@ -280,7 +327,10 @@ export default function RoomDetail({
         {room.image !== undefined && room.image !== "" ? (
           <Field name="image" value={room.image} />
         ) : null}
-        <Field name="state" value={words.label} />
+        <Field
+          name="state"
+          value={waitingFor !== "" ? `${words.label} · ${waitingFor}` : words.label}
+        />
         {words.tone === "busy" ? <Field name="phase" value={room.phase || "service"} /> : null}
         {/* The wait itself: while the router is creating the room, how long it has been going (its
             own creation clock); once it is up, how long it took. The two together are what tells a
@@ -315,7 +365,17 @@ export default function RoomDetail({
             answers "do I need to do anything", the clock time "when is that" — and it
             is the browser's clock, which is the one the user has in front of them. */}
         <Field name="expires" value={expiryValue(room, ttl, now)} />
-        {room.error !== "" ? <Field name="error" value={room.error} danger /> : null}
+        {/* Only where a reason belongs: a waiting or failed room. A ready row may carry one from the
+            last full read (a push between polls merges the live view), and showing it would name a
+            failure that is over. */}
+        {room.error !== "" && (words.tone === "failed" || words.tone === "waiting") ? (
+          <Field
+            name="error"
+            value={room.error}
+            danger={room.code !== "no_capacity"}
+            warning={room.code === "no_capacity"}
+          />
+        ) : null}
       </div>
 
       {/* Why it died last, when it did: the kernel kills a room that outgrows its limit, so this is
@@ -350,11 +410,21 @@ export default function RoomDetail({
         </div>
       ) : null}
 
-      {room.code === "no_capacity" ? (
-        <p className="text-[11px] text-muted-foreground">
-          {words.tone === "waiting" ? "Waiting for cluster resources" : "No capacity"} — free
-          capacity on the cluster, or lower the room&apos;s requests. The room comes up on its own
-          once there is room for it.
+      {idleButCannotStart || words.tone === "waiting" ? (
+        <p className="rounded border border-amber-500/40 bg-amber-500/5 px-2 py-1.5 text-[11px] text-amber-700">
+          {idleButCannotStart ? (
+            <>
+              This room is idle, but the cluster has nothing to start it with right now
+              {room.wakeError !== undefined && room.wakeError !== ""
+                ? ` — ${room.wakeError}.`
+                : ". It starts by itself once capacity frees."}
+            </>
+          ) : (
+            <>
+              Waiting for cluster resources — free capacity on the cluster, or lower the room&apos;s
+              requests. The room comes up on its own once there is room for it.
+            </>
+          )}
         </p>
       ) : null}
 
@@ -494,11 +564,14 @@ function Field({
   name,
   value,
   danger = false,
+  warning = false,
   info,
 }: {
   name: string;
   value: string;
   danger?: boolean;
+  /** A wait for cluster resources, not a failure: amber is visible without reading as an error. */
+  warning?: boolean;
   /** Optional hint shown after the name, e.g. what the value's numbers mean. */
   info?: React.ReactNode;
 }) {
@@ -509,7 +582,10 @@ function Field({
         {info}
       </span>
       <span
-        className={cn("min-w-0 flex-1 break-all", danger ? "text-destructive" : "text-foreground")}
+        className={cn(
+          "min-w-0 flex-1 break-all",
+          danger ? "text-destructive" : warning ? "text-amber-700" : "text-foreground",
+        )}
       >
         {value}
       </span>
@@ -574,6 +650,45 @@ function preparingValue(room: NdmspcRoomInfo, now: number): string {
   return `${Math.max(0, Math.floor(now / 1000 - room.startedAt))}s`;
 }
 
+function DetailAction({
+  label,
+  icon,
+  disabled,
+  danger = false,
+  onClick,
+}: {
+  label: string;
+  icon: React.ReactNode;
+  disabled: boolean;
+  danger?: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            disabled={disabled}
+            aria-label={label}
+            onClick={onClick}
+            className={
+              danger
+                ? "text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                : undefined
+            }
+          />
+        }
+      >
+        {icon}
+      </TooltipTrigger>
+      <TooltipContent>{label}</TooltipContent>
+    </Tooltip>
+  );
+}
+
 function UrlField({
   label,
   value,
@@ -611,44 +726,5 @@ function UrlField({
       </div>
       {copied ? <span className="text-[10px] text-emerald-600">copied</span> : null}
     </div>
-  );
-}
-
-function DetailAction({
-  label,
-  icon,
-  disabled,
-  danger = false,
-  onClick,
-}: {
-  label: string;
-  icon: React.ReactNode;
-  disabled: boolean;
-  danger?: boolean;
-  onClick: () => void;
-}) {
-  return (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            disabled={disabled}
-            aria-label={label}
-            onClick={onClick}
-            className={
-              danger
-                ? "text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
-                : undefined
-            }
-          />
-        }
-      >
-        {icon}
-      </TooltipTrigger>
-      <TooltipContent>{label}</TooltipContent>
-    </Tooltip>
   );
 }

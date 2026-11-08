@@ -170,6 +170,17 @@ export class NdmspcRoomSession {
   /** The wait recorded while the connection is being established (see `syncConnectionActivity`). */
   private connectionActivity: NdmspcActivityHandle | null = null;
   /**
+   * Whether this room's socket has ever been ready. Until it has, a failed attempt is the room still
+   * starting rather than a reconnect of one that was up, so the opening wait stays through the retries.
+   */
+  private connectionReady = false;
+  /**
+   * The last connection state the wait was synchronised against (`phase|reconnecting|exhausted`).
+   * The socket's log updates notify the same subscribers without changing the connection, and those
+   * must not re-open a wait the view just dismissed.
+   */
+  private lastConnectionState = "";
+  /**
    * The ids of the requests this client has sent and the room may still be running. A remote `busy`
    * entry carrying one of them is this client's own work (its `activity` shows it), so it is left out of
    * the broadcast list; an id is dropped once the room stops listing it (see the heartbeat sampling).
@@ -707,21 +718,35 @@ export class NdmspcRoomSession {
 
   /**
    * Records the connection itself as a wait while the socket is opening or authenticating, so the
-   * app-wide overlay covers loading a room the same way it covers a run. It ends the moment the
-   * connection is ready (or fails, or the client gives up retrying); the overlay's own short delay
-   * keeps a brief blip from flashing.
+   * app-wide overlay covers loading a room the same way it covers a run.
    *
-   * A **reconnect** never raises it: only a connection that is being established for the first time
-   * is worth blocking the page for, and the row's status chip already says "reconnecting".
+   * A room scaled to zero takes seconds to answer, and its ingress refuses the socket until the pod
+   * is up: the client backs off and asks again. That refused first socket is still the room starting,
+   * so the wait stays through those retries until the connection is ready. It ends when authentication
+   * needs the user, when the client gives up retrying, or when the view disconnects.
+   *
+   * A **reconnect** of a room that was already up never raises it: the platform or the network took
+   * the socket, the client is bringing it back, and the row's status chip already says "reconnecting".
    */
   private syncConnectionActivity(): void {
     const state = this.ws.getState();
     const phase = state.phase;
-    // A **reconnect** is not something to wait behind: the socket was up, the platform or the network
-    // took it, and the client is bringing it back. Blocking the page for that covered the room's own
-    // content with "Room · opening" on every routine close — and, when the room was gone for good, over
-    // and over with nothing the user could do. A first connection is still a wait worth showing.
-    const busy = (phase === "connecting" || phase === "authenticating") && !state.reconnecting;
+    const connectionState = `${phase}|${String(state.reconnecting)}|${String(state.reconnectExhausted)}`;
+    if (connectionState === this.lastConnectionState) return;
+    this.lastConnectionState = connectionState;
+    if (phase === "ready") this.connectionReady = true;
+    // Only the first connection is a wait worth showing. Once the room has answered, a loss is a
+    // reconnect: blocking the page for it covered the room's own content on every routine close.
+    const opening = !this.connectionReady;
+    // A socket the client is retrying after a failed first attempt is still that same wait - not the
+    // reconnect of a room that was up. `connectionActivity` says the wait is already on screen.
+    const retrying =
+      opening &&
+      this.connectionActivity !== null &&
+      phase !== "auth_error" &&
+      !state.reconnectExhausted;
+    const connecting = phase === "connecting" || phase === "authenticating";
+    const busy = opening && ((connecting && !state.reconnecting) || retrying);
     if (!busy) {
       this.connectionActivity?.end();
       this.connectionActivity = null;
@@ -736,7 +761,9 @@ export class NdmspcRoomSession {
     const label = signingIn ? "Room · signing in" : "Room · opening";
     const describe = signingIn
       ? "Checking who you are before the room opens."
-      : "This room is starting — this can take a moment.";
+      : state.reconnecting
+        ? "This room is starting — reconnecting while it comes up."
+        : "This room is starting — this can take a moment.";
     if (this.connectionActivity === null) {
       // Cancellable: a room that has scaled to zero takes seconds to answer, and waiting for it is the
       // user's own doing, so the wait offers a way out (see `cancelConnection`).

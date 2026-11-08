@@ -33,6 +33,21 @@ describe("lifecycleOf", () => {
     expect(second.event).toBeNull();
   });
 
+  it("does not call a room waiting for other rooms to terminate blocked", () => {
+    // The room is held up by pods on their way out, not terminally unable to start: the page keeps
+    // waiting for it instead of showing the "could not be started" dialog.
+    const first = lifecycleOf(
+      null,
+      status({
+        state: "ready",
+        wakeable: false,
+        wakeWaiting: true,
+        wakeError: "waiting for other rooms to finish terminating",
+      }),
+    );
+    expect(first.event).toBeNull();
+  });
+
   it("reports a roll once the revision changes", () => {
     const first = lifecycleOf(null, status({ revision: "ndmspc-room-r-00001" }));
     const second = lifecycleOf(first.baseline, status({ revision: "ndmspc-room-r-00002" }));
@@ -60,7 +75,46 @@ describe("lifecycleOf", () => {
   it("carries the newest answer into the baseline", () => {
     const first = lifecycleOf(null, status({ revision: "a" }));
     const second = lifecycleOf(first.baseline, status({ revision: "b" }));
-    expect(second.baseline).toEqual({ exists: true, revision: "b" });
+    expect(second.baseline).toEqual({ exists: true, revision: "b", blocked: false });
+  });
+
+  it("reports a room that cannot be started, then says when it can again", () => {
+    const first = lifecycleOf(null, status({ revision: "a" }));
+    const blocked = lifecycleOf(
+      first.baseline,
+      status({
+        revision: "a",
+        state: "ready",
+        wakeable: false,
+        wakeError: "no node has room for a 'large' room right now",
+        code: "no_capacity",
+      }),
+    );
+    expect(blocked.event).toEqual({
+      type: "blocked",
+      code: "no_capacity",
+      error: "no node has room for a 'large' room right now",
+    });
+
+    const resumed = lifecycleOf(
+      blocked.baseline,
+      status({ revision: "a", state: "ready", wakeable: true }),
+    );
+    expect(resumed.event).toEqual({ type: "resumed" });
+  });
+
+  it("keeps waiting for a pending room on the first read", () => {
+    // A pending room is a start in flight or waiting for resources: the page keeps waiting and
+    // connects when it becomes active; it is not a terminal open failure.
+    const first = lifecycleOf(
+      null,
+      status({
+        state: "pending",
+        code: "no_capacity",
+        error: "0/1 nodes are available: 1 Insufficient cpu",
+      }),
+    );
+    expect(first.event).toBeNull();
   });
 
   it("takes more than one answer to call a room gone", () => {
