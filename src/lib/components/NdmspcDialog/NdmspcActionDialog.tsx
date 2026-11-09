@@ -52,7 +52,12 @@ export default function NdmspcActionDialog({
   // or import it to an NGnTree). Each tab carries its own fields and its own submit; a dialog with no tabs
   // is one form, exactly as before. Values are kept per tab, so switching back and forth does not mix them.
   const tabs = dialog.tabs ?? [];
-  const [active, setActive] = useState(0);
+  // A rebuilt dialog says which tab it is for: a refresh leaves the user where they were working.
+  const [active, setActive] = useState(() => {
+    const index =
+      dialog.active === undefined ? -1 : tabs.findIndex((one) => one.label === dialog.active);
+    return index > 0 ? index : 0;
+  });
   const tab = tabs[active];
   const schema = tab?.schema ?? dialog.schema;
   const action = tab?.action ?? dialog.action;
@@ -70,6 +75,25 @@ export default function NdmspcActionDialog({
   const values = valuesByTab[active] ?? defaultArguments(schema);
   const setValues = (next: Record<string, unknown>) =>
     setValuesByTab((current) => ({ ...current, [active]: next }));
+
+  /**
+   * Re-asks the tool for this form when a field marked `refresh` changes — the browser's `#` path order,
+   * whose answer is what the folder and its objects are. The values as they will be go with it, so the
+   * rebuilt form carries them, and its `revision` makes the client remount on the derived fields. The
+   * tab's label names the tab to come back on.
+   */
+  const refreshAction = dialog.refresh;
+  const refresh = (next: Record<string, unknown>) => {
+    if (refreshAction === undefined) return;
+    void session
+      .invoke(toolNameOf(refreshAction.path), {
+        ...(refreshAction.payload ?? {}),
+        ...next,
+        ...(path.length > 0 && refreshAction.root !== true ? { path } : {}),
+        ...(tab?.label === undefined ? {} : { tab: tab.label }),
+      })
+      .catch(() => undefined); // a refresh that fails changes nothing; the form is still usable
+  };
 
   // The form is published for a tour card that waits on it ("pick these four axes, then Next"): the card
   // reads it against what the step requires, and un-greys its button the moment the form is what it asked
@@ -269,6 +293,7 @@ export default function NdmspcActionDialog({
               schema={schema}
               values={values}
               onChange={setValues}
+              onRefresh={refresh}
               disabled={busy}
               onBadge={(badge) => void openToolStep(session, badge.action)}
             />
