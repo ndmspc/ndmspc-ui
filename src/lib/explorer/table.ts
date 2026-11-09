@@ -18,6 +18,18 @@ export interface NdmspcTableColumn {
   type?: string;
   /** How a text cell is shown: `rootlatex` renders ROOT TLatex (`#eta`, `p_{T}`) as text. */
   format?: string;
+  /** The choices a cell offers: a column carrying an `enum` is a dropdown rather than a text input. */
+  enum?: string[];
+  /**
+   * Whether the column's values are a **set**: choosing one that another row holds swaps the two, so the
+   * values stay a permutation (`#` on a path's axes).
+   */
+  unique?: boolean;
+  /**
+   * Whether changing a cell re-asks the tool for the form: the value decides what the rest derives from
+   * (a path's `#` order, which sets the folder and the objects in it).
+   */
+  refresh?: boolean;
   /** Whether the cell is shown but not editable (a label). */
   readOnly?: boolean;
   /**
@@ -50,6 +62,11 @@ export function columnsOf(property: Record<string, unknown>): NdmspcTableColumn[
       ...(typeof column["title"] === "string" ? { title: column["title"] } : {}),
       ...(typeof column["type"] === "string" ? { type: column["type"] } : {}),
       ...(typeof column["format"] === "string" ? { format: column["format"] } : {}),
+      ...(Array.isArray(column["enum"])
+        ? { enum: column["enum"].filter((one): one is string => typeof one === "string") }
+        : {}),
+      ...(column["refresh"] === true ? { refresh: true } : {}),
+      ...(column["unique"] === true ? { unique: true } : {}),
       ...(column["readOnly"] === true ? { readOnly: true } : {}),
       ...(typeof column["hint"] === "string" ? { hint: column["hint"] } : {}),
       ...(align === "left" || align === "center" || align === "right" ? { align } : {}),

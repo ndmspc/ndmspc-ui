@@ -332,6 +332,38 @@ describe("the dialog a tool opens", () => {
     expect(state().dialog).not.toBeNull();
   });
 
+  it("reads the action that rebuilds the form, and what the rebuilt form is", () => {
+    const { ctx, state } = harness();
+    handler.handle(
+      {
+        event: "message",
+        requestId: null,
+        contentType: "",
+        raw: {},
+        payload: {
+          dialog: {
+            schema: { type: "object" },
+            action: { type: "http", method: "POST", path: "rbrowser/project" },
+            refresh: {
+              type: "http",
+              method: "POST",
+              path: "rbrowser/sparse",
+              payload: { key: "hns" },
+            },
+            revision: "e094983c3fa1fab1",
+            active: "Parameters",
+          },
+        },
+      },
+      ctx,
+    );
+    const dialog = state().dialog;
+    expect(dialog?.refresh?.path).toBe("rbrowser/sparse");
+    expect(dialog?.refresh?.payload).toEqual({ key: "hns" });
+    expect(dialog?.revision).toBe("e094983c3fa1fab1");
+    expect(dialog?.active).toBe("Parameters");
+  });
+
   it("reads the tabs it offers, each with its own form and submit", () => {
     const { ctx, state } = harness();
     handler.handle(

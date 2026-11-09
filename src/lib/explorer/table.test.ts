@@ -30,6 +30,22 @@ describe("knowing a table from other fields", () => {
     expect(columnsOf({ columns: [{ title: "no key" }, { key: "use" }] })).toEqual([{ key: "use" }]);
   });
 
+  it("keeps a column's choices, so a cell can be a dropdown", () => {
+    const [mode] = columnsOf({
+      columns: [{ key: "mode", type: "string", enum: ["minmax", 1, "bin"] }],
+    });
+    expect(mode.enum).toEqual(["minmax", "bin"]);
+    expect(cellType(mode)).toBe("string");
+  });
+
+  it("keeps the set and refresh flags a column declares", () => {
+    const [order] = columnsOf({
+      columns: [{ key: "order", type: "integer", unique: true, refresh: true }],
+    });
+    expect(order.unique).toBe(true);
+    expect(order.refresh).toBe(true);
+  });
+
   it("names each cell's type", () => {
     const [axis, use, rebin] = columnsOf(table);
     expect(cellType(axis)).toBe("string");

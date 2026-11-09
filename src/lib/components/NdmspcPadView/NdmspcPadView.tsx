@@ -20,7 +20,9 @@ import {
 } from "@ndmspc/ndmvr";
 import { parse } from "jsroot";
 
-import { Box, ChevronDown, Download, SlidersHorizontal } from "lucide-react";
+import { sceneExportName, sceneExportObject } from "../../viewport/sceneObject";
+
+import { Box, ChevronDown, Download, FileJson, SlidersHorizontal } from "lucide-react";
 
 import {
   getCombinationState,
@@ -43,6 +45,7 @@ import type { NdmspcPadLayoutPatch } from "../NdmspcViewport";
 import { Button } from "../ui/button";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "../ui/menu";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select";
+import JsonExportDialog from "./JsonExportDialog";
 import StlExportDialog from "./StlExportDialog";
 
 /** The renderers the 3D scene can draw a histogram with: the native one, or jsroot's view. */
@@ -73,11 +76,16 @@ function sceneHistogram(object: NdmspcRenderable | undefined) {
   }
 }
 
-/** The ROOT class of the histogram a pad shows (`TH2F`, …), or `""` when it holds none. */
-function padHistogramType(layout: NdmspcPadLayout, padId: string): string {
+/** The jsroot object a pad shows, from the layout the view holds. */
+function padRenderable(layout: NdmspcPadLayout, padId: string): NdmspcRenderable | undefined {
   const pad = layout.pads.find((one) => one.id === padId);
   const tab = pad?.tabs.find((one) => one.id === pad?.activeTabId) ?? pad?.tabs[0];
-  const root = sceneHistogram(tab?.objects.find((one) => one.kind === "jsroot"));
+  return tab?.objects.find((one) => one.kind === "jsroot");
+}
+
+/** The ROOT class of the histogram a pad shows (`TH2F`, …), or `""` when it holds none. */
+function padHistogramType(layout: NdmspcPadLayout, padId: string): string {
+  const root = sceneHistogram(padRenderable(layout, padId));
   const typename = root?._typename;
   return typeof typename === "string" ? typename : "";
 }
@@ -260,10 +268,16 @@ export default function NdmspcPadView({
   // alternative: only it produces the printable geometry the STL export needs.
   const [renderer, setRenderer] = useState<SceneRenderer>(DEFAULT_SCENE_RENDERER);
   const [stlOpen, setStlOpen] = useState(false);
+  const [jsonOpen, setJsonOpen] = useState(false);
   // What the STL dialog offers: the pads that hold a histogram right now, read when it is opened so a
   // pad drawn since the last visit is there. The histogram class is carried too — the dialog shows it
   // in the pad label and offers the shape options that class has.
   const [stlPads, setStlPads] = useState<{ id: string; label: string; type: string }[]>([]);
+  // What the JSON dialog offers: the same pads, each with the object the 3D scene was given, serialized
+  // — the nested payload when the server sent one.
+  const [jsonPads, setJsonPads] = useState<
+    { id: string; label: string; json?: string; jsonName?: string }[]
+  >([]);
   const [sceneTarget, setSceneTarget] = useState<HTMLDivElement | null>(null);
   useEffect(() => {
     window.dispatchEvent(
@@ -408,6 +422,27 @@ export default function NdmspcPadView({
     );
     setStlOpen(true);
   };
+  /** Opens the JSON dialog with the pads the scene holds, each with the object it was given. */
+  const openJsonExport = () => {
+    setJsonPads(
+      listHistogramExportPads().map((id) => {
+        const entry = { id, label: histogramExportPadLabel(id) };
+        const object = sceneExportObject(padRenderable(viewport.layout, id)?.value);
+        if (object === undefined || object === null) return entry;
+        try {
+          return {
+            ...entry,
+            json: JSON.stringify(object),
+            jsonName: `${sceneExportName(object, id)}.json`,
+          };
+        } catch {
+          // A value that cannot be written is left out: the dialog says so for that pad.
+          return entry;
+        }
+      }),
+    );
+    setJsonOpen(true);
+  };
   const heading = (
     <>
       {leading}
@@ -474,6 +509,10 @@ export default function NdmspcPadView({
               <MenuItem onClick={openStlExport}>
                 <Box className="h-3.5 w-3.5 shrink-0" />
                 STL (3D printing)
+              </MenuItem>
+              <MenuItem onClick={openJsonExport}>
+                <FileJson className="h-3.5 w-3.5 shrink-0" />
+                JSON (nested object)
               </MenuItem>
             </MenuContent>
           </Menu>
@@ -580,6 +619,12 @@ export default function NdmspcPadView({
         </div>
       </div>
       <StlExportDialog open={stlOpen} onOpenChange={setStlOpen} pads={stlPads} padId={scenePadId} />
+      <JsonExportDialog
+        open={jsonOpen}
+        onOpenChange={setJsonOpen}
+        pads={jsonPads}
+        padId={scenePadId}
+      />
     </div>
   );
 }

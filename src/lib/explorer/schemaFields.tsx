@@ -75,6 +75,11 @@ export interface SchemaFieldsProps {
   values: Record<string, unknown>;
   /** Called with the next arguments when a field changes. */
   onChange: (next: Record<string, unknown>) => void;
+  /**
+   * Called with the next arguments when a field marked `refresh` changes: the tool re-derives the rest of
+   * the form from them (a path's folder and the objects it holds, say). A plain form ignores it.
+   */
+  onRefresh?: (next: Record<string, unknown>) => void;
   /** Disable every field (e.g. while the action runs). */
   disabled?: boolean;
   /**
@@ -125,6 +130,7 @@ export default function SchemaFields({
   disabled,
   onAction,
   onBadge,
+  onRefresh,
 }: SchemaFieldsProps) {
   const properties = propertiesOf(schema);
   const names = Object.keys(properties).filter((name) => !isHidden(name, properties[name]));
@@ -158,6 +164,7 @@ export default function SchemaFields({
           onChange={(value) => onChange({ ...values, [name]: value })}
           onAction={onAction}
           onBadge={onBadge}
+          onRefresh={onRefresh}
         />
       ))}
     </div>
@@ -173,6 +180,7 @@ function SchemaField({
   onChange,
   onAction,
   onBadge,
+  onRefresh,
 }: {
   name: string;
   property: Property;
@@ -183,6 +191,7 @@ function SchemaField({
   onChange: (value: unknown) => void;
   onAction?: (action: NdmspcRenderAction) => void;
   onBadge?: (badge: NdmspcTreeBadge) => void;
+  onRefresh?: (next: Record<string, unknown>) => void;
 }) {
   const id = `ndmspc-field-${name}`;
   const type = typeof property["type"] === "string" ? (property["type"] as string) : "string";
@@ -202,9 +211,18 @@ function SchemaField({
   const table = isTable(property);
   // A list may spell its options out (`axisLabels`) while what a chosen one is **worth** stays the enum's
   // own word — the Axes picker reads "[2] Age: 65 bins" in the list and holds "Age" — and `axisNames` is
-  // what a chosen one reads as where the list's text is longer than its name.
-  const optionWords = multi ? listLabels(property, options) : options;
-  const chosenWords = multi ? listDisplay(property, options) : undefined;
+  // what a chosen one reads as where the list's text is longer than its name. Both selects use it: a single
+  // choice out of an axis list is spelled out the same way as a multiple one.
+  const optionWords = multi || single ? listLabels(property, options) : options;
+  const chosenWords = multi || single ? listDisplay(property, options) : undefined;
+
+  // A field may ask the tool to re-derive the rest of the form from its new value (the browser's `#` path
+  // order, whose answer is where the objects live): the whole next form goes with the change, so the form
+  // that comes back carries what was typed beside it.
+  const change = (next: unknown) => {
+    onChange(next);
+    if (property["refresh"] === true) onRefresh?.({ ...values, [name]: next });
+  };
 
   return (
     // The field carries its own name as a tour anchor, so a tour can talk about an argument by name
@@ -219,7 +237,7 @@ function SchemaField({
           property={property}
           value={value}
           disabled={disabled}
-          onChange={onChange}
+          onChange={change}
           onAction={onAction}
           onBadge={onBadge}
         />
@@ -230,10 +248,11 @@ function SchemaField({
           value={value}
           values={values}
           disabled={disabled}
-          onChange={onChange}
+          onChange={change}
+          onRefresh={onRefresh}
         />
       ) : isLevels(property) ? (
-        <LevelsField property={property} value={value} disabled={disabled} onChange={onChange} />
+        <LevelsField property={property} value={value} disabled={disabled} onChange={change} />
       ) : multi ? (
         <MultiSelectField
           id={id}
@@ -243,15 +262,17 @@ function SchemaField({
           multiple={property["render"] !== "checkbox"}
           value={value}
           disabled={disabled}
-          onChange={onChange}
+          onChange={change}
         />
       ) : single ? (
         <SelectField
           id={id}
-          options={options}
+          options={optionWords}
+          values={options}
+          {...(chosenWords === undefined ? {} : { display: chosenWords })}
           value={value}
           disabled={disabled}
-          onChange={onChange}
+          onChange={change}
         />
       ) : type === "boolean" ? (
         <label className="flex items-center gap-2 text-[10px] text-foreground">
@@ -261,14 +282,33 @@ function SchemaField({
             className="size-3.5 accent-primary"
             checked={value === true}
             disabled={disabled}
-            onChange={(event) => onChange(event.target.checked)}
+            onChange={(event) => change(event.target.checked)}
           />
           {description === "" ? name : description}
         </label>
+      ) : property["readOnly"] === true ? (
+        // A field the tool fills in and the user only reads — a path the run would use, say: shown as text
+        // rather than as an input that looks editable. Its `tone` colours it (a green "7 objects selected",
+        // a red "no objects found").
+        <span
+          className={cn(
+            "flex h-7 min-w-0 items-center text-[10px]",
+            property["tone"] === "success"
+              ? "text-emerald-500"
+              : property["tone"] === "danger"
+                ? "text-destructive"
+                : "text-foreground/90",
+          )}
+          title={hint}
+        >
+          <span className="min-w-0 truncate">
+            {value === undefined || value === null ? "" : String(value)}
+          </span>
+        </span>
       ) : isList(property) ? (
-        <ListField property={property} value={value} disabled={disabled} onChange={onChange} />
+        <ListField property={property} value={value} disabled={disabled} onChange={change} />
       ) : type === "array" || type === "object" ? (
-        <JsonField id={id} value={value} disabled={disabled} onChange={onChange} />
+        <JsonField id={id} value={value} disabled={disabled} onChange={change} />
       ) : (
         <Input
           id={id}
@@ -278,7 +318,7 @@ function SchemaField({
           title={hint}
           className={CONTROL_CLASS}
           onChange={(event) =>
-            onChange(numeric ? numberOrZero(event.target.value) : event.target.value)
+            change(numeric ? numberOrZero(event.target.value) : event.target.value)
           }
         />
       )}
@@ -299,7 +339,8 @@ function SelectField({
   disabled,
   onChange,
 }: {
-  id: string;
+  /** The control's id, so a form's label points at it; a table cell carries none. */
+  id?: string;
   /** What each choice reads as in the list. */
   options: string[];
   /** What each choice is worth, when that differs from what it reads as (an axis' index, say). */
@@ -496,6 +537,7 @@ function TableField({
   values,
   disabled,
   onChange,
+  onRefresh,
 }: {
   /** The field's own key, so each column can carry an anchor of its own (`field:axes:bins`). */
   name: string;
@@ -505,6 +547,8 @@ function TableField({
   values: Record<string, unknown>;
   disabled: boolean;
   onChange: (value: unknown) => void;
+  /** A cell in a column marked `refresh` re-asks the tool for the form (see `SchemaFieldsProps`). */
+  onRefresh?: (next: Record<string, unknown>) => void;
 }) {
   const columns = columnsOf(property);
   // The rows kept are the ones a table that follows another field shows; a row that is hidden keeps its
@@ -545,7 +589,21 @@ function TableField({
                   // A row may turn a cell off — the room knows things the form cannot (an axis ROOT will
                   // not rebin, say) — and it says so with a `disabled` list beside the row's values.
                   disabled={disabled || rowDisabled(row, column.key)}
-                  onChange={(next) => onChange(setCell(all, index, column.key, next))}
+                  onChange={(next) => {
+                    let rowsNext = setCell(all, index, column.key, next);
+                    // A column whose values are a **set** swaps with the row that held the chosen value: on a
+                    // path's `#`, picking 1 from an axis on 2 moves the other axis to 2 instead of tying.
+                    if (column.unique === true) {
+                      const previous = row[column.key];
+                      const held = all.findIndex(
+                        (other, at) => at !== index && String(other[column.key]) === String(next),
+                      );
+                      if (held >= 0) rowsNext = setCell(rowsNext, held, column.key, previous);
+                    }
+                    onChange(rowsNext);
+                    // A column may say its value decides the rest of the form (`#`, ordering a path).
+                    if (column.refresh === true) onRefresh?.({ ...values, [name]: rowsNext });
+                  }}
                 />
               </div>
             ))}
@@ -662,6 +720,13 @@ function TableCell({
       >
         <span className="min-w-0 truncate">{shown}</span>
       </span>
+    );
+  }
+  // A column may offer its cells a fixed set of choices (`enum`): the cell is then a dropdown, so a value
+  // the tool would not take cannot be typed in (a path mode, say, that would otherwise fall back silently).
+  if (column.enum !== undefined && column.enum.length > 0) {
+    return (
+      <SelectField options={column.enum} value={value} disabled={disabled} onChange={onChange} />
     );
   }
   if (type === "boolean") {

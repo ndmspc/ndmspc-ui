@@ -240,7 +240,7 @@ export default function NdmspcExplorer({
   const dialogPane =
     state.dialog === null ? null : (
       <NdmspcActionDialog
-        key={`${state.dialog.action.path}:${state.dialog.title ?? ""}`}
+        key={`${state.dialog.action.path}:${state.dialog.title ?? ""}:${state.dialog.revision ?? ""}`}
         dialog={state.dialog}
         session={session}
         // The combination the tool opened it from, when it named one: its form belongs to that session

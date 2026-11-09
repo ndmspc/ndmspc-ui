@@ -208,6 +208,11 @@ function dialogOf(payload: Record<string, unknown>): NdmspcDialog | null {
   // The action that previews the dialog's macro, when it names one: a tab may name its own instead.
   const macro =
     typeof dialog["macro"] === "string" && dialog["macro"] !== "" ? dialog["macro"] : undefined;
+  // The action that rebuilds the form from its values (a `refresh` field changed), and what the rebuilt
+  // form is — plus the tab to stay on, since the tool re-sends the whole dialog.
+  const refresh = renderActionOf(dialog["refresh"]) ?? undefined;
+  const revision = typeof dialog["revision"] === "string" ? dialog["revision"] : undefined;
+  const active = typeof dialog["active"] === "string" ? dialog["active"] : undefined;
   // The combination it was opened from: the session its form belongs to, whatever the room is showing now.
   const path = Array.isArray(dialog["path"])
     ? dialog["path"].filter((id): id is string => typeof id === "string")
@@ -219,6 +224,9 @@ function dialogOf(payload: Record<string, unknown>): NdmspcDialog | null {
     ...(tabs === undefined ? {} : { tabs }),
     ...(options === undefined ? {} : { options }),
     ...(macro === undefined ? {} : { macro }),
+    ...(refresh === undefined ? {} : { refresh }),
+    ...(revision === undefined ? {} : { revision }),
+    ...(active === undefined ? {} : { active }),
     ...(path === undefined || path.length === 0 ? {} : { path }),
   };
 }

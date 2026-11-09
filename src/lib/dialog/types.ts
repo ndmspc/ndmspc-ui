@@ -27,6 +27,16 @@ export interface NdmspcDialog {
   /** The action that previews this dialog's macro; the tab's own when the active tab names one. */
   macro?: string;
   /**
+   * The action that **rebuilds this dialog from the form as it stands** — a field marked `refresh` was
+   * changed and the tool derives the rest again (a path's folder and the objects it holds, say). The
+   * form's values are sent with it.
+   */
+  refresh?: NdmspcRenderAction;
+  /** What the rebuilt form is: a client remounts on it rather than keeping values it no longer owns. */
+  revision?: string;
+  /** The tab to open on, by label: a refresh leaves the user on the tab they were working in. */
+  active?: string;
+  /**
    * The combination the dialog was opened from, as the tool that opened it named it. Its form is submitted
    * into **that** session rather than whichever the room is showing: a redirect into another tool changes
    * which session the room is on, and a form that followed it would be filled in against the wrong one —
