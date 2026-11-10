@@ -16,8 +16,17 @@ import { cn } from "../../utils";
 import JsonTree from "../common/JsonTree";
 import { Button } from "../ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "../ui/dialog";
+import { Label } from "../ui/label";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "../ui/resizable";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select";
 import { clock } from "./format";
+import {
+  NDMSPC_SEVERITY_FILTERS,
+  type NdmspcSeverityFilter,
+  passesSeverity,
+  serverLogLine,
+  severityClass,
+} from "./serverLog";
 
 /** What one poll of the room's server log answers (see `NdmspcRoom.loadServerLogs`). */
 export interface NdmspcServerLogSlice {
@@ -63,6 +72,9 @@ export default function RoomMessageLog({
   const [tab, setTab] = useState<"messages" | "server">("messages");
   const [serverLines, setServerLines] = useState<string[]>([]);
   const [serverError, setServerError] = useState("");
+  // Which grades the Server tab shows: "all", or a minimum ("WARN and above"). Kept across polls, so a
+  // reader narrowing the log is not undone by the next line that arrives.
+  const [severity, setSeverity] = useState<NdmspcSeverityFilter>("all");
   const endRef = useRef<HTMLDivElement>(null);
   /** The sequence number of the last server line this view has, for the next diff request. */
   const cursorRef = useRef(0);
@@ -127,6 +139,13 @@ export default function RoomMessageLog({
   // the same way instead of switching to a raw block.
   const parsed = selected === null ? null : asJson(selected.text);
 
+  // What the Server tab draws: the lines the filter keeps. Severity is read per line from the text the
+  // room logged, so nothing about polling changes - narrowing the view is a client-side matter.
+  const shownLines = serverLines.filter((line) =>
+    passesSeverity(serverLogLine(line).severity, severity),
+  );
+  const hidden = serverLines.length - shownLines.length;
+
   return (
     <Dialog
       open
@@ -163,6 +182,35 @@ export default function RoomMessageLog({
               </Button>
             </div>
           )}
+          {tab === "server" && loadServerLogs !== undefined ? (
+            // A minimum, not a set of ticks: a reader wants "warnings and worse", and one choice says it.
+            <div className="flex shrink-0 items-center gap-1.5">
+              <Label htmlFor="ndmspc-log-severity" className="text-[11px] text-muted-foreground">
+                Min severity
+              </Label>
+              <Select<NdmspcSeverityFilter>
+                value={severity}
+                onValueChange={(next) => {
+                  if (next !== null) setSeverity(next);
+                }}
+              >
+                <SelectTrigger
+                  id="ndmspc-log-severity"
+                  className="h-6 w-24 px-2 py-0 text-[11px]"
+                  data-tour="log-severity"
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {NDMSPC_SEVERITY_FILTERS.map((choice) => (
+                    <SelectItem key={choice.value} value={choice.value} label={choice.label}>
+                      {choice.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          ) : null}
           {canClear ? (
             <Button
               type="button"
@@ -234,11 +282,23 @@ export default function RoomMessageLog({
               <p className="font-sans text-xs text-destructive">{serverError}</p>
             ) : serverLines.length === 0 ? (
               <p className="font-sans text-xs text-muted-foreground">Nothing logged yet.</p>
+            ) : shownLines.length === 0 ? (
+              // The room has logged, the filter is just narrower than what it logged: say how much is
+              // hidden, so a filter that matches nothing does not read as an empty room.
+              <p className="font-sans text-xs text-muted-foreground">
+                No line at that severity — {hidden} hidden by the filter.
+              </p>
             ) : (
-              serverLines.map((line, index) => (
+              shownLines.map((line, index) => (
+                // The whole line takes its severity's colour, so a block of output reads as one thing
+                // with the trouble standing out. A line the logger did not write has no severity and
+                // stays in the reading colour.
                 <div
                   key={`${index}-${line}`}
-                  className={cn("break-all whitespace-pre-wrap", toneOf(line))}
+                  className={cn(
+                    "break-all whitespace-pre-wrap",
+                    severityClass(serverLogLine(line).severity),
+                  )}
                 >
                   {line}
                 </div>
@@ -263,13 +323,6 @@ function asJson(text: string): unknown {
   } catch {
     return { text };
   }
-}
-
-/** A server log line's colour by its severity. */
-function toneOf(line: string): string {
-  if (line.includes("[ERROR]") || line.includes("[FATAL]")) return "text-destructive";
-  if (line.includes("[WARN]")) return "text-amber-600";
-  return "text-foreground";
 }
 
 /** The message of anything thrown, for the Server tab's error line. */

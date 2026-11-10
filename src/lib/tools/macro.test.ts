@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { NdmspcMcpTool } from "../mcp";
-import { hasMacroTool, macroOf } from "./macro";
+import { hasMacroTool, macroOf, withGuards } from "./macro";
 
 /** A tool as the room publishes it, with only what a case is about spelled out. */
 function tool(over: Partial<NdmspcMcpTool> & { name: string }): NdmspcMcpTool {
@@ -21,7 +21,26 @@ describe("the macro a room's reply carries", () => {
       name: "ndmspc_ngnt_1.C",
       text: "void ndmspc_ngnt_1()\n{\n}\n",
       reason: "",
+      fileUrls: false,
     });
+  });
+
+  it("says whether a stored file in it could be named by URL", () => {
+    // What the room reports when it can write the file both ways: the client offers the choice of form.
+    expect(
+      macroOf({
+        result: "success",
+        payload: { name: "ngnt_1.C", macro: "void ngnt_1() {}", fileUrls: true },
+      }).fileUrls,
+    ).toBe(true);
+    // Anything but an explicit `true` means the choice would mean something the room cannot do.
+    expect(
+      macroOf({ result: "success", payload: { name: "ngnt_1.C", macro: "void ngnt_1() {}" } })
+        .fileUrls,
+    ).toBe(false);
+    expect(
+      macroOf({ result: "success", payload: { macro: "void x() {}", fileUrls: "yes" } }).fileUrls,
+    ).toBe(false);
   });
 
   it("falls back on a file name when the room names none", () => {
@@ -29,6 +48,7 @@ describe("the macro a room's reply carries", () => {
       name: "combination.C",
       text: "void x() {}",
       reason: "",
+      fileUrls: false,
     });
   });
 
@@ -51,6 +71,7 @@ describe("the macro a room's reply carries", () => {
         name: "",
         text: "",
         reason: "The room wrote no macro for this combination.",
+        fileUrls: false,
       });
     }
   });
@@ -63,6 +84,96 @@ describe("the macro a room's reply carries", () => {
     expect(macroOf({ payload: { macro: 42 } }).reason).toBe(
       "The room wrote no macro for this combination.",
     );
+  });
+});
+
+describe("the guarded (full) view of a macro", () => {
+  /** The macro the room writes for `ngnt 1`, as the Combinations pane receives it. */
+  const macro = [
+    "// ndmspc/ngnt 1: the room's active combination",
+    "// Written read-only - nothing in the room was changed.",
+    "",
+    "#include <ndmspc/core/NGnNavigator.h>",
+    "#include <ndmspc/core/NGnTree.h>",
+    "",
+    "void ndmspc_ngnt_1()",
+    "{",
+    '  auto * ngnt = Ndmspc::NGnTree::Open("sResults_ngnt.root");',
+    '  auto * nav = ngnt->Reshape("default", {{0, 1}});',
+    "  auto * projection = nav->GetNavigator({294})->GetProjection();",
+    "}",
+  ].join("\n");
+
+  it("checks every pointer a step declares, and returns when one is missing", () => {
+    const guarded = withGuards(macro);
+    // One guard per declared pointer, each naming its own.
+    expect(guarded.match(/if \(\w+ == nullptr\) \{/g)).toEqual([
+      "if (ngnt == nullptr) {",
+      "if (nav == nullptr) {",
+      "if (projection == nullptr) {",
+    ]);
+    expect(guarded).toContain("  if (ngnt == nullptr) {");
+    expect(guarded).toContain(
+      '    NLogError("ngnt is nullptr: Ndmspc::NGnTree::Open(\\"sResults_ngnt.root\\")");',
+    );
+    expect(guarded).toContain("    return;");
+    // The declaration itself is left exactly as the room wrote it.
+    expect(guarded).toContain('  auto * ngnt = Ndmspc::NGnTree::Open("sResults_ngnt.root");');
+  });
+
+  it("brings the logger with it, once, after the includes already there", () => {
+    const guarded = withGuards(macro);
+    expect(guarded.match(/#include <ndmspc\/core\/NLogger\.h>/g)).toHaveLength(1);
+    // After the macro's own includes, so the order the room chose is kept.
+    const lines = guarded.split("\n");
+    expect(lines[lines.indexOf("#include <ndmspc/core/NLogger.h>") + 1]).toBe("");
+    expect(lines[lines.indexOf("#include <ndmspc/core/NLogger.h>") - 1]).toBe(
+      "#include <ndmspc/core/NGnTree.h>",
+    );
+  });
+
+  it("leaves a macro that declares no pointer exactly as it was", () => {
+    const plain = 'void f()\n{\n  gSystem->Setenv("X", "1");\n}\n';
+    expect(withGuards(plain)).toBe(plain);
+    expect(withGuards("")).toBe("");
+    // And it does not add the include when there is nothing to guard.
+    expect(withGuards(plain)).not.toContain("NLogger.h");
+  });
+
+  it("touches no line that is not a pointer declaration", () => {
+    const text = [
+      "void f()",
+      "{",
+      "  // a comment mentioning auto * fake = nothing;",
+      "  TH1 *h = (TH1 *) nullptr;",
+      '  gSystem->Setenv("NDMSPC_LOG_RUN", "1");',
+      "}",
+    ].join("\n");
+    // `TH1 *h` is not `auto *`: it is left alone rather than guessed at, and the comment is text.
+    expect(withGuards(text)).toBe(text);
+  });
+
+  it("is idempotent: guarding a guarded macro changes nothing", () => {
+    const guarded = withGuards(macro);
+    expect(withGuards(guarded)).toBe(guarded);
+  });
+
+  it("works on the unnamed block a dialog previews", () => {
+    // Those are `{ … }` scripts, which ROOT wraps in a function - `return;` is legal in them too.
+    const block = ["{", "  auto * a = (TObject *) nullptr;", "  a->Draw();", "}"].join("\n");
+    const guarded = withGuards(block);
+    expect(guarded).toContain("if (a == nullptr) {");
+    expect(guarded).toContain("return;");
+    expect(guarded).toContain("  a->Draw();");
+  });
+
+  it("truncates a long expression rather than repeating it whole", () => {
+    const long = `  auto * p = ${"x".repeat(200)};`;
+    const guarded = withGuards(`void f()\n{\n${long}\n}\n`);
+    const message = guarded.split("\n").find((line) => line.includes("NLogError"));
+    expect(message).toBeDefined();
+    expect(message!.length).toBeLessThan(140);
+    expect(message).toContain("…");
   });
 });
 

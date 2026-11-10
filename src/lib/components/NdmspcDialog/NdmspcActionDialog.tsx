@@ -147,6 +147,11 @@ export default function NdmspcActionDialog({
   const macroName = `${macroSubject}_${action.path.split("/").pop() ?? "macro"}.C`;
   const [macro, setMacro] = useState("");
   const [macroNote, setMacroNote] = useState("");
+  // Whether the macro names its file by the room's URL (default) or by the plain name: remote reads the
+  // room's storage wherever it is run, local reads a copy kept beside it. `fileUrls` in the reply says
+  // whether the room can do both, so the switch is offered only where it means something.
+  const [fileUrl, setFileUrl] = useState(true);
+  const [fileUrls, setFileUrls] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
   useEffect(() => {
     // Nothing is asked for while the preview is closed: the button opens the dialog, and the call goes out
@@ -165,21 +170,27 @@ export default function NdmspcActionDialog({
       // tab's, not the preview's: the action derives the same values the run would. Everything else is what
       // the run would send, combination path included, so the preview sees the same session and file.
       void session
-        .invoke(toolNameOf(macroAction), argsOf({ for: action.path }))
+        .invoke(toolNameOf(macroAction), argsOf({ for: action.path, fileUrl }))
         .then((reply) => {
           const text = macroOf(reply);
           setMacro(text);
           // A preview that came back empty says **why**, rather than leaving the block looking stuck: a
           // refusal is a reason this form cannot be previewed yet, not a dialog with nothing to say.
           setMacroNote(text === "" ? failureOf(reply) : "");
+          setFileUrls(
+            reply !== null &&
+              typeof reply === "object" &&
+              (reply as Record<string, unknown>)["fileUrls"] === true,
+          );
         })
         .catch((reason) => {
           setMacro("");
           setMacroNote(messageOf(reason));
+          setFileUrls(false);
         });
     }, MACRO_DEBOUNCE_MS);
     return () => window.clearTimeout(timer);
-  }, [macroAction, argsOf, action.path, session, previewOpen]);
+  }, [macroAction, argsOf, action.path, session, previewOpen, fileUrl]);
 
   /**
    * The macro saved as a file: what is shown is what is written, named after the object it is about, so it
@@ -381,6 +392,8 @@ export default function NdmspcActionDialog({
               downloadLabel={`Download ${macroName}`}
               className="max-h-[60vh] rounded-sm border border-border bg-muted/30 p-2"
               wrap
+              fileUrl={fileUrl}
+              onFileUrlChange={fileUrls ? setFileUrl : undefined}
             />
           </DialogContent>
         </Dialog>
