@@ -26,7 +26,7 @@ import { combinationsOf } from "../../explorer/rerun";
 import type { StackDraft } from "../../explorer/stack";
 import type { NdmspcRoomSession } from "../../room/NdmspcRoomSession";
 import type { NdmspcCombinationNode } from "../../room/types";
-import { controlToolName, hasMacroTool, macroOf, messageOf } from "../../tools";
+import { controlToolName, hasMacroTool, macroOf, messageOf, withGuards } from "../../tools";
 import { cn } from "../../utils";
 import { ActivityProgress, OVERLAY_DELAY_MS, useActivityWaits } from "../NdmspcActivityOverlay";
 import NdmspcCombinationTree from "../NdmspcCombinationTree";
@@ -162,10 +162,22 @@ export default function NdmspcRunDialog({
     name: string;
     text: string;
     error: string;
+    /** Whether a stored file could be named by URL, so the choice of form means something. */
+    fileUrls: boolean;
   } | null>(null);
+  // Whether the macro names its file by the room's URL (default) or by the plain name. Remote reads the
+  // room's storage wherever the macro is run; local reads a copy the user keeps beside it.
+  const [fileUrl, setFileUrl] = useState(true);
+  // How much of the macro to show: as the room wrote it, or with a null check after every pointer. A
+  // view of the same text — nothing is asked of the room for it (see `withGuards`).
+  const [view, setView] = useState<"simple" | "full">("simple");
   // Only the macro written for the branch picked *now* is shown: one written for the previous pick must
   // not sit under a new one while the room writes the next.
   const macro = written !== null && written.key === pickedKey ? written : null;
+  // What the pane shows: the room's own text, or the same text with a null check after every pointer it
+  // declares. Only the reading changes - nothing is re-run, and what Download hands over does not depend
+  // on it (it is always the guarded form, see `downloadMacro`).
+  const shownCode = view === "full" ? withGuards(macro?.text ?? "") : (macro?.text ?? "");
   // Read when the pick changes — a selection is a lifecycle the user drives, which is the one case the
   // app reads on its own (see the no-fetch-on-mount rule) — and never written back: the export only reads,
   // so asking for a macro costs the room nothing.
@@ -173,7 +185,7 @@ export default function NdmspcRunDialog({
     if (pickedKey === "" || !canWriteMacro) return;
     let live = true;
     void session
-      .invoke(macroTool, { method: "GET", combination: pickedKey.split("/") })
+      .invoke(macroTool, { method: "GET", combination: pickedKey.split("/"), fileUrl })
       .then((answer) => {
         if (!live) return;
         // The reply is the handler's whole envelope, so the macro is read *out of* it (see `macroOf`): a
@@ -184,20 +196,34 @@ export default function NdmspcRunDialog({
           name: result.name,
           text: result.text,
           error: result.reason,
+          fileUrls: result.fileUrls,
         });
       })
       .catch((reason: unknown) => {
         if (!live) return;
-        setWritten({ key: pickedKey, name: "", text: "", error: messageOf(reason) });
+        setWritten({
+          key: pickedKey,
+          name: "",
+          text: "",
+          error: messageOf(reason),
+          fileUrls: false,
+        });
       });
     return () => {
       live = false;
     };
-  }, [session, macroTool, canWriteMacro, pickedKey]);
+  }, [session, macroTool, canWriteMacro, pickedKey, fileUrl]);
 
-  /** Hand the written macro to the browser, under the name the room gave it. */
+  /**
+   * Hand the written macro to the browser, under the name the room gave it.
+   *
+   * Always the **guarded** text, whatever the pane is showing: a downloaded macro is run somewhere
+   * else, where a step that produced nothing would otherwise stop the run inside the next call with no
+   * word about which step it was. The switch decides what is *read* here, not what is taken away.
+   */
   const downloadMacro = () => {
-    if (macro !== null && macro.error === "") downloadText(macro.name, macro.text, "text/x-c++src");
+    if (macro !== null && macro.error === "")
+      downloadText(macro.name, withGuards(macro.text), "text/x-c++src");
   };
 
   const mark = (rootId: string, value: StepStatus) =>
@@ -394,15 +420,19 @@ export default function NdmspcRunDialog({
                   is run again and nothing is recorded. */}
               {pickedKey === "" ? null : (
                 <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border border-border/40">
-                  <div className="flex shrink-0 items-center gap-2 border-b border-border/40 px-2 py-1.5">
-                    <FileCode className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                    <span className="text-xs font-medium">Macro</span>
-                    <span className="min-w-0 flex-1 truncate font-mono text-[10px] text-muted-foreground">
-                      {macro?.name ?? ""}
-                    </span>
-                  </div>
                   <MacroView
-                    code={macro?.text ?? ""}
+                    // The pane's own header carries the controls: what this is (the macro and the file it
+                    // is written as) on the left, and what one does with it on the right.
+                    toolbarLeading={
+                      <>
+                        <FileCode className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                        <span className="shrink-0 text-xs font-medium">Macro</span>
+                        <span className="min-w-0 truncate font-mono text-[10px] text-muted-foreground">
+                          {macro?.name ?? ""}
+                        </span>
+                      </>
+                    }
+                    code={shownCode}
                     // A room that offers no macro tool is not asked for one: its image is older than the
                     // feature, and saying so is the whole answer (see `hasMacroTool`).
                     note={
@@ -419,9 +449,13 @@ export default function NdmspcRunDialog({
                     }
                     downloadLabel="Download"
                     wrap
+                    fileUrl={fileUrl}
+                    onFileUrlChange={macro?.fileUrls === true ? setFileUrl : undefined}
+                    view={view}
+                    onViewChange={setView}
                     downloadHint={
                       canWriteMacro
-                        ? "Download this combination as a ROOT macro you can run locally"
+                        ? "Download as a ROOT macro you can run locally - always with the null check after every pointer"
                         : "This room's image predates the macro export"
                     }
                     className="min-h-32 px-3 py-2"

@@ -77,6 +77,7 @@ import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import {
   Dialog,
+  DialogClose,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -675,21 +676,41 @@ export default function NdmspcRoom({
         ? `blocked:${startBlocked}`
         : "";
   const connectFailed = connectFailure !== "" && !dismissedConnectFailures.includes(connectFailure);
+  /**
+   * Close the dialog: the user has read it.
+   *
+   * Every failure the room could report **now** is recorded, not only the one on screen. Dismissing
+   * `exhausted` disconnects the socket, and that clears the socket's own flag — so the router's reason
+   * (`blocked:…`) is what the next render derives. Recording only the first key is what made the ✕ look
+   * dead: the dialog closed and came straight back under the other key.
+   *
+   * Also stops *wanting* the connection. A session left wanting reconnects on its own, fails again, and
+   * puts the dialog back — which is the second way a close did not stick.
+   */
   const dismissConnectFailure = () => {
-    if (connectFailure === "") return;
-    setDismissedConnectFailures((seen) =>
-      seen.includes(connectFailure) ? seen : [...seen, connectFailure],
-    );
+    const keys = ["exhausted", ...(startBlocked !== "" ? [`blocked:${startBlocked}`] : [])];
+    if (connectFailure !== "") keys.push(connectFailure);
+    setDismissedConnectFailures((seen) => [...new Set([...seen, ...keys])]);
+    setWantConnected(false);
   };
-  /** Ask again, and let a later timeout open the dialog again (a known blocked reason stays dismissed). */
+  /**
+   * Ask again: a fresh start for the dialog as well as the socket, so a reason that was dismissed is
+   * asked about once more. What the room says this time decides what is shown next.
+   */
   const retryConnection = () => {
-    setDismissedConnectFailures((seen) => seen.filter((key) => key !== "exhausted"));
+    setDismissedConnectFailures([]);
+    setStartBlocked("");
     reconnect();
   };
   /**
    * The "Room · opening…" wait is a global activity and paints above this dialog, and the socket can
    * stay in `connecting` for as long as the activator holds the request. Once the failure is known,
    * stop waiting: the dialog is the answer, and Try again starts a fresh connection.
+   *
+   * Only the *first* time a given failure is shown: dismissing the dialog calls `disconnect()`, which
+   * moves the socket to `idle` — and that clears the socket's `reconnectExhausted`, which would make
+   * `connectFailed` true again on the next render and put the dialog straight back. The dismissed key
+   * is what makes the close stick, so the effect must not run once that has happened.
    */
   const stoppedWaiting = useRef(false);
   useEffect(() => {
@@ -698,6 +719,10 @@ export default function NdmspcRoom({
       return;
     }
     if (stoppedWaiting.current) return;
+    // The user has just asked for a connection (Try again / Reconnect): that attempt is what is running
+    // now, and disconnecting it here would be the answer to a question nobody asked any more. The effect
+    // fires once per failure anyway (`stoppedWaiting`), and a new failure opens a new one when it happens.
+    if (room$.reconnecting) return;
     stoppedWaiting.current = true;
     room$.disconnect();
   }, [connectFailed, room$]);
@@ -1603,6 +1628,10 @@ export default function NdmspcRoom({
               >
                 Try again
               </Button>
+              {/* Always here: a room that cannot open must have a way out that leaves the page as it is -
+                  Try again is an attempt, and Back to rooms leaves. Escape and the ✕ do the same, but a
+                  visible way to simply close it is what a dialog owes a reader. */}
+              <DialogClose render={<Button type="button" variant="ghost" />}>Close</DialogClose>
             </DialogFooter>
           </DialogContent>
         </Dialog>
