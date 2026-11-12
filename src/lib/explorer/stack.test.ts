@@ -274,3 +274,180 @@ describe("carriedDrafts", () => {
     expect(carriedDrafts([full], ["i1", "i3", "i5", "i7"], ["i1", "i3", "i5", "i9"])).toEqual({});
   });
 });
+
+describe("live schemas", () => {
+  it("does not lend one group's live defaults to another group's action of the same name", () => {
+    // One group's `open` publishes a live schema with its connection fields; another group's `open` has
+    // its own. Their short key is the same, so a workspace has to say which group it is.
+    const tools: NdmspcMcpTool[] = [
+      ...TOOLS,
+      {
+        name: "other_open",
+        description: "",
+        inputSchema: {
+          properties: {
+            file: { type: "string", default: "other.root" },
+            endpoint: { type: "string", default: "wss://example.org/feed" },
+          },
+        },
+      },
+    ];
+    const otherWorkspace = {
+      group: "ndmspc/other",
+      properties: {
+        open: {
+          properties: {
+            file: { default: "other.root" },
+            endpoint: { default: "wss://example.org/feed" },
+          },
+        },
+      },
+    };
+
+    const [element] = stackOf({
+      roots: [],
+      path: [],
+      tools,
+      workspace: otherWorkspace,
+      readOnly: false,
+      prefer: "ngnt/open",
+      preferParams: { file: "sample.root" },
+    });
+
+    expect(element?.values["file"]).toBe("sample.root");
+    // Nothing of the other group's connection: those fields are not this step's, and must not be borrowed.
+    expect(Object.keys(element?.values ?? {})).toEqual(["file"]);
+  });
+
+  it("still applies the defaults of its own group", () => {
+    const workspace = {
+      group: "ndmspc/ngnt",
+      properties: { open: { properties: { file: { default: "live.root" } } } },
+    };
+
+    const [element] = stackOf({
+      roots: [],
+      path: [],
+      tools: TOOLS,
+      workspace,
+      readOnly: false,
+      prefer: "ngnt/open",
+      preferParams: { file: "alice-ml.root" },
+    });
+
+    expect(element?.values["file"]).toBe("alice-ml.root");
+  });
+
+  it("opens a fresh step on the seeded values even when the level already holds a node", () => {
+    // A run that offers "open this file in another tool" lands where the room already is on a session: the
+    // offered file must be the form's, and the step a new one. Showing the picked node instead would send
+    // *its* arguments, so the offered file would never be opened.
+    const stack = stackOf({
+      roots: [fileA],
+      path: ["i1"],
+      tools: TOOLS,
+      workspace: null,
+      readOnly: false,
+      showNext: true,
+      prefer: "ngnt/open",
+      preferParams: { file: "offered.root" },
+    });
+
+    expect(stack[0].action).toBe("ngnt/open");
+    expect(stack[0].nodeId).toBe("");
+    expect(stack[0].values).toEqual({ file: "offered.root" });
+    // The level still lists what exists, so the picked session is one pick away.
+    expect(stack[0].options.map((one) => one.id)).toEqual(["i1"]);
+  });
+
+  it("carries a held step's arguments but not a field whose default is the room's data", () => {
+    // A step carried onto a branch built from a different answer (`export` under a re-run `subscribe`)
+    // keeps what the user chose; a `liveDefault` field was that answer, so it takes the new one — the
+    // live workspace's `Farm`, not the `Cluster` the draft was written with.
+    const tools: NdmspcMcpTool[] = [
+      ...TOOLS,
+      {
+        name: "ngnt_export",
+        description: "",
+        inputSchema: {
+          properties: {
+            file: { type: "string", default: "out.root" },
+            axes: {
+              type: "array",
+              format: "multiselect",
+              liveDefault: true,
+              items: { type: "string", enum: ["Group", "Farm", "Cluster", "Node"] },
+              default: ["Node"],
+            },
+          },
+        },
+        dependsOn: ["ngnt/reshape"],
+      },
+    ];
+    const workspace = {
+      // The group as the tool names spell it (`ngnt_export` → `ngnt`), which is what the live schema is
+      // matched against.
+      group: "ngnt",
+      properties: { export: { properties: { axes: { default: ["Farm"], liveDefault: true } } } },
+    };
+
+    const stack = stackOf({
+      roots: [
+        node("i1", "ngnt/open", "a.root", { file: "a.root" }, [node("i2", "ngnt/reshape", "x")]),
+      ],
+      path: ["i1", "i2"],
+      tools,
+      workspace,
+      readOnly: false,
+      showNext: true,
+      saved: { 2: { action: "ngnt/export", values: { file: "kept.root", axes: ["Cluster"] } } },
+    });
+
+    expect(stack[2].draft).toBe(true);
+    // What the user typed into the draft stays…
+    expect(stack[2].values["file"]).toBe("kept.root");
+    // …while the axes follow the room's answer, not the one the draft was written against.
+    expect(stack[2].values["axes"]).toEqual(["Farm"]);
+  });
+
+  it("cuts a carried step's levels to the axes the object it lands on has", () => {
+    // The reshape written for a two-axis file keeps `[[0, 1]]`; against a one-axis object the second index
+    // names no axis, so it is dropped here — the row then reads its one axis and the run sends what it says.
+    const tools: NdmspcMcpTool[] = [
+      {
+        name: "ngnt_open",
+        description: "",
+        inputSchema: { properties: { file: { type: "string", default: "a.root" } } },
+      },
+      {
+        name: "ngnt_reshape",
+        description: "",
+        inputSchema: {
+          properties: {
+            levels: {
+              type: "array",
+              format: "levels",
+              unique: true,
+              axisLabels: ["Farm"],
+              items: { type: "array", items: { type: "integer" } },
+            },
+          },
+        },
+        dependsOn: ["ngnt/open"],
+      },
+    ];
+
+    const stack = stackOf({
+      roots: [fileA],
+      path: ["i1"],
+      tools,
+      workspace: null,
+      readOnly: false,
+      showNext: true,
+      saved: { 1: { action: "ngnt/reshape", values: { levels: [[0, 1]] } } },
+    });
+
+    expect(stack[1].draft).toBe(true);
+    expect(stack[1].values["levels"]).toEqual([[0]]);
+  });
+});

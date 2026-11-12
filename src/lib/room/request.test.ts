@@ -87,7 +87,7 @@ describe("waiting for an action's reply", () => {
   it("waits without a limit when the action asks for none", async () => {
     const client = connectedClient();
 
-    const pending = client.request({ method: "POST", path: "rbrowser/import", timeoutMs: 0 });
+    const pending = client.request({ method: "POST", path: "browser/import", timeoutMs: 0 });
     // An import can run far longer than any timeout worth writing: a day later the request is still
     // waiting rather than rejected.
     await vi.advanceTimersByTimeAsync(24 * 60 * 60 * 1000);

@@ -24,8 +24,10 @@
  */
 import type { NdmspcMcpTool } from "../mcp";
 import type { NdmspcCombinationNode, NdmspcWorkspace } from "../room/types";
-import { defaultArguments, splitToolName } from "../tools";
+import { defaultArguments, liveDefaultsOf, splitToolName } from "../tools";
 import { actionOfTool, childTools, rootTools, toolNameOf, withLiveDefaults } from "./actions";
+import { groupOfAction } from "./group";
+import { clampLevels, isLevels, maxItemsFor, toLevels } from "./levels";
 
 /**
  * A guard, not a rule: a tree's depth is bounded by the nodes it holds, so this only keeps a malformed
@@ -178,10 +180,20 @@ export function stackOf({
       allowed = chosen ?? candidates[0];
     }
 
-    const action =
-      picked?.action ??
-      draft?.action ??
-      (allowed === undefined ? undefined : actionOfTool(allowed));
+    // A caller that **seeds** a step — a run offering "open this file in another tool", a tour naming the
+    // step and its arguments — asks for a *fresh* form carrying those values, not for the node this level
+    // happens to be on: running that node again would send the arguments it was made with, so the offered
+    // file would never be opened (and a re-run of the same step is not a new combination at all). The
+    // level is the one the offered action may be added at; it just opens clean, with the seed on it.
+    const seeded = preferHere && preferParams !== undefined;
+
+    const action = seeded
+      ? allowed === undefined
+        ? undefined
+        : actionOfTool(allowed)
+      : (picked?.action ??
+        draft?.action ??
+        (allowed === undefined ? undefined : actionOfTool(allowed)));
     if (action === undefined) break; // nothing exists here, and nothing may be added
 
     const tool = tools.find((candidate) => candidate.name === toolNameOf(action));
@@ -189,10 +201,11 @@ export function stackOf({
       tool === undefined ? undefined : withLiveDefaults(tool.inputSchema, liveOf(tool, workspace));
 
     let values: Record<string, unknown>;
-    if (picked !== undefined) values = paramsOf(picked);
-    else if (draft !== undefined) values = { ...draft.values };
-    else if (preferHere && preferParams !== undefined)
-      values = { ...defaultArguments(schema), ...preferParams };
+    if (seeded) values = { ...defaultArguments(schema), ...preferParams };
+    else if (picked !== undefined) values = paramsOf(picked);
+    // A held step keeps the configuration it was saved with — read against **this** level's schema, since
+    // that is what it will be run against (see `carriedValues`).
+    else if (draft !== undefined) values = carriedValues(schema, draft.values);
     // A fresh level always opens on the action's own defaults (the sample file an `open` takes, the bin
     // name a `reshape` starts on) — for every session, not only the first.
     else values = defaultArguments(schema);
@@ -203,10 +216,10 @@ export function stackOf({
       ...(tool === undefined ? {} : { tool }),
       ...(schema === undefined ? {} : { schema }),
       values,
-      ...(picked?.state === undefined ? {} : { state: picked.state }),
+      ...(seeded || picked?.state === undefined ? {} : { state: picked.state }),
       options: siblings.map(optionOf),
-      nodeId: picked?.id ?? "",
-      ...(draft === undefined ? {} : { draft: true }),
+      nodeId: seeded ? "" : (picked?.id ?? ""),
+      ...(draft === undefined || seeded ? {} : { draft: true }),
     });
 
     parentAction = action;
@@ -214,7 +227,7 @@ export function stackOf({
     // Only a pick has a level below it: a saved step or a fresh form is the branch's *next* step, and the
     // pane stops there — one stage at a time. Whatever is saved below it stays saved (and appears once
     // this step has run) so the branch is not walked all at once.
-    if (picked === undefined) break;
+    if (picked === undefined || seeded) break;
   }
 
   return elements;
@@ -293,10 +306,71 @@ function paramsOf(node: NdmspcCombinationNode): Record<string, unknown> {
   return { ...(node.params ?? {}) };
 }
 
+/**
+ * A held step's arguments, read against the schema of the level it is carried **onto** — which is what it
+ * will be run against:
+ *
+ * - a field whose default is the room's data (`liveDefault`) takes the live default: that value was the
+ *   answer of the moment, not a choice, so an `export` carried under a re-run `subscribe` starts on the new
+ *   predicate's axes rather than the old one's;
+ * - a `levels` field is cut to the axes this object actually has: carried from a file with more axes it
+ *   would keep an index that names none, so the row would read "Farm, 1" and the tool would be sent an axis
+ *   it does not have.
+ *
+ * Derived on every build, never written back: a schema that arrives late is corrected by the next build
+ * instead of leaving the held step damaged.
+ */
+function carriedValues(
+  schema: Record<string, unknown> | undefined,
+  saved: Record<string, unknown>,
+): Record<string, unknown> {
+  const carried = { ...saved };
+  for (const [key, value] of Object.entries(liveDefaultsOf(schema))) carried[key] = value;
+  const properties = schema?.["properties"];
+  if (typeof properties !== "object" || properties === null) return carried;
+  for (const [key, value] of Object.entries(properties as Record<string, unknown>)) {
+    const property = asRecord(value);
+    if (property === undefined || !isLevels(property) || carried[key] === undefined) continue;
+    const axes = axisLabelsOf(property).length;
+    if (axes === 0) continue;
+    carried[key] = clampLevels(toLevels(carried[key]), axes, maxItemsFor(property));
+  }
+  return carried;
+}
+
+/** A plain object, or undefined. */
+function asRecord(value: unknown): Record<string, unknown> | undefined {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined;
+}
+
+/** The axis names a levels property declares (`axisLabels`, one per axis), or none. */
+function axisLabelsOf(property: Record<string, unknown>): string[] {
+  const labels = property["axisLabels"];
+  return Array.isArray(labels)
+    ? labels.filter((one): one is string => typeof one === "string")
+    : [];
+}
+
 /** The live workspace schema for a tool's action. */
 function liveOf(
   tool: NdmspcMcpTool,
   workspace: NdmspcWorkspace | null,
 ): Record<string, unknown> | undefined {
-  return workspace?.properties?.[splitToolName(tool.name).action];
+  if (workspace === null || workspace === undefined) return undefined;
+  // A workspace is **one group's** — it says which — and its schemas are keyed by the action's short name.
+  // Two groups may publish the same short key (`alpha/open`, `beta/open`), so without this check the form
+  // of one group borrowed the other's live fields: one group's `open` came back carrying the other's
+  // connection fields, because that group had published an `open` last.
+  const group = groupOfAction(actionOfTool(tool));
+  if (
+    workspace.group !== undefined &&
+    workspace.group !== "" &&
+    group !== "" &&
+    workspace.group !== group
+  ) {
+    return undefined;
+  }
+  return workspace.properties?.[splitToolName(tool.name).action];
 }

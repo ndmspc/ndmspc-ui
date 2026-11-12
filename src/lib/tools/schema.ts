@@ -46,6 +46,30 @@ export function defaultArguments(inputSchema?: Record<string, unknown>): Record<
   return result;
 }
 
+/**
+ * The schema's `liveDefault` fields, with the default each carries.
+ *
+ * A field marked `liveDefault` has the room's **data** as its default, not a preference — the items a
+ * tool collected, the choices another field's answer publishes. A form therefore starts such a field
+ * over on the default the room now publishes whenever it asks the room again, instead of keeping the
+ * answer that belonged to the previous one beside it.
+ */
+export function liveDefaultsOf(inputSchema?: Record<string, unknown>): Record<string, unknown> {
+  const properties =
+    inputSchema !== undefined &&
+    typeof inputSchema["properties"] === "object" &&
+    inputSchema["properties"] !== null
+      ? (inputSchema["properties"] as Record<string, unknown>)
+      : {};
+  const result: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(properties)) {
+    const property =
+      typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {};
+    if (property["liveDefault"] === true) result[key] = property["default"];
+  }
+  return result;
+}
+
 /** Renders an invoke's reply payload for display. */
 export function formatToolResult(value: unknown): string {
   if (value === undefined) return "";

@@ -108,13 +108,26 @@ export class NdmspcPadSource {
     const placements = placementsOf(payload, pad, this.defaultTab);
     if (placements.length === 0) return;
 
+    // A **logstream** is a live feed, not a claim on the pad: it updates a log the pad already shows, and
+    // never starts one beside a drawing. A tool that drew (a graph, a histogram) owns the pad until a run
+    // takes it back explicitly (`replace`) — without this, every push of a live log either wiped the
+    // drawing or joined it as a second tab, depending on what arrived last.
+    const applicable = placements.filter((placement) => {
+      if (placement.object.kind !== "logstring" || placement.replace) return true;
+      const objects = (
+        this.layout.pads.find((one) => one.id === placement.padId)?.tabs ?? []
+      ).flatMap((tab) => tab.objects);
+      return objects.length === 0 || objects.some((object) => object.kind === "logstring");
+    });
+    if (applicable.length === 0) return;
+
     // A pad that does not keep tabs — or a drawing that says `replace` — starts from nothing: its
     // previous tabs are dropped once, before this payload's placements go in, so it holds only what the
     // drawing asked for instead of accumulating a tab per drawing.
     const replacePads = new Set(
-      placements.filter((placement) => placement.replace).map((placement) => placement.padId),
+      applicable.filter((placement) => placement.replace).map((placement) => placement.padId),
     );
-    for (const padId of new Set(placements.map((placement) => placement.padId))) {
+    for (const padId of new Set(applicable.map((placement) => placement.padId))) {
       const target = this.layout.pads.find((one) => one.id === padId);
       if (target === undefined || target.tabs.length === 0) continue;
       if (target.addTabs !== false && !replacePads.has(padId)) continue;
@@ -132,12 +145,12 @@ export class NdmspcPadSource {
     // how a drill opens the deeper layer it went into even though that tab was already on the pad.
     const revealFirst = payload["reveal"] === true;
     const perPad = new Map<string, number>();
-    for (const placement of placements) {
+    for (const placement of applicable) {
       perPad.set(placement.padId, (perPad.get(placement.padId) ?? 0) + 1);
     }
 
     const taken = new Set<string>();
-    for (const placement of placements) {
+    for (const placement of applicable) {
       const solo = (perPad.get(placement.padId) ?? 0) === 1;
       const first = !taken.has(placement.padId);
       taken.add(placement.padId);
@@ -147,7 +160,7 @@ export class NdmspcPadSource {
       this.placeInto(placement, solo || (first && (revealFirst || !known)));
     }
     // In rotate mode the pads take turns: the one used hands over to the next selected pad.
-    if (placements.some((placement) => placement.padId === pad)) this.handOver(pad);
+    if (applicable.some((placement) => placement.padId === pad)) this.handOver(pad);
     this.publish();
   }
 

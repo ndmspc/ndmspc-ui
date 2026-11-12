@@ -12,7 +12,7 @@ export { hasMacroTool, macroOf, withGuards } from "./macro";
 export type { NdmspcMacroReply } from "./macro";
 export { NdmspcMcpToolsStore } from "./NdmspcMcpToolsStore";
 export type { NdmspcMcpToolsSnapshot, NdmspcMcpToolsStoreOptions } from "./NdmspcMcpToolsStore";
-export { defaultArguments, formatToolResult, messageOf } from "./schema";
+export { defaultArguments, formatToolResult, liveDefaultsOf, messageOf } from "./schema";
 export { toolTree } from "./tree";
 export type {
   NdmspcToolEntry,

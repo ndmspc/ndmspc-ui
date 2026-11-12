@@ -396,8 +396,12 @@ const ngntHandler: NdmspcMessageHandler = {
       // group's - and every session's - keys under whichever wrote last.
       workspaces = { ...ctx.state.workspaces };
       for (const [group, entry] of Object.entries(perGroup ?? {})) {
+        // The key **is** the group, and the entry has to say so: a tool's live schema is only its own
+        // group's (two groups may publish the same short name, `alpha/open` and `beta/open`), and a reader
+        // that cannot tell which group a workspace belongs to would hand a form the other one's fields.
         workspaces[group] = {
           ...entry,
+          group,
           properties: { ...(workspaces[group]?.properties ?? {}), ...entry.properties },
         };
       }

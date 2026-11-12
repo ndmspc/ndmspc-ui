@@ -21,8 +21,13 @@
  * the node opens straight away, so they are shown when they land. A node that can be expanded is
  * navigational — clicking its row opens it, as the chevron does — and only a leaf reports a click, so a
  * directory is never mistaken for something to draw.
+ *
+ * A tree may also **pick several** rows (`multi`): a press is then a tick, on a leaf or on a folder
+ * alike, and opening stays the chevron's alone — so a whole branch is chosen without its children being
+ * loaded. The picks are the host's (`selectedIds`), because what a set of ids means is the host's too.
  */
 import {
+  Check,
   ChevronDown,
   ChevronRight,
   ChevronsDownUp,
@@ -33,7 +38,14 @@ import {
 import { useState } from "react";
 import type { ReactNode } from "react";
 
-import { allOpen, defaultOpenIds, isExpandable, nodeShape, visibleRows } from "../../tree/model";
+import {
+  allOpen,
+  defaultOpenIds,
+  isExpandable,
+  nodeShape,
+  togglePick,
+  visibleRows,
+} from "../../tree/model";
 import type { NdmspcTreeBadge, NdmspcTreeNode } from "../../tree/model";
 import { cn } from "../../utils";
 
@@ -83,6 +95,16 @@ export interface NdmspcTreeProps {
   nodes: NdmspcTreeNode[];
   /** The id of the selected node, highlighted. */
   selectedId?: string;
+  /**
+   * Pick **several** rows instead of one: each row carries a tick, and a press toggles it rather than
+   * opening or reporting it — which is what lets a folder itself be picked (a whole branch, say) without
+   * being opened. Off by default, so a tree that selects one thing keeps its behaviour.
+   */
+  multi?: boolean;
+  /** The picked ids, when `multi` — held by the host, which decides what a selection means. */
+  selectedIds?: string[];
+  /** Called with the whole new selection (order kept) when a row is toggled in `multi` mode. */
+  onSelectionChange?: (ids: string[]) => void;
   /** Disable every interaction (e.g. while a form runs). */
   disabled?: boolean;
   /** Called when a row is clicked — the host decides what that means. */
@@ -107,6 +129,9 @@ export interface NdmspcTreeProps {
 export default function NdmspcTree({
   nodes,
   selectedId,
+  multi = false,
+  selectedIds,
+  onSelectionChange,
   disabled = false,
   onNodeClick,
   onBadgeClick,
@@ -144,6 +169,16 @@ export default function NdmspcTree({
     if (disabled) return;
     const hasChildren = node.children !== undefined && node.children.length > 0;
     const ids = new Set(open);
+
+    // A folder remembered as open with nothing under it was never loaded in *this* tree: a re-published
+    // schema drops the children it used to carry, while the expansion survives by shape (ids only). It
+    // reads as closed, so the click must fetch its children rather than "close" it — otherwise the first
+    // click does nothing visible and a second one is needed.
+    if (ids.has(node.id) && !hasChildren && node.loadAction !== undefined) {
+      onToggle?.(node, true);
+      return;
+    }
+
     if (ids.has(node.id)) ids.delete(node.id);
     else ids.add(node.id);
     setOpen(ids);
@@ -159,6 +194,12 @@ export default function NdmspcTree({
    */
   const activate = (node: NdmspcTreeNode) => {
     if (disabled) return;
+    // A tree that picks several things: a press is a tick, on a leaf or on a folder alike. Opening stays
+    // the chevron's job, so a whole branch can be picked without its children being loaded.
+    if (multi) {
+      onSelectionChange?.(togglePick(selectedIds ?? [], node.id));
+      return;
+    }
     if (isExpandable(node)) {
       toggle(node);
       return;
@@ -198,6 +239,7 @@ export default function NdmspcTree({
       {rows.map(({ node, depth }) => {
         const expandable = isExpandable(node);
         const isOpen = open.has(node.id);
+        const picked = multi && (selectedIds ?? []).includes(node.id);
         const selected = selectedId !== undefined && selectedId === node.id;
         const badge = node.badge;
         return (
@@ -236,11 +278,29 @@ export default function NdmspcTree({
               disabled={disabled}
               onClick={() => activate(node)}
               title={node.detail === undefined ? node.label : `${node.label} (${node.detail})`}
+              role={multi ? "checkbox" : undefined}
+              aria-checked={multi ? picked : undefined}
               className={cn(
                 "flex min-w-0 flex-1 items-center gap-1.5 rounded px-1 text-left transition-colors disabled:opacity-50",
-                selected ? "bg-primary/10 text-foreground" : "text-foreground/90 hover:bg-muted/50",
+                picked || selected
+                  ? "bg-primary/10 text-foreground"
+                  : "text-foreground/90 hover:bg-muted/50",
               )}
             >
+              {/* What a press will do, where a press picks: a box, ticked when the row is picked. */}
+              {multi ? (
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    "flex h-3 w-3 shrink-0 items-center justify-center rounded-sm border transition-colors",
+                    picked
+                      ? "border-primary bg-primary text-primary-foreground"
+                      : "border-border/60 text-transparent",
+                  )}
+                >
+                  <Check className="h-2.5 w-2.5" />
+                </span>
+              ) : null}
               <span className="truncate">{node.label}</span>
               {node.detail === undefined || node.detail === "" ? null : (
                 <span className="shrink-0 text-[10px] text-muted-foreground">{node.detail}</span>

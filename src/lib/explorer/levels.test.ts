@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   addItem,
   addLevel,
+  clampLevels,
   freeIndex,
   isLevels,
   LEVELS_UNSET,
@@ -100,5 +101,27 @@ describe("levels whose axes are unique", () => {
     expect(freeIndex([[0], [1]])).toBe(2);
     expect(freeIndex([[0, 2], [1]])).toBe(3);
     expect(freeIndex([])).toBe(0);
+  });
+});
+
+describe("levels against the axes the object has", () => {
+  it("drops an index past the last axis", () => {
+    // A step carried from a two-axis file onto a one-axis one: the second axis is not there to project on.
+    expect(clampLevels([[0, 1]], 1, 10)).toEqual([[0]]);
+    expect(clampLevels([[0, 3]], 2, 10)).toEqual([[0]]);
+  });
+
+  it("drops a level left with nothing, and keeps the rows that still name an axis", () => {
+    expect(clampLevels([[1], [0, 1]], 1, 10)).toEqual([[0]]);
+    expect(clampLevels([], 1, 10)).toEqual([]);
+  });
+
+  it("cuts a level to what it may hold", () => {
+    expect(clampLevels([[0, 1, 2]], 3, 2)).toEqual([[0, 1]]);
+  });
+
+  it("leaves the levels alone when it does not know the axes", () => {
+    // No axis names published: nothing says which indices exist, so nothing is guessed away.
+    expect(clampLevels([[0, 9]], 0, 10)).toEqual([[0, 9]]);
   });
 });

@@ -210,6 +210,62 @@ describe("reading a payload", () => {
   });
 });
 
+describe("a log and a drawing on one pad", () => {
+  it("keeps a log's updates to the log's own tab", () => {
+    const source = new NdmspcPadSource();
+    source.handle({ pad: { pad: "pad1", tab: "Feed", kind: "logstring", value: "one" } });
+    source.handle({ pad: { pad: "pad1", tab: "Feed", kind: "logstring", value: "two" } });
+    expect(
+      source.getState().layout.pads[0]?.tabs.map((tab) => [tab.id, tab.objects[0]?.value]),
+    ).toEqual([["feed", "two"]]);
+  });
+
+  it("does not let a log start beside a drawing, or wipe it", () => {
+    // A live log is a feed, not a claim on the pad: a drawing there stays until a run takes the pad back.
+    // Without this, every push either cleared the drawing or joined it as a second tab.
+    const source = new NdmspcPadSource();
+    source.handle({ pad: { pad: "pad1", tab: "Feed", kind: "logstring", value: "waiting" } });
+    source.handle({
+      pad: {
+        pad: "pad1",
+        tab: "Report",
+        kind: "jsroot",
+        value: { _typename: "TCanvas" },
+        replace: true,
+      },
+    });
+    source.handle({ pad: { pad: "pad1", tab: "Feed", kind: "logstring", value: "more rows" } });
+
+    const tabs = source.getState().layout.pads[0]?.tabs ?? [];
+    expect(tabs.map((tab) => [tab.id, tab.objects[0]?.kind])).toEqual([["report", "jsroot"]]);
+  });
+
+  it("updates a log that shares a pad with a drawing", () => {
+    const source = new NdmspcPadSource();
+    source.handle({ pad: { pad: "pad1", tab: "Feed", kind: "logstring", value: "one" } });
+    source.handle({ pad: { pad: "pad1", tab: "Plot", kind: "jsroot", value: {} } });
+    source.handle({ pad: { pad: "pad1", tab: "Feed", kind: "logstring", value: "two" } });
+    expect(
+      source.getState().layout.pads[0]?.tabs.map((tab) => [tab.id, tab.objects[0]?.value]),
+    ).toEqual([
+      ["feed", "two"],
+      ["plot", {}],
+    ]);
+  });
+
+  it("lets a run take the pad back from a drawing", () => {
+    // A run that resets the pad says `replace`: the feed owns it from then on.
+    const source = new NdmspcPadSource();
+    source.handle({ pad: { pad: "pad1", tab: "Plot", kind: "jsroot", value: {}, replace: true } });
+    source.handle({
+      pad: { pad: "pad1", tab: "Feed", kind: "logstring", value: "fresh", replace: true },
+    });
+    expect(
+      source.getState().layout.pads[0]?.tabs.map((tab) => [tab.id, tab.objects[0]?.kind]),
+    ).toEqual([["feed", "logstring"]]);
+  });
+});
+
 describe("the shown tab", () => {
   it("shows what it just placed, even beside older tabs", () => {
     const source = new NdmspcPadSource();

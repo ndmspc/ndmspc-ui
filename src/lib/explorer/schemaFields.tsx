@@ -15,18 +15,35 @@
  * | `array` of `array` | the levels editor (`./levels`) |
  * | `format:"multiselect"`, or an `array` with options (own `enum`, or `items.enum`) | multi-select |
  * | `format:"select"`, or options on anything else | single select |
+ * | `format:"password"` | a masked input (a secret such as a key's passphrase) |
+ * | `format:"path"` | one path: an input, and a `Dialog` with the property's tree (`NdmspcTree`) to pick a node (its click asks for that node's parameters) |
+ * | `format:"range"` | a segmented switch (as the levels editor's Multi/Names/IDs): **Last** a duration, **Between** a date and a time for each end (`./DateTimeInput`) |
  * | `boolean` | checkbox |
  * | `array` of scalars | a list editor (`./lists`) |
  * | anything else array/object | a JSON box |
  * | string/number | an input |
+ *
+ * A schema may also **group** fields into a titled, collapsible section (`groups: [{title, fields,
+ * collapsed}]`): the field is drawn as it always is, inside a section that starts closed unless the schema
+ * says `"collapsed": false`. The arguments stay flat — a group is how the form reads, not what the tool takes.
  */
-import { Plus, Trash2, X } from "lucide-react";
-import { useState } from "react";
+import { Eye, EyeOff, ListTree, Plus, Trash2, X } from "lucide-react";
+import { useEffect, useState } from "react";
 
 import { Button } from "../components/ui/button";
+import Disclosure from "../components/common/Disclosure";
 import { Input } from "../components/ui/input";
 import { Label } from "../components/ui/label";
 import NdmspcTree from "../components/NdmspcTree/NdmspcTree";
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "../components/ui/dialog";
+import DateTimeInput from "./DateTimeInput";
+import { nowValue, shiftValue } from "./datetime";
 import { nodesOf } from "../tree/model";
 import type { NdmspcTreeBadge, NdmspcTreeNode } from "../tree/model";
 import type { NdmspcRenderAction } from "../viewport/types";
@@ -40,6 +57,7 @@ import {
 import {
   addItem,
   addLevel,
+  clampLevels,
   freeIndex,
   isLevels,
   LEVELS_UNSET,
@@ -85,8 +103,12 @@ export interface SchemaFieldsProps {
   /**
    * Report an action a tree node carries (expanding a folder, drawing an object) to the caller, which
    * carries it out. A plain form ignores it; the Inspector sends it over the room session.
+   *
+   * The second argument says the click **asks for data** another field's answer supplies (`reloads`:
+   * a saved path chosen, a node picked) rather than browsing or drawing — the caller re-seeds the
+   * fields whose default is that data (see `liveDefault`).
    */
-  onAction?: (action: NdmspcRenderAction) => void;
+  onAction?: (action: NdmspcRenderAction, reloads?: boolean) => void;
   /**
    * Report the **badge** a tree node carries, which is a different thing from its action: a badge names
    * a step to *open* in another tool (the pane switches to it), not a request to make now. A form with
@@ -144,31 +166,103 @@ export default function SchemaFields({
   // A tool may say something about the whole form (the reshape hint lists the axes and their bins).
   const hint = typeof schema?.["hint"] === "string" ? (schema["hint"] as string) : "";
 
+  // A schema may fold some of its fields into a titled section (`groups: [{title, fields, collapsed}]`) —
+  // the settings worth having and not worth the room until somebody asks for them. The fields keep their
+  // **flat** values (a group is presentation, not a nested argument), and the section opens with the same
+  // closed-then-revealed heading the app's own state panel uses. Closed unless the schema says otherwise.
+  const groups = groupsOf(schema, names);
+  const groupOf = new Map<string, NdmspcFieldGroup>();
+  const opens = new Map<string, NdmspcFieldGroup>();
+  for (const group of groups) {
+    const positions = group.fields.map((field) => names.indexOf(field)).filter((at) => at >= 0);
+    if (positions.length === 0) continue;
+    // It reads where its earliest field would have — so `order` decides where the section sits.
+    opens.set(names[Math.min(...positions)], group);
+    for (const field of group.fields) groupOf.set(field, group);
+  }
+
   if (names.length === 0) {
     return <p className="text-[10px] text-muted-foreground">This action takes no arguments.</p>;
   }
+
+  const fieldOf = (name: string) => (
+    <SchemaField
+      key={name}
+      name={name}
+      property={properties[name]}
+      value={values[name]}
+      disabled={disabled ?? false}
+      values={values}
+      onChange={(value) => onChange({ ...values, [name]: value })}
+      onAction={onAction}
+      onBadge={onBadge}
+      onRefresh={onRefresh}
+    />
+  );
 
   return (
     <div className="space-y-1">
       {hint === "" ? null : (
         <p className="text-[10px] whitespace-pre-line text-muted-foreground">{hint}</p>
       )}
-      {names.map((name) => (
-        <SchemaField
-          key={name}
-          name={name}
-          property={properties[name]}
-          value={values[name]}
-          disabled={disabled ?? false}
-          values={values}
-          onChange={(value) => onChange({ ...values, [name]: value })}
-          onAction={onAction}
-          onBadge={onBadge}
-          onRefresh={onRefresh}
-        />
-      ))}
+      {names.map((name) => {
+        const group = opens.get(name);
+        if (group !== undefined) {
+          return (
+            <Disclosure
+              key={`group:${group.title}`}
+              title={group.title}
+              defaultOpen={!group.collapsed}
+            >
+              <div className="space-y-1 pt-1">{group.fields.map((field) => fieldOf(field))}</div>
+            </Disclosure>
+          );
+        }
+        // A field the group already drew is not drawn again at the top level.
+        return groupOf.has(name) ? null : fieldOf(name);
+      })}
     </div>
   );
+}
+
+/** One titled section a schema folds fields into (`groups: [...]`). */
+interface NdmspcFieldGroup {
+  /** What the section is called — the button that opens it. */
+  title: string;
+  /** Whether it starts closed. Closed unless the schema says `"collapsed": false`. */
+  collapsed: boolean;
+  /** The fields it holds, in the order the group names them. */
+  fields: string[];
+}
+
+/**
+ * A schema's field groups, read defensively: a group with no title, or with no field the schema actually
+ * declares, is dropped, and a field named by two groups belongs to the first (it cannot be drawn twice).
+ */
+function groupsOf(
+  schema: Record<string, unknown> | undefined,
+  declared: string[],
+): NdmspcFieldGroup[] {
+  const raw = schema?.["groups"];
+  if (!Array.isArray(raw)) return [];
+  const known = new Set(declared);
+  const taken = new Set<string>();
+  const groups: NdmspcFieldGroup[] = [];
+  for (const entry of raw) {
+    if (typeof entry !== "object" || entry === null || Array.isArray(entry)) continue;
+    const record = entry as Record<string, unknown>;
+    const title = typeof record["title"] === "string" ? record["title"] : "";
+    if (title === "") continue;
+    const fields = Array.isArray(record["fields"])
+      ? record["fields"].filter(
+          (one): one is string => typeof one === "string" && known.has(one) && !taken.has(one),
+        )
+      : [];
+    if (fields.length === 0) continue;
+    for (const field of fields) taken.add(field);
+    groups.push({ title, collapsed: record["collapsed"] !== false, fields });
+  }
+  return groups;
 }
 
 function SchemaField({
@@ -189,10 +283,12 @@ function SchemaField({
   values: Record<string, unknown>;
   disabled: boolean;
   onChange: (value: unknown) => void;
-  onAction?: (action: NdmspcRenderAction) => void;
+  onAction?: (action: NdmspcRenderAction, reloads?: boolean) => void;
   onBadge?: (badge: NdmspcTreeBadge) => void;
   onRefresh?: (next: Record<string, unknown>) => void;
 }) {
+  // A secret can be looked at: this field's eye toggles between dots and the value that was typed.
+  const [revealed, setRevealed] = useState(false);
   const id = `ndmspc-field-${name}`;
   const type = typeof property["type"] === "string" ? (property["type"] as string) : "string";
   const description =
@@ -208,6 +304,10 @@ function SchemaField({
     format === "multiselect" || (format !== "select" && type === "array" && options.length > 0);
   const single = format === "select" || (format === "" && type !== "array" && options.length > 0);
   const isTree = format === "tree";
+  // A secret (an encrypted key's passphrase) is typed but never shown: same text field, masked.
+  const isSecret = format === "password";
+  const isRange = format === "range";
+  const isPath = format === "path";
   const table = isTable(property);
   // A list may spell its options out (`axisLabels`) while what a chosen one is **worth** stays the enum's
   // own word — the Axes picker reads "[2] Age: 65 bins" in the list and holds "Age" — and `axisNames` is
@@ -260,6 +360,8 @@ function SchemaField({
           values={options}
           {...(chosenWords === undefined ? {} : { display: chosenWords })}
           multiple={property["render"] !== "checkbox"}
+          // A picker whose order is the answer (a tree's axes) reads better with the chosen ones on top.
+          selectedFirst={property["selectedFirst"] === true}
           value={value}
           disabled={disabled}
           onChange={change}
@@ -305,10 +407,48 @@ function SchemaField({
             {value === undefined || value === null ? "" : String(value)}
           </span>
         </span>
+      ) : isRange ? (
+        <RangeField property={property} value={value} disabled={disabled} onChange={change} />
+      ) : isPath ? (
+        <PathField
+          name={name}
+          property={property}
+          value={value}
+          disabled={disabled}
+          onChange={change}
+          onAction={onAction}
+        />
       ) : isList(property) ? (
         <ListField property={property} value={value} disabled={disabled} onChange={change} />
       ) : type === "array" || type === "object" ? (
         <JsonField id={id} value={value} disabled={disabled} onChange={change} />
+      ) : isSecret ? (
+        // A secret is masked until it is asked for: the eye beside it shows what was typed, so a
+        // passphrase can be checked before it is sent (and hidden again afterwards).
+        <span className="relative block">
+          <Input
+            id={id}
+            type={revealed ? "text" : "password"}
+            value={value === undefined || value === null ? "" : String(value)}
+            disabled={disabled}
+            title={hint}
+            autoComplete="off"
+            spellCheck={false}
+            className={`${CONTROL_CLASS} pr-7`}
+            onChange={(event) => change(event.target.value)}
+          />
+          <button
+            type="button"
+            className="absolute inset-y-0 right-0 flex w-7 items-center justify-center text-muted-foreground hover:text-foreground disabled:opacity-50"
+            aria-label={revealed ? "Hide the value" : "Show the value"}
+            aria-pressed={revealed}
+            title={revealed ? "Hide the value" : "Show the value"}
+            disabled={disabled}
+            onClick={() => setRevealed((shown) => !shown)}
+          >
+            {revealed ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
+          </button>
+        </span>
       ) : (
         <Input
           id={id}
@@ -393,6 +533,7 @@ function MultiSelectField({
   values,
   display,
   multiple,
+  selectedFirst = false,
   value,
   disabled,
   onChange,
@@ -408,6 +549,12 @@ function MultiSelectField({
   /** What a **chosen** choice reads as, when that differs from the list's text. */
   display?: string[];
   multiple: boolean;
+  /**
+   * Whether the chosen ones read **first**, in the order they were chosen, with the rest after them. A
+   * picker whose order is what the answer means (the axes a tree is built on) is read top-down, so what is
+   * picked belongs at the top rather than wherever the list happens to sort it.
+   */
+  selectedFirst?: boolean;
   value: unknown;
   disabled: boolean;
   onChange: (value: unknown) => void;
@@ -415,6 +562,16 @@ function MultiSelectField({
   const selected = Array.isArray(value) ? value.map(String) : [];
   const worthOf = (at: number): string => values?.[at] ?? options[at];
   const chosenOf = (at: number): string => display?.[at] ?? options[at];
+
+  /** The options in the order they are drawn: the chosen ones first (in their own order), then the rest. */
+  const order = options.map((_, at) => at);
+  if (selectedFirst) {
+    const rank = (at: number): number => {
+      const chosen = selected.indexOf(worthOf(at));
+      return chosen === -1 ? options.length + at : chosen;
+    };
+    order.sort((left, right) => rank(left) - rank(right));
+  }
 
   if (!multiple) {
     return (
@@ -455,18 +612,193 @@ function MultiSelectField({
         <SelectValue />
       </SelectTrigger>
       <SelectContent>
-        {options.map((option, at) => (
+        {order.map((at) => (
           <SelectItem
-            key={option}
+            key={options[at]}
             value={worthOf(at)}
             label={chosenOf(at)}
             className={OPTION_CLASS}
           >
-            {option}
+            {options[at]}
           </SelectItem>
         ))}
       </SelectContent>
     </Select>
+  );
+}
+
+/**
+ * The durations a `format:"range"` field offers when the schema names none of its own.
+ */
+const RANGE_DURATIONS = [
+  { seconds: 60, label: "1 min" },
+  { seconds: 300, label: "5 min" },
+  { seconds: 1800, label: "30 min" },
+  { seconds: 3600, label: "1 hour" },
+  { seconds: 21600, label: "6 hours" },
+  { seconds: 86400, label: "24 hours" },
+  { seconds: 604800, label: "1 week" },
+  { seconds: 2592000, label: "1 month" },
+  { seconds: 7776000, label: "3 months" },
+  { seconds: 15552000, label: "6 months" },
+  { seconds: 31536000, label: "1 year" },
+  { seconds: 0, label: "live only" },
+];
+
+/** How a range is written, in the same segmented style as the levels editor's Multi / Names / IDs. */
+const RANGE_MODES = [
+  { value: "last", label: "Last" },
+  { value: "window", label: "Between" },
+] as const;
+
+/** A range's value: a mode, and the numbers that mode uses (`seconds`, or `from`/`to`). */
+interface RangeValue {
+  mode: "last" | "window";
+  seconds: number;
+  from: string;
+  to: string;
+}
+
+function readRange(value: unknown): RangeValue {
+  const record =
+    typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {};
+  return {
+    mode: record["mode"] === "window" ? "window" : "last",
+    seconds: typeof record["seconds"] === "number" ? record["seconds"] : 300,
+    from: typeof record["from"] === "string" ? record["from"] : "",
+    to: typeof record["to"] === "string" ? record["to"] : "",
+  };
+}
+
+/** The durations a tool declared for this field (`durations: [{ seconds, label }]`). */
+function durationsOf(property: Property): { seconds: number; label: string }[] {
+  const declared = property["durations"];
+  if (!Array.isArray(declared)) return RANGE_DURATIONS;
+
+  const out: { seconds: number; label: string }[] = [];
+  for (const item of declared) {
+    if (typeof item !== "object" || item === null) continue;
+    const record = item as Record<string, unknown>;
+    const seconds =
+      typeof record["seconds"] === "number" ? record["seconds"] : Number(record["seconds"]);
+    if (!Number.isFinite(seconds)) continue;
+    out.push({
+      seconds,
+      label: typeof record["label"] === "string" ? record["label"] : String(seconds),
+    });
+  }
+  return out.length > 0 ? out : RANGE_DURATIONS;
+}
+
+/**
+ * A `format:"range"` field: a mode select — **Last** a duration, or **Between** two dates — beside the
+ * input that mode uses. The value is one object, `{ mode, seconds, from, to }`: the tool reads the pair
+ * its mode names, so switching modes never has to rewrite what was typed in the other one.
+ */
+function RangeField({
+  property,
+  value,
+  disabled,
+  onChange,
+}: {
+  property: Property;
+  value: unknown;
+  disabled: boolean;
+  onChange: (value: unknown) => void;
+}) {
+  const current = readRange(value);
+  const durations = durationsOf(property);
+  const update = (next: Partial<RangeValue>) => onChange({ ...current, ...next });
+
+  return (
+    <div className="space-y-1">
+      {/* The same segmented switch the levels editor wears for Multi / Names / IDs. */}
+      <div className="flex items-center gap-0.5" role="group" aria-label="Range">
+        {RANGE_MODES.map((mode) => (
+          <button
+            key={mode.value}
+            type="button"
+            disabled={disabled}
+            aria-pressed={current.mode === mode.value}
+            onClick={() => {
+              // Between starts as what Last says: up to now, and back by the chosen duration. Seeded only
+              // while the window is still empty, so a hand-picked range is never overwritten.
+              if (mode.value === "window" && current.from === "" && current.to === "") {
+                const to = nowValue();
+                update({
+                  mode: "window",
+                  to,
+                  from: current.seconds > 0 ? shiftValue(to, -current.seconds) : "",
+                });
+                return;
+              }
+              update({ mode: mode.value });
+            }}
+            className={cn(
+              "rounded-sm px-1.5 py-0.5 text-[9px] font-medium tracking-wide uppercase transition-colors disabled:opacity-50",
+              current.mode === mode.value
+                ? "bg-primary/15 text-primary"
+                : "text-muted-foreground hover:bg-muted/50",
+            )}
+          >
+            {mode.label}
+          </button>
+        ))}
+      </div>
+      {current.mode === "window" ? (
+        <span className="space-y-1">
+          <span className="flex items-center gap-1">
+            <span className="w-8 shrink-0 text-[9px] tracking-tighter text-muted-foreground uppercase">
+              from
+            </span>
+            <DateTimeInput
+              className="flex-1"
+              label="From"
+              value={current.from}
+              disabled={disabled}
+              onChange={(from) => update({ from })}
+            />
+          </span>
+          <span className="flex items-center gap-1">
+            <span className="w-8 shrink-0 text-[9px] tracking-tighter text-muted-foreground uppercase">
+              to
+            </span>
+            <DateTimeInput
+              className="flex-1"
+              label="To"
+              value={current.to}
+              disabled={disabled}
+              onChange={(to) => update({ to })}
+            />
+          </span>
+        </span>
+      ) : (
+        <Select
+          value={String(current.seconds)}
+          // The choice reads as the duration it means ("5 min"), not as the number of seconds it is worth.
+          items={Object.fromEntries(
+            durations.map((duration) => [String(duration.seconds), duration.label]),
+          )}
+          disabled={disabled}
+          onValueChange={(seconds) => update({ seconds: Number(seconds) })}
+        >
+          <SelectTrigger className={TRIGGER_CLASS} aria-label="Duration">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {durations.map((duration) => (
+              <SelectItem
+                key={duration.seconds}
+                value={String(duration.seconds)}
+                className={OPTION_CLASS}
+              >
+                {duration.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      )}
+    </div>
   );
 }
 
@@ -489,7 +821,7 @@ function TreeField({
   value: unknown;
   disabled: boolean;
   onChange: (value: unknown) => void;
-  onAction?: (action: NdmspcRenderAction) => void;
+  onAction?: (action: NdmspcRenderAction, reloads?: boolean) => void;
   onBadge?: (badge: NdmspcTreeBadge) => void;
 }) {
   const nodes = nodesOf(property);
@@ -516,6 +848,236 @@ function TreeField({
       />
     </div>
   );
+}
+
+/**
+ * What a path field holds — the dialog's open node, and the paths it offers besides the schema's own —
+ * kept **outside** the component.
+ *
+ * Picking a node asks the tool for its parameters, and the tool answers by publishing its schema again;
+ * the Inspector rebuilds its form on that, so anything held inside the field dies with it and a dialog
+ * would shut on the first click (the same reason `NdmspcTree` remembers what is open elsewhere). Keyed by
+ * the field's name, which does not change across those rebuilds.
+ */
+interface Picking {
+  open: boolean;
+  node: string;
+  /** The paths this field offers, seeded once from the schema and then the user's own. */
+  presets: string[];
+  /** Whether the presets were seeded from the schema yet. */
+  seeded: boolean;
+}
+
+const pickingByField = new Map<string, Picking>();
+
+function pickingOf(name: string, offered: string[]): Picking {
+  const kept = pickingByField.get(name);
+  if (kept === undefined) return { open: false, node: "", presets: offered, seeded: true };
+  if (kept.seeded) return kept;
+  // The schema may name presets of its own: they come first, and the user's additions survive them.
+  const presets = [...offered, ...kept.presets.filter((one) => !offered.includes(one))];
+  const seeded = { ...kept, presets, seeded: true };
+  pickingByField.set(name, seeded);
+  return seeded;
+}
+
+/**
+ * A `format:"path"` field: one path, chosen from a short list, edited in place, or picked from the tree.
+ *
+ * The combo holds the paths worth keeping — the schema's `items` (one may be the empty string, shown as
+ * "(empty)") and whatever the **+** button added — while the input beside it holds the path itself, so a
+ * selected path can be edited (`*` included) and saved back with **+**. Picking a node in the tree writes
+ * its id into the field and asks the tool what that node publishes, which is what fills the parameters
+ * multiselect next to it; selecting such a path from the combo asks the same, unless it names a wildcard
+ * (then there is no single node to ask about). **Use** only writes the path.
+ */
+function PathField({
+  name,
+  property,
+  value,
+  disabled,
+  onChange,
+  onAction,
+}: {
+  name: string;
+  property: Property;
+  value: unknown;
+  disabled: boolean;
+  onChange: (value: unknown) => void;
+  onAction?: (action: NdmspcRenderAction, reloads?: boolean) => void;
+}) {
+  const nodes = nodesOf(property);
+  const text = value === undefined || value === null ? "" : String(value);
+  // A predicate names its levels by position (`group/farm/cluster/node`), so the node is the first
+  // `levels` segments; anything after them is a parameter list the field displays as it was written.
+  const depth = levelsOf(property).length || 4;
+  const segments = text.split("/").filter((one) => one !== "");
+  const node = segments.slice(0, depth).join("/");
+
+  const picking = pickingOf(name, presetsOf(property));
+  const [, redraw] = useState(0);
+  const update = (next: Picking): void => {
+    pickingByField.set(name, next);
+    redraw((count) => count + 1);
+  };
+
+  /**
+   * Ask the tool what the path publishes: the property's own `loadParameters` action, with `$path` replaced
+   * by the path. It is asked for wildcards too — the tool answers with every node they match — so choosing
+   * a saved path always fills the parameters multiselect beside this field.
+   */
+  const askForParameters = (path: string): void => {
+    if (path === "") return;
+    const template = asObject(property["loadParameters"]);
+    if (template === undefined) return;
+    const route = template["path"];
+    const method = template["method"];
+    if (typeof route !== "string" || typeof method !== "string") return;
+
+    const payload: Record<string, unknown> = {};
+    for (const [key, one] of Object.entries(asObject(template["payload"]) ?? {})) {
+      payload[key] = one === "$path" ? path : one;
+    }
+    onAction?.({ type: "http", method, path: route, payload }, true);
+  };
+
+  const write = (path: string): void => onChange(path);
+
+  const presets = picking.presets;
+  // The empty entry is how a new path starts: pick it, type or pick a node, then save it with **+**.
+  const labels = Object.fromEntries(presets.map((one) => [one, one === "" ? "new" : one]));
+
+  return (
+    <div className="space-y-1">
+      <span className="flex items-center gap-1">
+        <Select
+          value={text}
+          items={labels}
+          disabled={disabled || presets.length === 0}
+          onValueChange={(next) => {
+            if (next === null) return;
+            write(next);
+            askForParameters(next);
+          }}
+        >
+          <SelectTrigger
+            className="h-7 w-full min-w-0 rounded-sm border-none bg-muted/30 px-2 text-[10px] shadow-none"
+            aria-label="Saved paths"
+          >
+            <SelectValue placeholder="new" />
+          </SelectTrigger>
+          <SelectContent>
+            {presets.map((one) => (
+              <SelectItem key={one} value={one} label={labels[one]} className={OPTION_CLASS}>
+                {labels[one]}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-xs"
+          className="shrink-0 text-muted-foreground"
+          // Only a path that is already saved has nothing to add: **new** is enabled so an entry can be
+          // written and kept in one flow.
+          disabled={disabled || (text !== "" && presets.includes(text))}
+          title="Keep this path in the list, and load its parameters"
+          onClick={() => {
+            if (text !== "" && !presets.includes(text))
+              update({ ...picking, presets: [...presets, text] });
+            askForParameters(text);
+          }}
+        >
+          <Plus className="h-3 w-3" />
+        </Button>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-xs"
+          className="shrink-0 text-muted-foreground"
+          disabled={disabled || nodes.length === 0}
+          title="Pick a node from the tree"
+          onClick={() => update({ ...picking, open: true, node })}
+        >
+          <ListTree className="h-3 w-3" />
+        </Button>
+      </span>
+
+      <Input
+        value={text}
+        disabled={disabled}
+        spellCheck={false}
+        className={CONTROL_CLASS}
+        title={text}
+        onChange={(event) => write(event.target.value)}
+      />
+
+      <Dialog
+        open={picking.open}
+        onOpenChange={(next) => {
+          if (!next) update({ ...picking, open: false });
+        }}
+      >
+        {/* A tree is what the dialog is for, so it gets the room: a wide panel and a tall, scrolling tree
+            rather than a narrow box that shows three paths at a time. */}
+        <DialogContent className="sm:max-w-3xl">
+          <DialogHeader>
+            <DialogTitle className="text-[11px]">Pick a node</DialogTitle>
+          </DialogHeader>
+          <div className="max-h-[70vh] min-h-96 overflow-auto rounded-sm border border-border/20 bg-muted/20 p-1.5">
+            <NdmspcTree
+              nodes={nodes}
+              selectedId={picking.node === "" ? node : picking.node}
+              controls={false}
+              onNodeClick={(one: NdmspcTreeNode) => update({ ...picking, node: one.id })}
+              onToggle={(one: NdmspcTreeNode, open: boolean) => {
+                if (open && one.children === undefined && one.loadAction !== undefined)
+                  onAction?.(one.loadAction);
+              }}
+            />
+          </div>
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => update({ ...picking, open: false })}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              disabled={picking.node === ""}
+              onClick={() => {
+                write(picking.node);
+                update({ ...picking, open: false });
+                askForParameters(picking.node);
+              }}
+            >
+              Use
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}
+
+/** The paths a `format:"path"` field offers to begin with (its schema's `presets`, empty allowed). */
+function presetsOf(property: Property): string[] {
+  const offered = property["presets"];
+  return Array.isArray(offered)
+    ? offered.filter((one): one is string => typeof one === "string")
+    : [];
+}
+
+/** The level names the range's tree runs through (the depth a path's node half has). */
+function levelsOf(property: Property): string[] {
+  const declared = property["levels"];
+  if (!Array.isArray(declared)) return [];
+  return declared.filter((one): one is string => typeof one === "string");
 }
 
 /**
@@ -553,7 +1115,16 @@ function TableField({
   const columns = columnsOf(property);
   // The rows kept are the ones a table that follows another field shows; a row that is hidden keeps its
   // place in the value, so editing a visible cell still edits the row it belongs to.
-  const all = toRows(property, value);
+  const given = toRows(property, value);
+  // An array field starts as `[]` (see `defaultArguments`), so a table whose tool publishes default **rows**
+  // would otherwise show "No rows" for ever: they are the starting rows. They are also **taken** into the
+  // value once, so what the table shows is what the step sends — a row read from the schema and a row the user
+  // edits are then the same thing.
+  const defaults = toRows(property, property["default"]);
+  const all = given.length === 0 ? defaults : given;
+  useEffect(() => {
+    if (given.length === 0 && defaults.length > 0 && !disabled) onChange(defaults);
+  }, [given.length, defaults, disabled, onChange]);
   const shown = all
     .map((row, index) => ({ row, index }))
     .filter(({ row }) => rowShown(row, property, values));
@@ -793,10 +1364,14 @@ function LevelsField({
   disabled: boolean;
   onChange: (value: unknown) => void;
 }) {
-  const levels = toLevels(value);
+  const given = toLevels(value);
   const maxItems = maxItemsFor(property);
   const labels = axisLabelsOf(property);
   const names = axisNamesOf(property);
+  // Read by the axes this object **has**: an index past them is no option of the list, so a row reaching
+  // for one draws only the axes it names (a held step is corrected where it is carried — see `stackOf`, so
+  // the value and the row agree).
+  const levels = clampLevels(given, labels.length, maxItems);
   const groupLabel = wordOf(property, "groupLabel", "Levels");
   const itemLabel = wordOf(property, "itemLabel", "Level");
   /** Whether an axis may stand in **one** row only: a navigator's may not (each axis is one level's),

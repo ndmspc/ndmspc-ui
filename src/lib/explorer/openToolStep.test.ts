@@ -6,6 +6,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 
 import type { NdmspcRoomSession } from "../room/NdmspcRoomSession";
+import { onClearPadsView } from "../viewport/padsView";
 import { offerStepOf, openRequestOf, openToolStep, runOfferOf } from "./openToolStep";
 import { getCombinationState, resetCombinationState } from "./state";
 
@@ -167,5 +168,80 @@ describe("openToolStep", () => {
       params: {},
     });
     expect(calls).toEqual([]);
+  });
+
+  it("empties the pads when the step it opens starts a combination", async () => {
+    // "Open in NGNT explorer" begins a new combination: the pads must go blank with the click, not only
+    // once the offered step is run — what is on them belongs to the combination it is leaving.
+    const cleared: string[] = [];
+    const off = onClearPadsView((session) => cleared.push(session));
+    const session = {
+      getState: () => ({
+        phase: "ready",
+        tools: [
+          {
+            name: "ndmspc_ngnt_open",
+            description: "",
+            inputSchema: {},
+            action: "ndmspc/ngnt/open",
+          },
+          {
+            name: "ndmspc_ngnt_reshape",
+            description: "",
+            inputSchema: {},
+            action: "ndmspc/ngnt/reshape",
+            dependsOn: ["ndmspc/ngnt/open"],
+          },
+        ],
+      }),
+      invoke: async () => {},
+    } as unknown as NdmspcRoomSession;
+
+    await openToolStep(session, {
+      type: "http",
+      method: "POST",
+      path: "ndmspc/ngnt/open",
+      payload: { file: "f.root" },
+    });
+
+    // No session named: the new combination may be another group's, whose own drawings must not come back.
+    expect(cleared).toEqual([""]);
+    off();
+  });
+
+  it("leaves the pads alone when the step it opens sits inside a combination", async () => {
+    const cleared: string[] = [];
+    const off = onClearPadsView((session) => cleared.push(session));
+    const session = {
+      getState: () => ({
+        phase: "ready",
+        tools: [
+          {
+            name: "ndmspc_ngnt_open",
+            description: "",
+            inputSchema: {},
+            action: "ndmspc/ngnt/open",
+          },
+          {
+            name: "ndmspc_ngnt_reshape",
+            description: "",
+            inputSchema: {},
+            action: "ndmspc/ngnt/reshape",
+            dependsOn: ["ndmspc/ngnt/open"],
+          },
+        ],
+      }),
+      invoke: async () => {},
+    } as unknown as NdmspcRoomSession;
+
+    await openToolStep(session, {
+      type: "http",
+      method: "POST",
+      path: "ndmspc/ngnt/reshape",
+      payload: {},
+    });
+
+    expect(cleared).toEqual([]);
+    off();
   });
 });
