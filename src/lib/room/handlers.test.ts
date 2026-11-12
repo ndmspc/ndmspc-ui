@@ -81,6 +81,9 @@ describe("the live workspace per group", () => {
     // file ngnt opened.
     expect(state().workspaces["ngnt"]?.properties["open"]).toEqual(openSchema("ngnt.root"));
     expect(state().workspaces["browser"]?.properties["open"]).toEqual(openSchema("browser.root"));
+    // …and each says which group it is, so a reader like the Explorer's stack can refuse the other's.
+    expect(state().workspaces["ngnt"]?.group).toBe("ngnt");
+    expect(state().workspaces["browser"]?.group).toBe("browser");
   });
 
   it("leaves a group that has published nothing without the other's defaults", () => {
@@ -305,7 +308,7 @@ describe("the dialog a tool opens", () => {
           action: {
             type: "http",
             method: "POST",
-            path: "rbrowser/project",
+            path: "browser/project",
             payload: { key: "hns" },
           },
           options: { submit: "Project" },
@@ -319,7 +322,7 @@ describe("the dialog a tool opens", () => {
     // A frame with neither a tree nor a workspace used to be dropped; a dialog-only frame must not be.
     handler.handle(dialogFrame(), ctx);
     expect(state().dialog?.title).toBe("Project hns");
-    expect(state().dialog?.action.path).toBe("rbrowser/project");
+    expect(state().dialog?.action.path).toBe("browser/project");
     expect(state().dialog?.action.payload).toEqual({ key: "hns" });
     expect(state().dialog?.options).toEqual({ submit: "Project" });
   });
@@ -343,11 +346,11 @@ describe("the dialog a tool opens", () => {
         payload: {
           dialog: {
             schema: { type: "object" },
-            action: { type: "http", method: "POST", path: "rbrowser/project" },
+            action: { type: "http", method: "POST", path: "browser/project" },
             refresh: {
               type: "http",
               method: "POST",
-              path: "rbrowser/sparse",
+              path: "browser/sparse",
               payload: { key: "hns" },
             },
             revision: "e094983c3fa1fab1",
@@ -358,7 +361,7 @@ describe("the dialog a tool opens", () => {
       ctx,
     );
     const dialog = state().dialog;
-    expect(dialog?.refresh?.path).toBe("rbrowser/sparse");
+    expect(dialog?.refresh?.path).toBe("browser/sparse");
     expect(dialog?.refresh?.payload).toEqual({ key: "hns" });
     expect(dialog?.revision).toBe("e094983c3fa1fab1");
     expect(dialog?.active).toBe("Parameters");
@@ -375,13 +378,13 @@ describe("the dialog a tool opens", () => {
         payload: {
           dialog: {
             schema: { type: "object" },
-            action: { type: "http", method: "POST", path: "rbrowser/project" },
+            action: { type: "http", method: "POST", path: "browser/project" },
             tabs: [
-              { label: "Project", action: { method: "POST", path: "rbrowser/project" } },
+              { label: "Project", action: { method: "POST", path: "browser/project" } },
               {
                 label: "Import to NGnTree",
                 schema: { type: "object", properties: { axes: { type: "array" } } },
-                action: { method: "POST", path: "rbrowser/import", payload: { key: "hns" } },
+                action: { method: "POST", path: "browser/import", payload: { key: "hns" } },
                 submit: "Import",
               },
               { label: "" }, // a tab with no label is not a tab
@@ -393,7 +396,7 @@ describe("the dialog a tool opens", () => {
     );
     const tabs = state().dialog?.tabs;
     expect(tabs?.map((one) => one.label)).toEqual(["Project", "Import to NGnTree"]);
-    expect(tabs?.[1]?.action?.path).toBe("rbrowser/import");
+    expect(tabs?.[1]?.action?.path).toBe("browser/import");
     expect(tabs?.[1]?.action?.payload).toEqual({ key: "hns" });
     expect(tabs?.[1]?.submit).toBe("Import");
     // A tab that carries no form of its own falls back to the dialog's (the UI does that, so it is

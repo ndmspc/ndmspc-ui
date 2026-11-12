@@ -24,6 +24,7 @@ import type { NdmspcRoomSession } from "../room/NdmspcRoomSession";
 import { NdmspcPadSource } from "./NdmspcPadSource";
 import type { NdmspcPadSourceOptions } from "./NdmspcPadSource";
 import { groupPads, mergeGroupPads } from "./padGroups";
+import { onClearPadsView } from "./padsView";
 import type { NdmspcActionReporter, NdmspcPadLayout } from "./types";
 
 /** What a wired viewport is handed. */
@@ -103,7 +104,19 @@ export function useNdmspcViewport(
     };
     show(shown);
 
-    return session.addHandler({
+    // Starting a combination — its **first step** picked in the Explorer, a run offering to open a file in
+    // another tool — empties the pads in this view. Only here: the room's own record still holds them, so a
+    // materialized node from the Combinations panel draws them back (see `padsView`). A clear that names no
+    // session is "everything": the new combination may be in another group, whose own earlier drawings must
+    // not be replayed when the view moves there.
+    const clearOff = onClearPadsView((cleared) => {
+      if (cleared === "") padsBySession.current = {};
+      else if (cleared === shown) delete padsBySession.current[shown];
+      else return;
+      source.clear();
+    });
+
+    const cancel = session.addHandler({
       name: "viewport",
       observe: true,
       // A draw arrives as `message`, which is what every tool's envelope is tagged with. Any frame that
@@ -158,6 +171,10 @@ export function useNdmspcViewport(
         if (drewIn === shown) source.handle(payload);
       },
     });
+    return () => {
+      clearOff();
+      cancel();
+    };
   }, [session, source, follow, group, sessionId]);
 
   const snapshot = useSyncExternalStore(source.subscribe, source.getState, source.getState);

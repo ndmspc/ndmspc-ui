@@ -140,6 +140,12 @@ export function createdPathOf(payload: unknown): string[] | undefined {
  * taken (a select with nothing to select, or a tree with no nodes, is useless), but a field the tool
  * gives a `default` keeps it: a new form starts on the tool's own default, not on whatever was used
  * last. Only a field the tool leaves open falls back to the live one.
+ *
+ * A field whose default is **data**, not a preference — the items a tool lists from what it collected,
+ * the choices another field's answer publishes — says so with `liveDefault: true`: its live default
+ * always wins, even over one the form already carries (the copy `tools/list` baked in when it was
+ * listed, which is stale as soon as the data grows). Without the flag, such a list stayed empty for
+ * ever while the data it names arrived.
  */
 /** The keywords the live workspace is the authority on; the tool's declaration carries the rest. */
 const LIVE_KEYWORDS = ["enum", "items", "format", "default", "nodes"] as const;
@@ -158,6 +164,8 @@ export function withLiveDefaults(
     if (!isRecord(value)) continue;
     const current = isRecord(properties[key]) ? (properties[key] as Record<string, unknown>) : {};
     const next: Record<string, unknown> = { ...current };
+    // The live default is the answer for a field whose default is whatever the room holds now.
+    const liveDefault = value["liveDefault"] === true;
     let changed = false;
     // The same keywords the server merges into `tools/list`: a form built from a schema fetched
     // before this action first ran would otherwise offer nothing — a select with nothing to select, a
@@ -166,9 +174,14 @@ export function withLiveDefaults(
     for (const keyword of LIVE_KEYWORDS) {
       if (value[keyword] === undefined) continue;
       // A `default` the tool declares is the form's starting value, and the live one is only the
-      // fallback for a field the tool leaves open — so it never overrides the tool's own.
-      if (keyword === "default" && current["default"] !== undefined) continue;
+      // fallback for a field the tool leaves open — so it never overrides the tool's own. A field marked
+      // `liveDefault` is the exception: its default *is* the room's data, so what the room says now wins.
+      if (keyword === "default" && !liveDefault && current["default"] !== undefined) continue;
       next[keyword] = value[keyword];
+      changed = true;
+    }
+    if (liveDefault) {
+      next["liveDefault"] = true;
       changed = true;
     }
     if (changed) properties[key] = next;

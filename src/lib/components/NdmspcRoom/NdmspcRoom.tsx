@@ -33,6 +33,7 @@ import {
   PenLine,
   Plug,
   RefreshCw,
+  RotateCcw,
   ScrollText,
   Server,
   Copy,
@@ -77,7 +78,6 @@ import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import {
   Dialog,
-  DialogClose,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -724,7 +724,10 @@ export default function NdmspcRoom({
     // fires once per failure anyway (`stoppedWaiting`), and a new failure opens a new one when it happens.
     if (room$.reconnecting) return;
     stoppedWaiting.current = true;
-    room$.disconnect();
+    // Only a socket still waiting on the activator needs stopping here. An exhausted one is already
+    // idle, and disconnecting it would clear `reconnectExhausted` — closing the dialog under the user
+    // and leaving Base UI's closed popup on screen, which is what made Close look dead.
+    if (room$.phase === "connecting" || room$.phase === "authenticating") room$.disconnect();
   }, [connectFailed, room$]);
 
   /**
@@ -996,6 +999,29 @@ export default function NdmspcRoom({
     const root = room$.combinations?.roots.find((one) => one.id === id);
     if (root === undefined) return;
     void room$.invoke(toolNameOf(root.action), { method: "DELETE", path: [id] }).catch(() => {});
+  };
+
+  /** The room reset awaiting confirmation: it empties everything the room has accumulated. */
+  const [pendingReset, setPendingReset] = useState(false);
+
+  /**
+   * Resets the room to a freshly started one: the server's `DELETE ndmspc/state` (see `ResetServer`)
+   * drops the workspace history, every session's drawings and schema defaults, its objects and names.
+   * The reset answers with no broadcast, so the page reloads once it returns rather than keeping the
+   * combinations and pads it still holds in memory - that is what "as it would be new" means here.
+   */
+  const resetRoom = () => {
+    setPendingReset(false);
+    void room$
+      .invoke("ndmspc/state", { method: "DELETE" })
+      .then(() => window.location.reload())
+      .catch((error: unknown) =>
+        notify({
+          level: "error",
+          title: "Could not reset the room",
+          description: messageOf(error),
+        }),
+      );
   };
 
   // The room's browser-saved working state. It is written to the browser only by the Save button (and
@@ -1310,16 +1336,29 @@ export default function NdmspcRoom({
                   Disconnect
                 </Button>
               ) : (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={applyUrl}
-                  title="Connect to the room"
-                >
-                  <Plug className="h-3.5 w-3.5" />
-                  Connect
-                </Button>
+                // A disconnected room has nothing else drawing the eye to the one control that opens
+                // it, so the button pulses the way Create does on an empty rooms list — until it is
+                // pressed and the room connects.
+                <span className="relative inline-flex">
+                  <span
+                    aria-hidden
+                    className="pointer-events-none absolute inset-0 rounded-lg bg-primary/30 motion-safe:animate-ping [animation-duration:3.5s]"
+                  />
+                  <span
+                    aria-hidden
+                    className="pointer-events-none absolute inset-0 rounded-lg bg-primary/20 motion-safe:animate-ping [animation-delay:1.4s] [animation-duration:3.5s]"
+                  />
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={applyUrl}
+                    title="Connect to the room"
+                  >
+                    <Plug className="h-3.5 w-3.5" />
+                    Connect
+                  </Button>
+                </span>
               )}
             </div>
           ) : null}
@@ -1374,6 +1413,22 @@ export default function NdmspcRoom({
             >
               <RefreshCw className="h-3.5 w-3.5" />
               Reload all
+            </Button>
+          )}
+          {/* Reset to a freshly started room: everything the room has accumulated — its workspace
+              history, every session's drawings and schema defaults, its objects and names — goes. It
+              asks first (see the dialog) because it is not reversible and it is the whole room's, not
+              one viewer's. Only an owner has it, like Reload all. */}
+          {readOnly || !connected ? null : (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setPendingReset(true)}
+              title="Reset the room to a freshly started one — its combinations, drawings and saved state are all dropped"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              Reset
             </Button>
           )}
           {/* A newer image than this room runs, when the router reports one: beside Storage, where the room's
@@ -1607,31 +1662,22 @@ export default function NdmspcRoom({
               </DialogDescription>
             </DialogHeader>
             <DialogFooter>
-              {onExit ? (
-                <Button
-                  type="button"
-                  onClick={() => {
-                    dismissConnectFailure();
-                    onExit();
-                  }}
-                >
-                  Back to rooms
-                </Button>
-              ) : null}
+              {/* The one way out, and it is a plain button: it **dismisses** the failure (records every key
+                  the room could report now, and stops wanting the connection), which is what makes the
+                  close stick. A `Dialog.Close` only drops the popup, and the state that opened it puts it
+                  straight back — that is why the ✕ looked dead. Escape and the ✕ go through the same
+                  dismissal (the root's `onOpenChange`).
+                  A view entered from the rooms list also leaves it: there is a list to go back to, and a
+                  dismissed failure behind an empty room has no other way out. */}
               <Button
                 type="button"
-                variant="outline"
                 onClick={() => {
                   dismissConnectFailure();
-                  retryConnection();
+                  onExit?.();
                 }}
               >
-                Try again
+                Close
               </Button>
-              {/* Always here: a room that cannot open must have a way out that leaves the page as it is -
-                  Try again is an attempt, and Back to rooms leaves. Escape and the ✕ do the same, but a
-                  visible way to simply close it is what a dialog owes a reader. */}
-              <DialogClose render={<Button type="button" variant="ghost" />}>Close</DialogClose>
             </DialogFooter>
           </DialogContent>
         </Dialog>
@@ -1937,6 +1983,34 @@ export default function NdmspcRoom({
                   Cancel
                 </Button>
                 <Button onClick={() => deleteFile(pendingDelete)}>Delete</Button>
+              </DialogFooter>
+            </DialogContent>
+          </Dialog>
+        ) : null}
+
+        {/* Resetting the room: confirm, since it takes every session, every drawing and the saved
+            state with it — the room is as it would be if it had just started. */}
+        {pendingReset ? (
+          <Dialog
+            open
+            onOpenChange={(next) => {
+              if (!next) setPendingReset(false);
+            }}
+          >
+            <DialogContent>
+              <DialogHeader>
+                <DialogTitle>Reset room</DialogTitle>
+                <DialogDescription>
+                  Reset this room to a freshly started one? Every combination, every session's
+                  drawings and the room's saved state are dropped, and every viewer starts empty.
+                  This cannot be undone.
+                </DialogDescription>
+              </DialogHeader>
+              <DialogFooter>
+                <Button variant="outline" onClick={() => setPendingReset(false)}>
+                  Cancel
+                </Button>
+                <Button onClick={resetRoom}>Reset room</Button>
               </DialogFooter>
             </DialogContent>
           </Dialog>

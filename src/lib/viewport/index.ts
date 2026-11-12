@@ -18,5 +18,6 @@ export { findRenderer, registerRenderer, renderers, subscribeRenderers } from ".
 export type { NdmspcRenderer, NdmspcRendererProps } from "./renderers";
 export { NdmspcPadSource } from "./NdmspcPadSource";
 export type { NdmspcPadSnapshot, NdmspcPadSourceOptions } from "./NdmspcPadSource";
+export { clearPadsView } from "./padsView";
 export { sessionDispatcher, useNdmspcViewport } from "./useNdmspcViewport";
 export type { NdmspcViewportApi, UseNdmspcViewportOptions } from "./useNdmspcViewport";

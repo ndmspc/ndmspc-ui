@@ -56,6 +56,21 @@ describe("folding the live workspace into a tool's schema", () => {
     });
   });
 
+  it("takes the live default over a stale one when the field says its default is data", () => {
+    // A list a tool fills from what it collected grows while the form is open, and `tools/list` baked a
+    // shorter copy in when it was listed. The live default is the room's answer, so it wins.
+    const declared = {
+      properties: { items: { type: "array", liveDefault: true, default: ["item_a"] } },
+    };
+    const live = {
+      properties: { items: { type: "array", liveDefault: true, default: ["item_a", "item_b"] } },
+    };
+
+    expect(withLiveDefaults(declared, live)?.properties).toEqual({
+      items: { type: "array", liveDefault: true, default: ["item_a", "item_b"] },
+    });
+  });
+
   it("carries `items` for a multi-select, and leaves the declaration's own words alone", () => {
     const declared = {
       properties: {

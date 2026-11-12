@@ -115,6 +115,24 @@ export function maxItemsFor(property: Record<string, unknown>): number {
   return inner?.["type"] === "integer" ? LEVELS_INTEGER_MAX_ITEMS : LEVELS_MAX_ITEMS;
 }
 
+/**
+ * The levels an object of `axisCount` axes can take: a bin naming an axis **it does not have** is dropped,
+ * a level left with nothing goes with it, and a level is cut to `maxItems` bins.
+ *
+ * An index past the axes is not a choice any more. A step carried onto another file keeps the levels of the
+ * one it was written for, so a two-axis file's `[[0, 1]]` would face a one-axis object as "Farm, 1" — a
+ * name and a number that is no axis — and would be sent as an argument the tool cannot honour.
+ */
+export function clampLevels(levels: Levels, axisCount: number, maxItems: number): Levels {
+  if (axisCount <= 0) return levels;
+  const kept: Levels = [];
+  for (const items of levels) {
+    const inside = items.filter((one) => one >= 0 && one < axisCount).slice(0, maxItems);
+    if (inside.length > 0) kept.push(inside);
+  }
+  return kept;
+}
+
 /** Whether a property is levels: an array whose items are arrays. */
 export function isLevels(property: Record<string, unknown>): boolean {
   const items = asObject(property["items"]);

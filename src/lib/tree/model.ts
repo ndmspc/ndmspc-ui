@@ -150,6 +150,15 @@ export function allOpen(tree: NdmspcTree, open: ReadonlySet<string>): boolean {
   return true;
 }
 
+/**
+ * The selection with `id` added when it was not in it, and without it when it was — what a row press
+ * means in a tree that picks several things at once. Order is kept (a host may show the picks in the
+ * order they were made), and an id is never stored twice.
+ */
+export function togglePick(ids: readonly string[], id: string): string[] {
+  return ids.includes(id) ? ids.filter((one) => one !== id) : [...ids, id];
+}
+
 /** Read a node list, dropping anything that is not a usable node. */
 function readNodes(values: unknown[]): NdmspcTreeNode[] {
   const nodes: NdmspcTreeNode[] = [];

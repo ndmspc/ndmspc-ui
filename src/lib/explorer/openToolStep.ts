@@ -9,7 +9,9 @@
  */
 import type { NdmspcRoomSession } from "../room/NdmspcRoomSession";
 import { controlToolName } from "../tools/control";
+import { clearPadsView } from "../viewport/padsView";
 import type { NdmspcRenderAction } from "../viewport/types";
+import { actionOfTool, rootTools } from "./actions";
 import { groupOfAction } from "./group";
 import { setFocus } from "./state";
 
@@ -19,6 +21,14 @@ export async function openToolStep(
   action: NdmspcRenderAction,
 ): Promise<void> {
   const group = groupOfAction(action.path);
+  // A step that **starts a combination** (its action has no prerequisite — a run offering "open this file
+  // in NGNT explorer") hands the pane a fresh form: the pads are emptied with the click, before that tool's
+  // group is even shown, rather than only once the offered step is run. The room's record of the drawings
+  // is untouched, so the Combinations panel still shows it (see `viewport/padsView`).
+  const startsCombination = rootTools(session.getState().tools ?? []).some(
+    (tool) => actionOfTool(tool) === action.path,
+  );
+  if (startsCombination) clearPadsView("");
   // Lent to the pane before the switch: the focus names the group it applies to, so it opens the form
   // the moment that group is the one shown — and the switch below is what makes it.
   setFocus({

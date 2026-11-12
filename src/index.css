@@ -252,3 +252,19 @@
   background: #fff !important;
   opacity: 1 !important;
 }
+
+/* A notice that has just arrived: a short ring in the app's own ink, so a burst of notices says which
+   one is the last without a second glance (`NdmspcNotifications`). */
+@keyframes ndmspc-notice-arrive {
+  from {
+    border-color: color-mix(in oklab, var(--color-primary) 60%, var(--color-border));
+    box-shadow: 0 0 0 3px color-mix(in oklab, var(--color-primary) 42%, transparent);
+  }
+  to {
+    box-shadow: 0 0 0 0 transparent;
+  }
+}
+
+.ndmspc-notice-arrive {
+  animation: ndmspc-notice-arrive 1.2s ease-out;
+}

@@ -37,6 +37,7 @@ import {
 } from "../../explorer/actions";
 import SchemaFields from "../../explorer/schemaFields";
 import { openToolStep } from "../../explorer/openToolStep";
+import { getReviewRun, setReviewRun, subscribeReviewRun } from "../../explorer/review";
 import type { StackDraft, StackElement } from "../../explorer/stack";
 import { carriedDrafts, stackOf } from "../../explorer/stack";
 import type { NdmspcCombinationScope } from "../../explorer/state";
@@ -55,8 +56,15 @@ import {
 import type { NdmspcMcpTool } from "../../mcp";
 import type { NdmspcRoomSession } from "../../room/NdmspcRoomSession";
 import type { NdmspcCombinationNode, NdmspcWorkspace } from "../../room/types";
-import { controlToolName, defaultArguments, messageOf, splitToolName } from "../../tools";
+import {
+  controlToolName,
+  defaultArguments,
+  liveDefaultsOf,
+  messageOf,
+  splitToolName,
+} from "../../tools";
 import { cn } from "../../utils";
+import { clearPadsView } from "../../viewport/padsView";
 import Disclosure from "../common/Disclosure";
 import JsonTree from "../common/JsonTree";
 import { Button } from "../ui/button";
@@ -227,9 +235,14 @@ export default function NdmspcCombinationEditor({
    * recording the branch; the pick is still stored, so the pane opens on it once the room's broadcast
    * lands. Anything below the root of the session the room is already on is a configuration at that
    * level, which the store holds for this session.
+   *
+   * Picking the **first step** is choosing a combination to work on, and the step is about to be run: the
+   * pads are emptied in the view, since the drawings on them belong to what ran before. The room's record
+   * keeps them — the Combinations panel materializes a node and shows it (see `viewport/padsView`).
    */
   const select = (next: string[]) => {
     const root = next[0];
+    if (root !== undefined && next.length === 1) clearPadsView(root);
     if (root !== undefined && root !== session.getState().activeSession) {
       if (next.length > 1) pick(scope, next);
       switchSession(root);
@@ -268,10 +281,13 @@ export default function NdmspcCombinationEditor({
   const [ownRunOpen, setOwnRunOpen] = useState(false);
   /**
    * **Review & run**: whether a step's Save & Run holds its configuration and opens the run dialog,
-   * where the steps to (re)run are picked, instead of running it there and then. Off by default, and it
-   * stays where it was put - it is a way of working, not a property of one step.
+   * where the steps to (re)run are picked, instead of running it there and then.
+   *
+   * One value, held by the **setting** (`explorer/review`, also in the Settings dialog): the header's box
+   * and a step's own box are the same choice, so they never disagree. The first step of a combination is
+   * never reviewed either way (see `startsCombination`) — there is nothing to review until it has run.
    */
-  const [reviewRun, setReviewRun] = useState(false);
+  const reviewSetting = useSyncExternalStore(subscribeReviewRun, getReviewRun, getReviewRun);
   /**
    * The step **Review & run** was pressed on, as the dialog should read it. The store's own save and this
    * pane's props are not ordered — the dialog can render before that update lands — so the configuration
@@ -279,6 +295,13 @@ export default function NdmspcCombinationEditor({
    * was just configured is what makes the button look like it did nothing.
    */
   const [reviewed, setReviewed] = useState<Record<number, StackDraft>>({});
+  /**
+   * Whether a step's box is ticked: the pane's own answer where the user gave one, else the **global**
+   * setting. A step that starts a combination is never reviewed — nothing exists to review there, and
+   * running it is what creates the combination.
+   */
+  const reviewOf = (element: StackElement): boolean =>
+    startsCombination(element) ? false : reviewSetting;
   // Either opener shows it: the caller's (the room bar, so a combination can be run from there) or the
   // pane's own (Review & run).
   const showRun = (runOpen ?? false) || ownRunOpen;
@@ -293,9 +316,11 @@ export default function NdmspcCombinationEditor({
       <div className="flex items-center gap-1.5 border-b border-border px-3 py-2 text-[11px] tracking-wide text-muted-foreground uppercase">
         <SlidersHorizontal className="h-3.5 w-3.5" />
         {title}
-        {/* The pane's own controls, together at the right: Auto (only the step being worked on stays open)
-            beside the one button that collapses or opens the lot, which takes Auto off since that is the
-            same decision made by hand. Shown for a single step too, so the header does not come and go. */}
+        {/* The pane's own controls, together at the right: **One step** (only the step being worked on stays
+            open, and it follows the work down) beside the one button that collapses or opens the lot, which
+            takes it off since that is the same decision made by hand — and **Review**, which is what a
+            step's Save & Run does (see `reviewOf`). Shown for a single step too, so the header does not
+            come and go. */}
         {elements.length > 0 ? (
           <span className="ml-auto flex items-center gap-1.5">
             {elements.length > 0 ? (
@@ -314,7 +339,23 @@ export default function NdmspcCombinationEditor({
                     checked={auto}
                     onChange={(event) => changeAuto(event.target.checked)}
                   />
-                  Auto
+                  One step
+                </label>
+                <label
+                  className="flex items-center gap-1.5 text-[10px] tracking-wide text-muted-foreground uppercase"
+                  title={
+                    reviewSetting
+                      ? "Save & Run reviews first: it holds the step and opens the combinations dialog"
+                      : "Save & Run runs the step at once, without the combinations dialog"
+                  }
+                >
+                  <input
+                    type="checkbox"
+                    className="h-3.5 w-3.5 accent-primary"
+                    checked={reviewSetting}
+                    onChange={(event) => setReviewRun(event.target.checked)}
+                  />
+                  Review
                 </label>
                 <Button
                   type="button"
@@ -353,12 +394,14 @@ export default function NdmspcCombinationEditor({
               <NdmspcElement
                 // A step that exists is identified by the node it is; its form must not be thrown away when
                 // the room refreshes that node's values, or typing would be lost. A *fresh* level (nothing
-                // created there yet) is identified by what it was seeded with instead: re-seeding it — a tour
-                // moving to another step, or the same step opened again — starts a clean form rather than
-                // keeping what was typed into the previous one. That is what makes the tour's own file (its
-                // first `open`, say) survive a second run of the tour.
+                // created there yet) is identified by what it was **seeded** with instead: re-seeding it — a
+                // tour moving to another step, or the same step opened again — starts a clean form rather
+                // than keeping what was typed into the previous one. Only a seed that differs from the
+                // schema's own defaults counts: the defaults the room republishes are not a new step, and
+                // remounting for them lost what was typed (a tool whose answer fills the rest of the form —
+                // a choice publishing a list — would drop the choice that asked for it).
                 key={`${element.depth}:${element.action}:${element.nodeId}${
-                  element.nodeId === "" ? `:${JSON.stringify(element.values)}` : ""
+                  element.nodeId === "" ? `:${JSON.stringify(seedOf(element))}` : ""
                 }`}
                 session={session}
                 element={element}
@@ -377,7 +420,7 @@ export default function NdmspcCombinationEditor({
                         saveStep(element.depth, element.action, values),
                     })}
                 onRan={(nodeId) => setRan((previous) => new Set(previous).add(nodeId))}
-                review={reviewRun}
+                review={reviewOf(element)}
                 onReview={(values) => {
                   // The dialog reads this step as it is configured **now**, not as the room last ran it.
                   setReviewed({ [element.depth]: { action: element.action, values } });
@@ -481,8 +524,27 @@ function NdmspcElement({
    * of that action in the room: a second combination starts empty rather than on the file the last one used.
    */
   const [typed, setTyped] = useState<Record<string, unknown>>({});
-  const seed = firstStep ? defaultArguments(element.schema) : {};
+  /**
+   * Whether the form has **asked the room for data** since it opened — a node picked in the dialog, a
+   * saved path chosen from the combo, a folder expanded. A click like that re-answers the fields whose
+   * default is the room's data (`liveDefault`), so the answer the form held before it is not a choice to
+   * keep beside the new one: changing a predicate takes the new node's parameters, it does not add them
+   * to the old selection.
+   */
+  const [reloaded, setReloaded] = useState(false);
+  const defaults = defaultArguments(element.schema);
+  const live = liveDefaultsOf(element.schema);
+  const seed = firstStep ? defaults : {};
   const values = { ...seed, ...element.values, ...typed };
+  // Every data-derived field the user has not answered **since** the ask starts over on the tool's own
+  // default — which `withLiveDefaults` has already replaced with the room's newest answer. Without this
+  // the stale copy an earlier edit wrote into `typed` (a field's change carries the whole form) outlived
+  // the answer it came from.
+  if (reloaded) {
+    for (const [key, value] of Object.entries(live)) {
+      if (!(key in typed)) values[key] = value;
+    }
+  }
   const setValues = (next: Record<string, unknown>) =>
     setTyped((current) => ({ ...current, ...next }));
 
@@ -740,7 +802,17 @@ function NdmspcElement({
                 // A read-only link shows the room's values and lets nothing be typed into them: the room
                 // would refuse the run anyway, and a form that accepts typing it cannot send is a lie.
                 disabled={busy || readOnly}
-                onAction={(action) => {
+                onAction={(action, reloads) => {
+                  // A click that **asks the room for data** — a node picked, a saved path chosen — makes
+                  // every answer the form derived from the previous one stale, so those fields start over
+                  // on the answer that is coming (see `reloaded`). Expanding a folder in a picker asks
+                  // nothing, so it leaves the form alone.
+                  if (reloads === true) {
+                    setReloaded(true);
+                    setTyped((current) =>
+                      withoutKeys(current, Object.keys(liveDefaultsOf(element.schema))),
+                    );
+                  }
                   // Say why when the room refuses a click - a folder that will not expand, an object that
                   // will not draw - on the step's own error line. Without it a refused click looks like a
                   // dead control, and the reason is only in the message log.
@@ -798,8 +870,9 @@ function NdmspcElement({
                 </Button>
                 {/* Beside the button because that is exactly what it changes: on, Save & Run becomes
                     Review & Run — it holds this step's configuration and opens the run dialog, where the
-                    steps to (re)run are picked, rather than running it there and then. Off by default:
-                    most runs want the step run and nothing else. */}
+                    steps to (re)run are picked, rather than running it there and then. On by default, and
+                    off on the first step: that one starts the combination, so there is nothing to review
+                    until it has run. */}
                 <label
                   className="flex items-center gap-1.5 text-[10px] tracking-wide text-muted-foreground uppercase"
                   title="Review before running: open the run dialog so the steps to (re)run can be picked"
@@ -828,6 +901,40 @@ function sameOpen(a: ReadonlySet<number>, b: ReadonlySet<number>): boolean {
   if (a.size !== b.size) return false;
   for (const depth of a) if (!b.has(depth)) return false;
   return true;
+}
+
+/**
+ * Whether this step **starts a combination**: the first level — its root *is* the session, and running it is
+ * what makes the combination, so there is nothing yet to review. Review & run starts **off** there; every
+ * step inside a combination starts on.
+ */
+function startsCombination(element: StackElement): boolean {
+  return element.depth === 0;
+}
+
+/**
+ * The same record without `keys`, for dropping the answers a new one makes stale.
+ */
+function withoutKeys(record: Record<string, unknown>, keys: string[]): Record<string, unknown> {
+  const next = { ...record };
+  for (const key of keys) delete next[key];
+  return next;
+}
+
+/**
+ * What a fresh level was **seeded** with: the values that are not simply the schema's own defaults.
+ *
+ * A form's identity must not change when the room republishes the defaults it starts from — that is the
+ * same step, still being filled in — but it must when a caller seeds it with something of its own (a
+ * tour's `preferParams`), so that opens a clean form.
+ */
+function seedOf(element: StackElement): Record<string, unknown> {
+  const defaults = defaultArguments(element.schema);
+  const seed: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(element.values)) {
+    if (JSON.stringify(value) !== JSON.stringify(defaults[key])) seed[key] = value;
+  }
+  return seed;
 }
 
 /** One line saying why the pane has nothing to offer. */

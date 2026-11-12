@@ -3,18 +3,22 @@
  *
  * The app's settings, in one place, grouped the way they are thought about:
  *
- * - **General** — how the app behaves as you work (auto-save of a room's state);
+ * - **General** — how the app behaves as you work (auto-save of a room's state, review before running);
  * - **Sign-in** — whether your sign-in is repeated on the next visit;
  * - **Data** — what this app remembers in this browser, and the two ways to undo it (forget the tour,
  *   clear everything).
  *
  * The theme and the analytics answer are chosen where they are used (the account menu's Theme
  * submenu, the bar's pulse), so they are not repeated here; this dialog holds what has no other home.
+ *
+ * The pane is a fixed size on purpose: the sections differ in length, and a dialog that grew and shrank
+ * as one was picked moved its own controls under the pointer. The rail stays put, the content scrolls.
  */
-import { RotateCcw, Trash2 } from "lucide-react";
+import { Database, LogIn, RotateCcw, SlidersHorizontal, Trash2 } from "lucide-react";
 import { useState, useSyncExternalStore } from "react";
 
 import { getAutoSave, setAutoSave, subscribeAutoSave } from "../../explorer/autosave";
+import { getReviewRun, setReviewRun, subscribeReviewRun } from "../../explorer/review";
 import { clearAppStorage, listAppStorageKeys } from "../../settings/local";
 import { forgetTour } from "../../tour";
 import { cn } from "../../utils";
@@ -38,6 +42,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "../ui/dialog";
+import { Switch } from "../ui/switch";
 
 export interface NdmspcSettingsDialogProps {
   open: boolean;
@@ -46,9 +51,9 @@ export interface NdmspcSettingsDialogProps {
 
 /** The sections the dialog offers, in order. */
 const TABS = [
-  { id: "general", label: "General" },
-  { id: "signin", label: "Sign-in" },
-  { id: "data", label: "Data" },
+  { id: "general", label: "General", icon: SlidersHorizontal },
+  { id: "signin", label: "Sign-in", icon: LogIn },
+  { id: "data", label: "Data", icon: Database },
 ] as const;
 
 type TabId = (typeof TABS)[number]["id"];
@@ -68,6 +73,7 @@ export default function NdmspcSettingsDialog({ open, onOpenChange }: NdmspcSetti
   // Both settings live in their own module stores (the room's auto-save, the sign-in to repeat), so
   // the dialog reads and writes the same values the room and the login card do.
   const autoSave = useSyncExternalStore(subscribeAutoSave, getAutoSave, getAutoSave);
+  const reviewRun = useSyncExternalStore(subscribeReviewRun, getReviewRun, getReviewRun);
   const [remember, setRemember] = useState(() => rememberEnabled());
   const [rememberedId, setRememberedId] = useState(() => rememberedSignIn());
 
@@ -103,8 +109,12 @@ export default function NdmspcSettingsDialog({ open, onOpenChange }: NdmspcSetti
           onOpenChange(next);
         }}
       >
-        <DialogContent data-tour="settings">
-          <DialogHeader>
+        <DialogContent
+          data-tour="settings"
+          // Fixed footprint: the rail and the rows below never resize the dialog when a section changes.
+          className="flex h-[min(34rem,calc(100dvh-2rem))] w-full flex-col gap-0 overflow-hidden p-0 sm:max-w-2xl"
+        >
+          <DialogHeader className="shrink-0 border-b px-5 py-4">
             <DialogTitle>Settings</DialogTitle>
             <DialogDescription>
               How this app behaves, and what it remembers in this browser. Nothing here changes the
@@ -112,121 +122,135 @@ export default function NdmspcSettingsDialog({ open, onOpenChange }: NdmspcSetti
             </DialogDescription>
           </DialogHeader>
 
-          {/* One strip of sections, the same shape as the app's own view switcher, so what a setting
-              belongs to is said before it is read. */}
-          <div
-            role="tablist"
-            aria-label="Settings sections"
-            className="flex items-center gap-0.5 self-start rounded-full border border-border/60 bg-muted/30 p-0.5"
-          >
-            {TABS.map(({ id, label }) => {
-              const active = tab === id;
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  onClick={() => setTab(id)}
-                  className={cn(
-                    "rounded-full px-3 py-1 text-xs font-medium transition-colors",
-                    active
-                      ? "bg-primary text-primary-foreground shadow-sm"
-                      : "text-muted-foreground hover:text-foreground",
-                  )}
-                >
-                  {label}
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="flex min-h-40 flex-col gap-3">
-            {tab === "general" ? (
-              <Setting
-                title="Auto-save a room's state"
-                note="Keep the branch picked, the steps saved forward, the shown view and the pad arrangements of each room in this browser as you work, so a reload does not lose them. Off, the room's Save button is how they are written and leaving asks before dropping them."
-              >
-                <Toggle
-                  label="Auto-save a room's state"
-                  checked={autoSave}
-                  onChange={(next) => setAutoSave(next)}
-                />
-              </Setting>
-            ) : null}
-
-            {tab === "signin" ? (
-              <Setting
-                title="Sign in automatically"
-                note={
-                  rememberedId === "" || !remember
-                    ? "Keep the sign-in method you use, and this app signs in with it as it loads — so a reload, or arriving through a link, costs no click."
-                    : `This app signs in with “${rememberedId}” as it loads. Signing out forgets the choice.`
-                }
-              >
-                <Toggle
-                  label="Sign in automatically"
-                  checked={remember}
-                  onChange={(next) => {
-                    setRemember(next);
-                    setRememberEnabled(next);
-                    setRememberedId(rememberedSignIn());
-                  }}
-                />
-              </Setting>
-            ) : null}
-
-            {tab === "data" ? (
-              <>
-                <section className="flex items-start justify-between gap-3">
-                  <div className="flex flex-col gap-0.5">
-                    <span className="text-xs font-medium text-foreground">Guided tours</span>
-                    <span className="text-[11px] text-muted-foreground">
-                      Forget that the tours have been shown, and which ones you have finished: the
-                      workflow tour starts on its own again, and the tick beside every tour you have
-                      walked goes.
-                    </span>
-                  </div>
-                  <Button
+          <div className="flex min-h-0 flex-1">
+            {/* One rail of sections: settings are read down the side, the way a settings window is,
+                rather than across a strip that moves when a section is picked. */}
+            <div
+              role="tablist"
+              aria-label="Settings sections"
+              aria-orientation="vertical"
+              className="flex w-36 shrink-0 flex-col gap-0.5 border-r bg-muted/20 p-2"
+            >
+              {TABS.map(({ id, label, icon: Icon }) => {
+                const active = tab === id;
+                return (
+                  <button
+                    key={id}
                     type="button"
-                    variant="outline"
-                    size="sm"
-                    className="shrink-0"
-                    onClick={resetTour}
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => setTab(id)}
+                    className={cn(
+                      "flex items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs font-medium transition-colors",
+                      active
+                        ? "bg-background text-foreground shadow-sm"
+                        : "text-muted-foreground hover:bg-background/60 hover:text-foreground",
+                    )}
                   >
-                    <RotateCcw className="h-3.5 w-3.5" />
-                    Forget tours
-                  </Button>
-                </section>
+                    <Icon className="h-3.5 w-3.5 shrink-0" />
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
 
-                <section className="flex items-start justify-between gap-3">
-                  <div className="flex flex-col gap-0.5">
-                    <span className="text-xs font-medium text-foreground">Stored settings</span>
-                    <span className="text-[11px] text-muted-foreground">
-                      {stored === 0
+            <div
+              role="tabpanel"
+              className="min-h-0 flex-1 overflow-y-auto px-5 py-3"
+              aria-label={TABS.find((one) => one.id === tab)?.label}
+            >
+              {tab === "general" ? (
+                <div className="divide-y">
+                  <SettingRow
+                    title="Auto-save a room's state"
+                    note="Keep the branch picked, the steps saved forward, the shown view and the pad arrangements of each room in this browser as you work, so a reload does not lose them. Off, the room's Save button is how they are written and leaving asks before dropping them."
+                  >
+                    <Switch
+                      aria-label="Auto-save a room's state"
+                      checked={autoSave}
+                      onCheckedChange={(next) => setAutoSave(next)}
+                    />
+                  </SettingRow>
+
+                  <SettingRow
+                    title="Review before running"
+                    note="A step's Save & Run holds its configuration and opens the combinations dialog first, where the steps to (re)run are picked — which is also where what the room already holds is read. Off, the step runs at once. The step that starts a combination always runs at once: there is nothing to review until it has. The Explorer's own Review box is the same setting."
+                  >
+                    <Switch
+                      aria-label="Review before running"
+                      checked={reviewRun}
+                      onCheckedChange={(next) => setReviewRun(next)}
+                    />
+                  </SettingRow>
+                </div>
+              ) : null}
+
+              {tab === "signin" ? (
+                <div className="divide-y">
+                  <SettingRow
+                    title="Sign in automatically"
+                    note={
+                      rememberedId === "" || !remember
+                        ? "Keep the sign-in method you use, and this app signs in with it as it loads — so a reload, or arriving through a link, costs no click."
+                        : `This app signs in with “${rememberedId}” as it loads. Signing out forgets the choice.`
+                    }
+                  >
+                    <Switch
+                      aria-label="Sign in automatically"
+                      checked={remember}
+                      onCheckedChange={(next) => {
+                        setRemember(next);
+                        setRememberEnabled(next);
+                        setRememberedId(rememberedSignIn());
+                      }}
+                    />
+                  </SettingRow>
+                </div>
+              ) : null}
+
+              {tab === "data" ? (
+                <div className="divide-y">
+                  <ActionRow
+                    title="Guided tours"
+                    note="Forget that the tours have been shown, and which ones you have finished: the workflow tour starts on its own again, and the tick beside every tour you have walked goes."
+                  >
+                    <Button type="button" variant="outline" size="sm" onClick={resetTour}>
+                      <RotateCcw className="h-3.5 w-3.5" />
+                      Forget tours
+                    </Button>
+                  </ActionRow>
+
+                  <ActionRow
+                    title="Stored settings"
+                    note={
+                      stored === 0
                         ? "Nothing is stored in this browser."
-                        : `${stored} item(s) here: the theme, the tour, the analytics answer, room pads. Signing in is not one of them.`}
-                    </span>
-                  </div>
-                  <Button
-                    type="button"
-                    variant="destructive"
-                    size="sm"
-                    className="shrink-0"
-                    disabled={stored === 0}
-                    onClick={() => setConfirming(true)}
+                        : `${stored} item(s) here: the theme, the tour, the analytics answer, room pads. Signing in is not one of them.`
+                    }
                   >
-                    <Trash2 className="h-3.5 w-3.5" />
-                    Clear all
-                  </Button>
-                </section>
-              </>
-            ) : null}
+                    <Button
+                      type="button"
+                      variant="destructive"
+                      size="sm"
+                      disabled={stored === 0}
+                      onClick={() => setConfirming(true)}
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      Clear all
+                    </Button>
+                  </ActionRow>
+                </div>
+              ) : null}
+
+              {done === "" ? null : (
+                <p role="status" className="mt-3 text-xs text-primary">
+                  {done}
+                </p>
+              )}
+            </div>
           </div>
 
-          {done === "" ? null : <p className="text-[11px] text-primary">{done}</p>}
-
-          <DialogFooter>
+          <DialogFooter className="mx-0 mb-0 shrink-0 rounded-b-none bg-muted/30 px-5 py-3">
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
               Close
             </Button>
@@ -264,8 +288,8 @@ export default function NdmspcSettingsDialog({ open, onOpenChange }: NdmspcSetti
   );
 }
 
-/** One setting: what it is, why it is there, and the control that changes it. */
-function Setting({
+/** One setting: what it is, why it is there, and the switch that changes it. */
+function SettingRow({
   title,
   note,
   children,
@@ -275,36 +299,33 @@ function Setting({
   children: React.ReactNode;
 }) {
   return (
-    <section className="flex items-start justify-between gap-3">
-      <div className="flex flex-col gap-0.5">
-        <span className="text-xs font-medium text-foreground">{title}</span>
-        <span className="text-[11px] leading-5 text-muted-foreground">{note}</span>
+    <section className="flex items-start justify-between gap-6 py-3.5">
+      <div className="flex min-w-0 flex-col gap-1">
+        <span className="text-sm font-medium text-foreground">{title}</span>
+        <span className="text-xs leading-5 text-muted-foreground">{note}</span>
       </div>
-      <div className="shrink-0 pt-0.5">{children}</div>
+      <div className="shrink-0 pt-1">{children}</div>
     </section>
   );
 }
 
-/** A labelled checkbox, the shape the rest of the app uses for one. */
-function Toggle({
-  label,
-  checked,
-  onChange,
+/** One action: the same row, with a button where the switch would be. */
+function ActionRow({
+  title,
+  note,
+  children,
 }: {
-  label: string;
-  checked: boolean;
-  onChange: (next: boolean) => void;
+  title: string;
+  note: string;
+  children: React.ReactNode;
 }) {
   return (
-    <label className="flex cursor-pointer items-center gap-1.5 text-[11px] text-muted-foreground">
-      <input
-        type="checkbox"
-        className="h-3.5 w-3.5 accent-primary"
-        checked={checked}
-        onChange={(event) => onChange(event.target.checked)}
-        aria-label={label}
-      />
-      {checked ? "On" : "Off"}
-    </label>
+    <section className="flex items-start justify-between gap-6 py-3.5">
+      <div className="flex min-w-0 flex-col gap-1">
+        <span className="text-sm font-medium text-foreground">{title}</span>
+        <span className="text-xs leading-5 text-muted-foreground">{note}</span>
+      </div>
+      <div className="shrink-0 pt-0.5">{children}</div>
+    </section>
   );
 }

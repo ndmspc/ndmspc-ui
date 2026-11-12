@@ -10,6 +10,7 @@ import {
   nodeShape,
   nodesOf,
   readTree,
+  togglePick,
   visibleRows,
 } from "./model";
 
@@ -184,6 +185,27 @@ describe("nodeShape", () => {
   });
 });
 
+describe("a republished tree", () => {
+  it("keeps a folder expandable after its children are dropped, so they can be loaded again", () => {
+    // What a schema looks like after the connection is reopened: the folder is listed, its children are
+    // not. Nothing seeds it open, but an expansion remembered from the previous tree still names it —
+    // which is why the component treats "open but childless" as a folder to load, not one to close.
+    const reopened = readTree({
+      nodes: [
+        {
+          id: "ntuple",
+          label: "ntuple;1",
+          expandable: true,
+          loadAction: { type: "http", method: "POST", path: "ndmspc/mlctl/expand" },
+        },
+      ],
+    })!;
+    expect(defaultOpenIds(reopened).size).toBe(0);
+    expect(isExpandable(reopened.nodes[0]!)).toBe(true);
+    expect(reopened.nodes[0]?.loadAction?.path).toBe("ndmspc/mlctl/expand");
+  });
+});
+
 describe("isExpandable", () => {
   it("is true when a node says so, or already has children", () => {
     const tree = readTree(TREE)!;
@@ -202,5 +224,21 @@ describe("allOpen", () => {
 
   it("is false for a tree with nothing to open, so no control is shown", () => {
     expect(allOpen({ nodes: [{ id: "a", label: "a" }] }, new Set())).toBe(false);
+  });
+});
+
+describe("togglePick", () => {
+  it("adds an id that was not picked, keeping the order", () => {
+    expect(togglePick([], "a")).toEqual(["a"]);
+    expect(togglePick(["a"], "b")).toEqual(["a", "b"]);
+  });
+
+  it("removes an id that was picked, leaving the others in order", () => {
+    expect(togglePick(["a", "b", "c"], "b")).toEqual(["a", "c"]);
+  });
+
+  it("never stores an id twice", () => {
+    expect(togglePick(["a"], "a")).toEqual([]);
+    expect(togglePick(togglePick(["a"], "b"), "b")).toEqual(["a"]);
   });
 });
