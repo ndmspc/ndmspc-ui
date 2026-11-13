@@ -944,8 +944,12 @@ function PathField({
   const write = (path: string): void => onChange(path);
 
   const presets = picking.presets;
-  // The empty entry is how a new path starts: pick it, type or pick a node, then save it with **+**.
-  const labels = Object.fromEntries(presets.map((one) => [one, one === "" ? "new" : one]));
+  // The empty entry is how a new path starts: pick it, type or pick a node, then save it with **+**. A field can
+  // name it (`newLabel`) — "new" on its own reads as a value rather than as "nothing chosen yet", and a field
+  // whose paths are what the step is *about* wants to say so.
+  const newLabel =
+    typeof property["newLabel"] === "string" ? (property["newLabel"] as string) : "new";
+  const labels = Object.fromEntries(presets.map((one) => [one, one === "" ? newLabel : one]));
 
   return (
     <div className="space-y-1">
@@ -964,7 +968,7 @@ function PathField({
             className="h-7 w-full min-w-0 rounded-sm border-none bg-muted/30 px-2 text-[10px] shadow-none"
             aria-label="Saved paths"
           >
-            <SelectValue placeholder="new" />
+            <SelectValue placeholder={newLabel} />
           </SelectTrigger>
           <SelectContent>
             {presets.map((one) => (
