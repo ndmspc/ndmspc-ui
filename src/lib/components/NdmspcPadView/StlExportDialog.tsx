@@ -136,7 +136,11 @@ export default function StlExportDialog({
   const is2d = /^TH2/.test(type);
   const is1d = !is3d && !is2d;
 
-  const [sizeMm, setSizeMm] = useState(100);
+  // The footprint of the print. Two numbers, not one: a histogram that is long and thin (142 bins on
+  // one axis, 10 on the other) fitted by its longest side comes out as a sliver, which is why the width
+  // and the depth are asked for separately and stretched to fill.
+  const [sizeXmm, setSizeXmm] = useState(100);
+  const [sizeYmm, setSizeYmm] = useState(100);
   const [resolution, setResolution] = useState<ResolutionKey>("normal");
   const [barFraction, setBarFraction] = useState(0.6);
   const [depthFraction, setDepthFraction] = useState(0.4);
@@ -148,6 +152,14 @@ export default function StlExportDialog({
   const [plate, setPlate] = useState(false);
   const [fused, setFused] = useState(false);
   const [plateWidthMm, setPlateWidthMm] = useState(100);
+  /**
+   * Whether the plate's width was chosen here.
+   *
+   * Off by default, and that is what makes the two model-size fields mean the whole print: the plate
+   * follows the model's width unless somebody asks for another, so a 60 mm model does not come out
+   * 100 mm wide because of a number nobody typed.
+   */
+  const [plateWidthOwn, setPlateWidthOwn] = useState(false);
   const [plateThicknessMm, setPlateThicknessMm] = useState(1.5);
   const [mirror, setMirror] = useState(false);
   const [content, setContent] = useState<Record<ContentKey, boolean>>({
@@ -166,7 +178,11 @@ export default function StlExportDialog({
     // Let the button paint before the (synchronous, seconds-long) export blocks the thread.
     await new Promise((resolve) => setTimeout(resolve, 0));
 
-    const options: HistogramExportOptions = { maxSizeMm: sizeMm };
+    // The footprint drives the model; `maxSizeMm` still caps the height, which follows the bars.
+    const options: HistogramExportOptions = {
+      maxSizeMm: Math.max(sizeXmm, sizeYmm),
+      sizeMm: { x: sizeXmm, y: sizeYmm },
+    };
     const voxelMm = RESOLUTIONS.find((one) => one.key === resolution)?.voxelMm;
     if (voxelMm !== undefined) options.voxelMm = voxelMm;
     if (is3d) {
@@ -180,7 +196,9 @@ export default function StlExportDialog({
     if (plate) {
       options.label = {
         ...content,
-        maxWidthMm: plateWidthMm,
+        // Only when the user set a width of its own. Left out, the plate takes the model's width, so the
+        // printed footprint is the one the two size fields describe.
+        ...(plateWidthOwn ? { maxWidthMm: plateWidthMm } : {}),
         plateThicknessMm,
         mirror,
       };
@@ -267,13 +285,23 @@ export default function StlExportDialog({
           )}
 
           <NumberField
-            label="Model size"
-            hint="Longest side of the histogram in mm. A label plate is added below it, so the file ends up larger."
-            value={sizeMm}
+            label="Model width"
+            hint="How wide the histogram is printed, in mm (its X axis). The model is stretched to fill it."
+            value={sizeXmm}
             min={10}
             max={300}
             step={5}
-            onChange={setSizeMm}
+            onChange={setSizeXmm}
+          />
+
+          <NumberField
+            label="Model depth"
+            hint="How deep, in mm (its Y axis). Height follows the bars, and a label plate is added below the model."
+            value={sizeYmm}
+            min={10}
+            max={300}
+            step={5}
+            onChange={setSizeYmm}
           />
 
           <label className="flex items-center gap-2 text-xs">
@@ -372,12 +400,19 @@ export default function StlExportDialog({
               <CheckField label="Fuse plate with the model" checked={fused} onChange={setFused} />
               <NumberField
                 label="Plate width"
-                hint="Width of the text plate in mm."
-                value={plateWidthMm}
-                min={20}
+                hint={
+                  plateWidthOwn
+                    ? "Width of the text plate in mm."
+                    : "Follows the model's width. Type a number to give it its own."
+                }
+                value={plateWidthOwn ? plateWidthMm : sizeXmm}
+                min={10}
                 max={300}
                 step={5}
-                onChange={setPlateWidthMm}
+                onChange={(next) => {
+                  setPlateWidthOwn(true);
+                  setPlateWidthMm(next);
+                }}
               />
               <NumberField
                 label="Plate thickness"

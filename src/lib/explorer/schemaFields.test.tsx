@@ -68,6 +68,34 @@ describe("SchemaFields", () => {
     expect(html).toContain("Pick a node from the tree");
   });
 
+  it("names the empty entry of a path combo when the field asks for it", () => {
+    // `ml/subscribe`'s predicate: the first entry is the path you type, and its own name is the instruction —
+    // "new" reads as a value, "New predicate" as something still to choose.
+    const html = renderToStaticMarkup(
+      <SchemaFields
+        schema={{
+          type: "object",
+          order: ["predicate"],
+          properties: {
+            predicate: {
+              type: "string",
+              format: "path",
+              title: "Predicate",
+              newLabel: "New predicate",
+              presets: ["", "alice/*/ALICE::*::EOS_xrootd_Nodes/*"],
+              nodes: [],
+            },
+          },
+        }}
+        values={{ predicate: "" }}
+        onChange={() => {}}
+      />,
+    );
+
+    expect(html).toContain("New predicate");
+    expect(html).not.toContain(">new<");
+  });
+
   it("draws a multiselect's choices ticked when the value carries them", () => {
     // The step's starting value is the schema's default (the values a tool published, the first choice of
     // a list), so a multiselect that ignored it would open with nothing chosen and answer "pick something".
