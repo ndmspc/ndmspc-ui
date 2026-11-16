@@ -308,6 +308,18 @@ function SchemaField({
   const isSecret = format === "password";
   const isRange = format === "range";
   const isPath = format === "path";
+  // A few mutually exclusive choices, drawn as a row of small buttons (the levels editor's Multi / Names /
+  // IDs, the range field's Last / Between). Same options as a select, just always visible — which is what
+  // suits two or three answers that a user flips between.
+  const isSegmented = format === "segmented" && options.length > 0;
+  // What a segmented button **reads as**, when the schema's own words are too terse for the button (`use` ->
+  // "Use"). Separate from `axisLabels`, which names an axis list's entries.
+  const segmentedLabels = (() => {
+    const labels = property["labels"];
+    if (!Array.isArray(labels)) return [];
+    const words = labels.filter((one): one is string => typeof one === "string");
+    return words.length === options.length ? words : options;
+  })();
   const table = isTable(property);
   // A list may spell its options out (`axisLabels`) while what a chosen one is **worth** stays the enum's
   // own word — the Axes picker reads "[2] Age: 65 bins" in the list and holds "Age" — and `axisNames` is
@@ -409,6 +421,15 @@ function SchemaField({
         </span>
       ) : isRange ? (
         <RangeField property={property} value={value} disabled={disabled} onChange={change} />
+      ) : isSegmented ? (
+        <Segmented
+          label={typeof property["title"] === "string" ? (property["title"] as string) : name}
+          options={segmentedLabels}
+          values={options}
+          value={typeof value === "string" ? value : String(property["default"] ?? "")}
+          disabled={disabled}
+          onChange={change}
+        />
       ) : isPath ? (
         <PathField
           name={name}
@@ -650,6 +671,56 @@ const RANGE_MODES = [
   { value: "last", label: "Last" },
   { value: "window", label: "Between" },
 ] as const;
+
+/**
+ * A row of small buttons, one pressed: the switch the levels editor wears for Multi / Names / IDs and the
+ * range field for Last / Between. Extracted so a schema can ask for it with `format:"segmented"` instead of
+ * every caller re-spelling the markup and its classes.
+ */
+function Segmented({
+  label,
+  options,
+  values,
+  value,
+  disabled,
+  onChange,
+}: {
+  /** Accessible name for the group. */
+  label: string;
+  /** What each button reads as. */
+  options: string[];
+  /** What each button is worth, parallel to `options`. */
+  values: string[];
+  /** The chosen value. */
+  value: string;
+  disabled: boolean;
+  onChange: (next: string) => void;
+}) {
+  return (
+    <div className="flex items-center gap-0.5" role="group" aria-label={label}>
+      {options.map((option, at) => {
+        const worth = values[at] ?? option;
+        return (
+          <button
+            key={worth}
+            type="button"
+            disabled={disabled}
+            aria-pressed={value === worth}
+            onClick={() => onChange(worth)}
+            className={cn(
+              "rounded-sm px-1.5 py-0.5 text-[9px] font-medium tracking-wide uppercase transition-colors disabled:opacity-50",
+              value === worth
+                ? "bg-primary/15 text-primary"
+                : "text-muted-foreground hover:bg-muted/50",
+            )}
+          >
+            {option}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
 
 /** A range's value: a mode, and the numbers that mode uses (`seconds`, or `from`/`to`). */
 interface RangeValue {
