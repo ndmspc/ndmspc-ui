@@ -149,6 +149,9 @@ export function stackOf({
   // The action of the level above, so a level below a saved draft (which has no node) still knows what
   // may follow it.
   let parentAction: string | undefined;
+  // The group this branch belongs to: its root's, which is the group the pane is showing. Every level
+  // below is that group's - a step from another group is not a step of this combination.
+  const branchGroup = roots.length > 0 ? groupOfAction(roots[0].action) : "";
 
   for (let depth = 0; depth < MAX_DEPTH; depth++) {
     // With no session at all, there is nothing to build on: the room holds no root, and a root *is* a
@@ -187,12 +190,25 @@ export function stackOf({
     // level is the one the offered action may be added at; it just opens clean, with the seed on it.
     const seeded = preferHere && preferParams !== undefined;
 
+    // A saved step is only a step of **this** branch when it acts in the branch's group. Drafts are
+    // held per session, and a session can outlive the group it was made in (a tool switch keeps it), so
+    // a draft saved under another group — `ndmspc/ml/export` left over from the ML pane — otherwise
+    // rendered inside an ngnt branch as a step its tools cannot describe. The branch's group is the
+    // root's, which is what the pane is showing.
+    const draftHere =
+      draft !== undefined &&
+      draft.action !== undefined &&
+      branchGroup !== "" &&
+      groupOfAction(draft.action) === branchGroup
+        ? draft
+        : undefined;
+
     const action = seeded
       ? allowed === undefined
         ? undefined
         : actionOfTool(allowed)
       : (picked?.action ??
-        draft?.action ??
+        draftHere?.action ??
         (allowed === undefined ? undefined : actionOfTool(allowed)));
     if (action === undefined) break; // nothing exists here, and nothing may be added
 
@@ -205,7 +221,7 @@ export function stackOf({
     else if (picked !== undefined) values = paramsOf(picked);
     // A held step keeps the configuration it was saved with — read against **this** level's schema, since
     // that is what it will be run against (see `carriedValues`).
-    else if (draft !== undefined) values = carriedValues(schema, draft.values);
+    else if (draftHere !== undefined) values = carriedValues(schema, draftHere.values);
     // A fresh level always opens on the action's own defaults (the sample file an `open` takes, the bin
     // name a `reshape` starts on) — for every session, not only the first.
     else values = defaultArguments(schema);
@@ -219,7 +235,7 @@ export function stackOf({
       ...(seeded || picked?.state === undefined ? {} : { state: picked.state }),
       options: siblings.map(optionOf),
       nodeId: seeded ? "" : (picked?.id ?? ""),
-      ...(draft === undefined || seeded ? {} : { draft: true }),
+      ...(draftHere === undefined || seeded ? {} : { draft: true }),
     });
 
     parentAction = action;

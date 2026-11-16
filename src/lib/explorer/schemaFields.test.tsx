@@ -147,6 +147,106 @@ describe("SchemaFields", () => {
   });
 });
 
+describe("a boolean argument", () => {
+  /**
+   * The reshape step's **Rebuild** flag is declared `{type:"boolean"}` by the tool macro, so it has to be
+   * drawn as a checkbox that can be ticked — a "boolean → JSON box" or "boolean → text input" slip would
+   * leave no way to ask for a fresh reshape. The label is the description (the convention the tool's
+   * existing booleans follow), so a description is also what a person reads it as.
+   */
+  it("draws a boolean field as a checkbox, labelled by its description", () => {
+    const html = renderToStaticMarkup(
+      <SchemaFields
+        schema={{
+          type: "object",
+          order: ["refresh"],
+          properties: {
+            refresh: {
+              type: "boolean",
+              title: "Rebuild",
+              default: false,
+              description: "Reshape again even when this combination is already stored.",
+            },
+          },
+        }}
+        values={{ refresh: false }}
+        onChange={() => {}}
+      />,
+    );
+
+    expect(html).toContain('type="checkbox"');
+    expect(html).toContain("Reshape again even when this combination is already stored.");
+    expect(html).not.toContain("<textarea");
+    // Unticked when off, so the default state reads as "use the stored one".
+    expect(html).not.toContain("checked");
+  });
+
+  it("shows the flag ticked when the schema's value is on", () => {
+    const html = renderToStaticMarkup(
+      <SchemaFields
+        schema={{
+          type: "object",
+          order: ["refresh"],
+          properties: { refresh: { type: "boolean", description: "Reshape again." } },
+        }}
+        values={{ refresh: true }}
+        onChange={() => {}}
+      />,
+    );
+
+    expect(html).toContain('type="checkbox"');
+    expect(html).toContain("checked");
+  });
+});
+
+describe("a segmented choice", () => {
+  /**
+   * The reshape step's cache mode is four answers a user flips between, so it is drawn as a row of buttons
+   * rather than a dropdown. The value is the option's **word** (`use`), not its label (`Use`) — that is what
+   * the tool receives, and the two must not be confused.
+   */
+  const SCHEMA = {
+    type: "object",
+    order: ["cache"],
+    properties: {
+      cache: {
+        type: "string",
+        format: "segmented",
+        title: "Reshape cache",
+        enum: ["use", "use-or-store", "rebuild", "ignore"],
+        labels: ["Use", "Use & store", "Rebuild", "Ignore"],
+        default: "use",
+      },
+    },
+  };
+
+  it("draws one button per option, with the chosen one pressed", () => {
+    const html = renderToStaticMarkup(
+      <SchemaFields schema={SCHEMA} values={{ cache: "rebuild" }} onChange={() => {}} />,
+    );
+
+    expect(html).toContain(">Use<");
+    expect(html).toContain(">Rebuild<");
+    expect(html).toContain(">Ignore<");
+    expect(html).toContain(">Use &amp; store<");
+    // Buttons, not a dropdown, and exactly one of them pressed.
+    expect(html).toContain('type="button"');
+    expect(html).not.toContain("<select");
+    expect(html.match(/aria-pressed="true"/g)?.length).toBe(1);
+    expect(html).toContain('aria-pressed="true"');
+  });
+
+  it("falls back to the schema's default when nothing is chosen", () => {
+    const html = renderToStaticMarkup(
+      <SchemaFields schema={SCHEMA} values={{}} onChange={() => {}} />,
+    );
+
+    expect(html).toContain('aria-pressed="true"');
+    // The `use` button is the one pressed, so it carries the styling the chosen one wears.
+    expect(html).toContain("text-primary");
+  });
+});
+
 describe("a schema's field groups", () => {
   const GROUPED = {
     type: "object",
@@ -188,6 +288,49 @@ describe("a schema's field groups", () => {
     expect(html).toContain('aria-expanded="true"');
     expect(html).toContain('data-tour="field:cert"');
     expect(html).toContain('data-tour="field:key"');
+  });
+
+  it("sits where its earliest field would, so `order` decides the section's place", () => {
+    // The reshape step's shape: what the reshape *is* comes first, and everything about where the result is
+    // kept folds into one open section below it.
+    const html = renderToStaticMarkup(
+      <SchemaFields
+        schema={{
+          type: "object",
+          order: ["binningName", "levels", "cache", "cacheFile", "nWorkers"],
+          properties: {
+            levels: { type: "array", title: "Levels" },
+            binningName: { type: "string", title: "Binning" },
+            cache: { type: "string", title: "Mode", format: "segmented", enum: ["use", "rebuild"] },
+            cacheFile: { type: "string", title: "Store in", enum: ["", "/a.root"] },
+            nWorkers: { type: "integer", title: "Workers" },
+          },
+          groups: [
+            { title: "Cache", fields: ["cache", "cacheFile", "nWorkers"], collapsed: false },
+          ],
+        }}
+        values={{}}
+        onChange={() => {}}
+      />,
+    );
+
+    // Binning, then the levels, then the section — not the schema's own key order.
+    const binning = html.indexOf("field:binningName");
+    const levels = html.indexOf("field:levels");
+    // The section's heading is the button's own text, not the low-case it uses in its `title` attribute.
+    const section = html.indexOf("</svg>Cache<");
+    expect(binning).toBeGreaterThan(-1);
+    expect(binning).toBeLessThan(levels);
+    expect(levels).toBeLessThan(section);
+
+    // Open, holding all three, in the order the group names them.
+    expect(html).toContain('aria-expanded="true"');
+    const mode = html.indexOf("field:cache");
+    const storeIn = html.indexOf("field:cacheFile");
+    const workers = html.indexOf("field:nWorkers");
+    expect(mode).toBeGreaterThan(section);
+    expect(mode).toBeLessThan(storeIn);
+    expect(storeIn).toBeLessThan(workers);
   });
 
   it("ignores a group naming nothing it declares, and never draws a field twice", () => {
