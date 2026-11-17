@@ -3,7 +3,13 @@ import { describe, expect, it } from "vitest";
 import type { NdmspcMcpTool } from "../mcp";
 import type { NdmspcRoomSession } from "../room/NdmspcRoomSession";
 import type { NdmspcCombinationNode } from "../room/types";
-import { actionOfTool, dispatchFieldAction, focusBranchOf, withLiveDefaults } from "./actions";
+import {
+  actionOfTool,
+  dispatchFieldAction,
+  focusBranchOf,
+  refreshStep,
+  withLiveDefaults,
+} from "./actions";
 
 describe("folding the live workspace into a tool's schema", () => {
   it("brings the options a form needs, not only the default", () => {
@@ -182,6 +188,37 @@ describe("dispatchFieldAction", () => {
       ["i1"],
     );
     expect(calls).toEqual([{ name: "ndmspc_ngnt_open", args: { method: "POST", file: "f.root" } }]);
+  });
+});
+
+describe("refreshStep", () => {
+  it("PATCHes the step itself with the form's values", async () => {
+    // A field marked `refresh` re-derives what the step draws. That updates the step in place rather than
+    // adding one to the combination, so the request names the step - not the parent a new step attaches to.
+    const calls: Array<{ name: string; args: Record<string, unknown> }> = [];
+    const session = {
+      invoke: async (name: string, args: Record<string, unknown>) => {
+        calls.push({ name, args });
+      },
+    } as unknown as NdmspcRoomSession;
+
+    await refreshStep(session, "ngnt_map", { content: "mean", fixedRange: true }, [
+      "i1",
+      "i2",
+      "i3",
+    ]);
+
+    expect(calls).toEqual([
+      {
+        name: "ngnt_map",
+        args: {
+          method: "PATCH",
+          content: "mean",
+          fixedRange: true,
+          path: ["i1", "i2", "i3"],
+        },
+      },
+    ]);
   });
 });
 

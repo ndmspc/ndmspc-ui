@@ -33,6 +33,7 @@ import {
   dispatchFieldAction,
   failureOf,
   focusBranchOf,
+  refreshStep,
   toolNameOf,
 } from "../../explorer/actions";
 import SchemaFields from "../../explorer/schemaFields";
@@ -817,6 +818,16 @@ function NdmspcElement({
                   // will not draw - on the step's own error line. Without it a refused click looks like a
                   // dead control, and the reason is only in the message log.
                   void dispatchFieldAction(session, action, parentPath)
+                    .then((payload: unknown) => setError(failureOf(payload)))
+                    .catch((reason: unknown) => setError(messageOf(reason)));
+                }}
+                // A field the server marks `refresh` re-derives what the step draws when it changes (a
+                // mapping's content, its range, its errors): PATCH the step with the form as it now stands,
+                // so the drawing is replaced where it is instead of waiting for Save & Run. A step that does
+                // not exist yet has nothing to re-draw, so the choice simply waits for its first run.
+                onRefresh={(next) => {
+                  if (element.tool === undefined || here === undefined) return;
+                  void refreshStep(session, element.tool.name, next, here)
                     .then((payload: unknown) => setError(failureOf(payload)))
                     .catch((reason: unknown) => setError(messageOf(reason)));
                 }}

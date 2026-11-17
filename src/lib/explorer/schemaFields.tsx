@@ -24,8 +24,9 @@
  * | string/number | an input |
  *
  * A schema may also **group** fields into a titled, collapsible section (`groups: [{title, fields,
- * collapsed}]`): the field is drawn as it always is, inside a section that starts closed unless the schema
- * says `"collapsed": false`. The arguments stay flat — a group is how the form reads, not what the tool takes.
+ * collapsed}]`): the field is drawn as it always is, inside a section that starts closed when the schema says
+ * `"collapsed": true` and open otherwise. The arguments stay flat — a group is how the form reads, not what the
+ * tool takes.
  */
 import { Eye, EyeOff, ListTree, Plus, Trash2, X } from "lucide-react";
 import { useEffect, useState } from "react";

@@ -19,6 +19,7 @@ import {
   createdPathOf,
   dispatchFieldAction,
   failureOf,
+  refreshStep,
   rootTools,
   toolNameOf,
   withLiveDefaults,
@@ -450,6 +451,14 @@ function NodeDetails({
             onChange={setArgs}
             disabled={busy}
             onAction={(action) => dispatchFieldAction(session, action, path)}
+            // The same re-draw the working pane offers: a field the server marks `refresh` changes what
+            // this step shows, so the step is PATCHed with the form as it now stands.
+            onRefresh={(next) => {
+              if (tool === undefined) return;
+              void refreshStep(session, tool.name, next, path)
+                .then((payload: unknown) => setError(failureOf(payload)))
+                .catch((reason: unknown) => setError(messageOf(reason)));
+            }}
             onBadge={(badge) => void openToolStep(session, badge.action)}
           />
         </div>
