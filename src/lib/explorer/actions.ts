@@ -82,6 +82,23 @@ export function dispatchFieldAction(
 }
 
 /**
+ * Re-display a step from what its form now holds.
+ *
+ * A field the schema marks `refresh` says its change re-derives what the step shows. That is a **PATCH**
+ * of the step's own node — it updates the step rather than adding one to the combination, and the drawing
+ * comes back the way any other does, as a `payload.pad` frame the pads already fold in. `path` is the step
+ * itself, not the parent a new step would attach to.
+ */
+export function refreshStep(
+  session: NdmspcRoomSession,
+  toolName: string,
+  values: Record<string, unknown>,
+  path: string[],
+): Promise<unknown> {
+  return session.invoke(toolName, { method: "PATCH", ...values, path });
+}
+
+/**
  * The tools that take part in the combination tree: those of any group in which at least one action
  * declares a dependency. A group that declares none keeps its plain, single-session behaviour and
  * has no tree to show.
