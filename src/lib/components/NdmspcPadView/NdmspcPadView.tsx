@@ -25,6 +25,7 @@ import {
   sceneExportName,
   sceneExportObject,
   sceneDrawing,
+  sceneIsNested,
   sceneTree,
   sceneTreeLevels,
 } from "../../viewport/sceneObject";
@@ -383,9 +384,17 @@ export default function NdmspcPadView({
   const [jsonPads, setJsonPads] = useState<
     { id: string; label: string; json?: string; jsonName?: string }[]
   >([]);
-  // Which tree was last sent to the scene, per pad: a redraw of the *same* tree must not rebuild it, since the
-  // painter starts again at the root and the reader would lose the level they had walked down to.
-  const sentGenerations = useRef(new Map<string, number>());
+  // Which tree was last sent to the scene, per pad, and **which renderer received it**: a redraw of the same
+  // tree must not rebuild it (the painter starts again at the root and the reader would lose the level they
+  // had walked down to), but the same tree drawn by the *other* renderer has not been sent at all — that
+  // scene was re-created when the renderer changed, so it holds nothing until the object arrives again.
+  //
+  // Every send is recorded, _including jsroot's_, which carries no `generation` (a tree is ndmvr's): leaving
+  // those out kept a stale ndmvr entry across a switch to jsroot, and switching back matched it and skipped
+  // the send — so the scene stayed as jsroot had left it and never returned to the ndmvr view.
+  const sentGenerations = useRef(
+    new Map<string, { generation?: number; renderer: SceneRenderer }>(),
+  );
   const [sceneTarget, setSceneTarget] = useState<HTMLDivElement | null>(null);
   // The host can hand the pad back while the 3D viewer is still loading (its wait dialog offers
   // Close): leaving 3D here dispatches the null target above, so the host stops waiting for a surface
@@ -415,7 +424,9 @@ export default function NdmspcPadView({
     () => padSceneTree(viewport.layout, scenePadId),
     [viewport.layout, scenePadId],
   );
-  const nestedScene = useMemo(() => sceneTreeLevels(sceneTreeOf?.nested) > 1, [sceneTreeOf]);
+  // A nested drawing is a tree with children **or** one carrying parameter arrays: JSROOT sees a histogram in
+  // both, and only NDMVR shows the hierarchy and the arrays a mapping is read through.
+  const nestedScene = useMemo(() => sceneIsNested(sceneTreeOf?.nested), [sceneTreeOf]);
   const renderer: SceneRenderer = pickedRenderer;
   // A nested export starts on NDMVR, a plain histogram on the deployment default — but the reader keeps the last
   // word: the renderer is only re-chosen when the drawing changes *kind* (a tree with children, or a single
@@ -510,7 +521,12 @@ export default function NdmspcPadView({
     // scene would only report a failure. The pad keeps what it showed until it is drawn into again.
     if (!supported) return;
     const generation = tree?.generation;
-    const sameTree = generation !== undefined && sentGenerations.current.get(pad.id) === generation;
+    // Sent already — **to this renderer**, and from the same drawing: another renderer's scene has to be
+    // given the object again (see `sentGenerations`), and a jsroot send carries no generation, so only an
+    // ndmvr send can answer "the same tree is already in the scene".
+    const sent = sentGenerations.current.get(pad.id);
+    const sameTree =
+      generation !== undefined && sent?.renderer === renderer && sent.generation === generation;
     if (sameTree) {
       // The same tree redrawn — a map form field changed, or a drill — so only its reading moves: the array is
       // re-selected below and the config effect carries the rest. Sending the object would rebuild the painter.
@@ -524,7 +540,12 @@ export default function NdmspcPadView({
         opts: { render: renderer },
       })
       .then(() => {
-        if (generation !== undefined) sentGenerations.current.set(pad.id, generation);
+        // Recorded for **every** renderer: an ndmvr entry left behind by a switch to jsroot would match
+        // itself on the way back and skip the send, so the scene would stay as jsroot left it.
+        sentGenerations.current.set(pad.id, {
+          ...(generation === undefined ? {} : { generation }),
+          renderer,
+        });
         // The scene opens on the quantity the drawing is of, not on the entry ids ndmvr starts with: a map drawn
         // for `meanFit` shows meanFit. Its array selection lives in the pad's own state, and it only keeps an
         // array the object offers — hence after the object went in. `id` is what ndmvr calls `content`.

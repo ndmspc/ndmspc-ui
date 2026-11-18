@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   sceneExportName,
   sceneExportObject,
+  sceneIsNested,
   sceneNested,
   sceneTree,
   sceneTreeLevels,
@@ -41,6 +42,28 @@ describe("the object a pad hands to the 3D scene", () => {
     expect(sceneExportName({ fName: "a b/c" }, "pad1")).toBe("a_b_c");
     expect(sceneExportName({}, "pad1")).toBe("pad1");
     expect(sceneExportName(undefined, "pad1")).toBe("pad1");
+  });
+});
+
+describe("whether a pad's export is a nested drawing", () => {
+  // Children make the hierarchy, and the parameter arrays make the readings — both are what NDMVR draws and
+  // JSROOT does not, so either one is enough.
+  it("takes a tree with children", () => {
+    expect(sceneIsNested({ children: { content: [{}, {}] } })).toBe(true);
+  });
+
+  it("takes a single level that carries parameter arrays", () => {
+    expect(sceneIsNested({ fArray: [0, 1, 0], fArrays: { meanFit: { values: [1] } } })).toBe(true);
+  });
+
+  it("takes one with both", () => {
+    expect(sceneIsNested({ children: { content: [] }, fArrays: {} })).toBe(true);
+  });
+
+  it("takes neither from a plain histogram", () => {
+    expect(sceneIsNested({ _typename: "TH2D", fArray: [0, 1, 0] })).toBe(false);
+    expect(sceneIsNested({ children: null, fArrays: null })).toBe(false);
+    expect(sceneIsNested(undefined)).toBe(false);
   });
 });
 

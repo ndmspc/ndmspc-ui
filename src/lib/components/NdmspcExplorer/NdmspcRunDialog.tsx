@@ -20,9 +20,9 @@ import { Check, ChevronDown, ChevronRight, Circle, FileCode, Loader2, Play, X } 
 import { useEffect, useState, useSyncExternalStore } from "react";
 
 import { hostActivity } from "../../activity";
-import { createdPathOf, failureOf, toolNameOf } from "../../explorer/actions";
 import type { RerunCombination, RerunStep } from "../../explorer/rerun";
 import { combinationsOf } from "../../explorer/rerun";
+import { runSteps } from "../../explorer/runSteps";
 import type { StackDraft } from "../../explorer/stack";
 import type { NdmspcRoomSession } from "../../room/NdmspcRoomSession";
 import type { NdmspcCombinationNode } from "../../room/types";
@@ -70,6 +70,12 @@ export interface NdmspcRunDialogProps {
    * steps as drafts that need a run, so the dialog knows what the pane has configured forward.
    */
   saved?: Record<number, StackDraft>;
+  /**
+   * The levels the pane has **checked**. Opening the dialog from the pane hands over what is ticked there,
+   * so reviewing shows the same steps rather than a selection of its own making. Ignored for another
+   * combination: a pick inside the dialog is that combination's to check.
+   */
+  checked?: number[];
   /** Called with the path a run resolved to (or a node picked in the tree), so the pane lands on it. */
   onSelect: (path: string[]) => void;
   /**
@@ -93,6 +99,7 @@ export default function NdmspcRunDialog({
   selectedId,
   pickedPath,
   saved,
+  checked: handedIn,
   onSelect,
   onRan,
   onClose,
@@ -131,12 +138,18 @@ export default function NdmspcRunDialog({
     onClose();
   };
 
-  // Which steps are checked. It follows the picked combination: its steps that need running are checked, so
-  // Execute targets what the inspector is on. Once the user changes the checks they hold for that pick;
-  // changing the pick hands the checks back. With nothing picked, every step that needs running is checked.
+  // Which steps are checked. A pick made here holds for that combination; otherwise the pane's own checks
+  // are taken when it opened the dialog, and failing that the steps that need running are checked, so
+  // Execute targets what the inspector is on. With nothing picked, every step that needs running is checked.
   const [chosen, setChosen] = useState<{ root: string; set: Set<string> } | null>(null);
+  // The checks the pane handed in are its branch's, so they only apply while the dialog is still on the
+  // combination it opened for: picking another one here is that combination's own to check.
+  const [openedFor] = useState(picked);
+  const handed = handedIn === undefined || picked !== openedFor ? null : new Set(handedIn);
   const selected =
-    chosen !== null && chosen.root === picked ? chosen.set : defaultChecks(combos, picked);
+    chosen !== null && chosen.root === picked
+      ? chosen.set
+      : (checksOf(combos, picked, handed) ?? defaultChecks(combos, picked));
 
   const [status, setStatus] = useState<Record<string, StepStatus>>({});
   const [running, setRunning] = useState<Record<string, number>>({});
@@ -229,6 +242,12 @@ export default function NdmspcRunDialog({
   const mark = (rootId: string, value: StepStatus) =>
     setStatus((current) => ({ ...current, [rootId]: value }));
 
+  /** Record a step's answer under the combination it belongs to, for its expanded view. */
+  const recordReply = (rootId: string, depth: number, reply: unknown) => {
+    const key = stepKey(rootId, depth);
+    setResponse((current) => ({ ...current, [key]: reply }));
+  };
+
   const commit = (set: Set<string>) => setChosen(() => ({ root: picked, set }));
 
   /** Check or uncheck a step, and with it everything below it in that combination — the legacy rule. */
@@ -262,8 +281,8 @@ export default function NdmspcRunDialog({
 
   /**
    * Run the checked steps in order, combination by combination, stopping at the first refusal or failure.
-   * The parent path is read back from each reply rather than assumed, since a combination's steps are
-   * created by this same run; the steps above the first checked one are seeded from the nodes that exist.
+   * The loop itself is `runSteps` — the pane's Save & Run runs over the same one — and what is here is the
+   * dialog's own bookkeeping: which combination is running, which step, and what came back.
    */
   const run = async (): Promise<boolean> => {
     setExecuting(true);
@@ -272,50 +291,26 @@ export default function NdmspcRunDialog({
     // step after it — a run made here is the same run as a plain Save & Run, and must land the same way.
     let ranTo: string[] = [];
     for (const combo of combos) {
-      const first = combo.steps.findIndex((one) => selected.has(stepKey(combo.rootId, one.depth)));
-      if (first === -1) continue;
+      const depths = new Set(
+        combo.steps
+          .filter((one) => selected.has(stepKey(combo.rootId, one.depth)))
+          .map((one) => one.depth),
+      );
+      if (depths.size === 0) continue;
       mark(combo.rootId, "running");
-      const trail: string[] = [];
-      for (let depth = 0; depth < first; depth++) {
-        const nodeId = combo.steps[depth]?.nodeId ?? "";
-        if (nodeId === "") break;
-        trail.push(nodeId);
+      const outcome = await runSteps({
+        invoke: (name, args) => session.invoke(name, args),
+        steps: combo.steps,
+        selected: depths,
+        onStep: (depth) => setRunning((current) => ({ ...current, [combo.rootId]: depth })),
+        onReply: (depth, reply) => recordReply(combo.rootId, depth, reply),
+      });
+      if (!outcome.ok) {
+        mark(combo.rootId, "error");
+        allOk = false;
+        break;
       }
-      for (let index = first; index < combo.steps.length; index++) {
-        const step = combo.steps[index];
-        if (step === undefined || !selected.has(stepKey(combo.rootId, step.depth))) continue;
-        setRunning((current) => ({ ...current, [combo.rootId]: step.depth }));
-        const parent = trail.slice(0, step.depth);
-        const args = parent.length === 0 ? { ...step.params } : { ...step.params, path: parent };
-        let reply: unknown;
-        let failureReason = "";
-        try {
-          reply = await session.invoke(toolNameOf(step.action), args);
-        } catch (reason: unknown) {
-          failureReason = messageOf(reason);
-        }
-        const key = stepKey(combo.rootId, step.depth);
-        if (failureReason !== "") {
-          setResponse((current) => ({ ...current, [key]: failureReason }));
-          mark(combo.rootId, "error");
-          allOk = false;
-          break;
-        }
-        setResponse((current) => ({ ...current, [key]: reply }));
-        const failure = failureOf(reply);
-        if (failure !== "") {
-          mark(combo.rootId, "error");
-          allOk = false;
-          break;
-        }
-        const created = createdPathOf(reply);
-        if (created !== undefined) {
-          trail.length = 0;
-          trail.push(...created);
-        }
-      }
-      if (!allOk) break;
-      if (trail.length > 0) ranTo = [...trail];
+      if (outcome.ranTo.length > 0) ranTo = outcome.ranTo;
       mark(combo.rootId, "success");
     }
     setExecuting(false);
@@ -528,6 +523,23 @@ export default function NdmspcRunDialog({
       </DialogContent>
     </Dialog>
   );
+}
+
+/** The checks the caller handed in, as this dialog's keys — or null when it handed none in. */
+function checksOf(
+  combos: RerunCombination[],
+  picked: string,
+  handed: ReadonlySet<number> | null,
+): Set<string> | null {
+  if (handed === null) return null;
+  const set = new Set<string>();
+  for (const combo of combos) {
+    if (picked !== "" && combo.rootId !== picked) continue;
+    for (const step of combo.steps) {
+      if (handed.has(step.depth)) set.add(stepKey(combo.rootId, step.depth));
+    }
+  }
+  return set;
 }
 
 /** The steps of the picked combination that need running — the checks a pick starts from. */
