@@ -164,6 +164,53 @@ export function preselected(steps: RerunStep[]): Set<number> {
 }
 
 /**
+ * The checks with every **edited** step added, and the path below it with them.
+ *
+ * A tick and an edit are different things and both have to be honoured: a tick is the user saying "run
+ * this", an edit is a form saying "I no longer match what the room ran". Adding them together is what keeps
+ * a change from going unnoticed just because the user had also ticked something else — and a step cannot
+ * rerun without the steps under it, so an edited `map` takes `map` and everything below.
+ *
+ * @param selected The checks as they stand.
+ * @param edited   The depths whose form was changed.
+ * @param count    How many steps the branch has, so an edit takes the whole tail.
+ * @return A new selection; the one passed in is left alone.
+ */
+export function withEdited(
+  selected: ReadonlySet<number>,
+  edited: Iterable<number>,
+  count: number,
+): Set<number> {
+  const next = new Set(selected);
+  for (const depth of edited) {
+    for (let level = depth; level < count; level++) next.add(level);
+  }
+  return next;
+}
+
+/**
+ * Whether two argument records say the same thing, whatever order their keys were written in.
+ *
+ * A step's arguments come back from the room as JSON and are held in a form as plain objects, so the same
+ * arguments can differ by key order alone (a form rebuilt from a schema sorts differently from the reply).
+ * Comparing them is how a pane tells a step that **still matches what the room ran** from one the user has
+ * edited, which is the difference between "nothing to run" and "run it again".
+ */
+export function sameArguments(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+    return a.every((one, index) => sameArguments(one, b[index]));
+  }
+  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
+  const left = a as Record<string, unknown>;
+  const right = b as Record<string, unknown>;
+  const keys = Object.keys(left);
+  if (keys.length !== Object.keys(right).length) return false;
+  return keys.every((key) => key in right && sameArguments(left[key], right[key]));
+}
+
+/**
  * Select or deselect a step, and with it everything below it — the legacy checkbox rule.
  *
  * Checking row `index` selects it and every step after it (a step cannot rerun without its dependents);
@@ -217,6 +264,24 @@ export interface CombinationsInput {
 }
 
 /**
+ * Whether a combination is a **live session**: an open file the room holds, whose steps are materialized
+ * for that session, so all of them read "on server" without having to be the room's one active chain.
+ *
+ * The room's active session is the exception: it is diffed against `active`, so a branch picked off its
+ * live chain still shows that its own steps have not run. A session that has started but not run its
+ * first step is not live either — its root marks itself `pending` (see `NdmspcCombinationNode.params`).
+ */
+export function liveRootOf(
+  root: NdmspcCombinationNode,
+  active: string[],
+  sessions: string[] | undefined,
+): boolean {
+  if (sessions === undefined || !sessions.includes(root.id)) return false;
+  if (root.params?.["pending"] === true) return false;
+  return active.length === 0 || active[0] !== root.id;
+}
+
+/**
  * Every saved combination, as the run dialog lists them.
  *
  * A combination is a root and the chain beneath it — one branch (a file with its reshape, map and spectra),
@@ -236,11 +301,7 @@ export function combinationsOf({
     const path = picked ? pickedPath : chainPath(root, active);
     // The room's open sessions are live: a combination that is one of them reads "on server" in full —
     // unless it is the room's active one, which is diffed against `active` so a picked-off branch shows.
-    const live =
-      sessions !== undefined &&
-      sessions.includes(root.id) &&
-      root.params?.["pending"] !== true &&
-      (active.length === 0 || active[0] !== root.id);
+    const live = liveRootOf(root, active, sessions);
     const steps = rerunStepsOf({
       roots,
       path,

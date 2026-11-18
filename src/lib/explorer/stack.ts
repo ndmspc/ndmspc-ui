@@ -274,6 +274,11 @@ function nodeAt(
  * ready to run again rather than to be re-entered. The chain follows the old branch's own picks, or the
  * first child where the old branch did not go that far.
  *
+ * Only the levels the run did **not** create are carried: a run that replays `map` too has already made
+ * that step on the new branch, and a saved step for it would shadow the node that exists — `rerunStepsOf`
+ * reads any saved level as "run this again", so the step would be listed stale and preselected for ever,
+ * and the user would be asked to rerun what had just run.
+ *
  * @return The carried steps, keyed by level. Empty when the run only extended the branch (nothing was
  *         replaced) or the branch point resolves to no node.
  */
@@ -292,6 +297,11 @@ export function carriedDrafts(
     const wanted = prev[depth];
     const child = parent.children.find((one) => one.id === wanted) ?? parent.children[0];
     if (child === undefined) break;
+    // The run reached this level itself, so the step exists on the new branch: carrying it would shadow it.
+    if (depth < next.length) {
+      parent = child;
+      continue;
+    }
     carried[depth] = { action: child.action, values: { ...(child.params ?? {}) } };
     parent = child;
   }

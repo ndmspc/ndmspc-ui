@@ -273,6 +273,15 @@ describe("carriedDrafts", () => {
     // Replaced a leaf: the spectra had nothing below it.
     expect(carriedDrafts([full], ["i1", "i3", "i5", "i7"], ["i1", "i3", "i5", "i9"])).toEqual({});
   });
+
+  it("does not carry a level the run created on the new branch", () => {
+    // The reshape **and** the map ran: both exist under the new reshape, so carrying the old map would put
+    // a saved step over a node that is already there — and a saved step reads as "run this again", so the
+    // map would sit there needing a run for ever, showing a `needs run` badge for a step that just ran.
+    expect(carriedDrafts([full], ["i1", "i3"], ["i1", "i9", "i10"])).toEqual({
+      3: { action: "ngnt/spectra", values: { parameters: ["pt"] } },
+    });
+  });
 });
 
 describe("live schemas", () => {

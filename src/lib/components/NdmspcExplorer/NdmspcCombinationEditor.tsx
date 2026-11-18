@@ -14,6 +14,11 @@
  *
  * The rules for what a level offers live in `explorer/stack.ts`, away from this file, because they are
  * the part worth testing.
+ *
+ * Each step carries a **box**: the pane has one Save & Run below the last step, and it runs the steps that
+ * are checked, in order — the same suffix rule and the same loop (`explorer/rerun.ts`,
+ * `explorer/runSteps.ts`) the Combinations dialog uses. So what to (re)run is picked on the steps
+ * themselves, where the work is, and the dialog is only needed to see the whole forest.
  */
 import {
   ChevronDown,
@@ -26,10 +31,10 @@ import {
   SlidersHorizontal,
   Trash2,
 } from "lucide-react";
-import { useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import {
-  createdPathOf,
+  actionOfTool,
   dispatchFieldAction,
   failureOf,
   focusBranchOf,
@@ -38,7 +43,17 @@ import {
 } from "../../explorer/actions";
 import SchemaFields from "../../explorer/schemaFields";
 import { openToolStep } from "../../explorer/openToolStep";
+import type { RerunStep } from "../../explorer/rerun";
+import {
+  liveRootOf,
+  preselected,
+  rerunStepsOf,
+  sameArguments,
+  toggleStep,
+  withEdited,
+} from "../../explorer/rerun";
 import { getReviewRun, setReviewRun, subscribeReviewRun } from "../../explorer/review";
+import { runSteps } from "../../explorer/runSteps";
 import type { StackDraft, StackElement } from "../../explorer/stack";
 import { carriedDrafts, stackOf } from "../../explorer/stack";
 import type { NdmspcCombinationScope } from "../../explorer/state";
@@ -177,40 +192,198 @@ export default function NdmspcCombinationEditor({
   // Such a session is only its first step: the steps after it are not offered until it has run, since
   // there is nothing yet for them to work on.
   const stack = unrun ? elements.slice(0, 1) : elements;
-  const pending = stack.findIndex((one) => one.nodeId === "");
-  const current = pending === -1 ? stack.length - 1 : pending;
-  const [open, setOpen] = useState<Set<number>>(() => new Set([current]));
+
+  // What the room holds on this branch, marked live or stale — the same list the Combinations dialog works
+  // from, so the two cannot disagree. The pane's own rows are the authority on *what is shown*, though: a
+  // level with nothing created there yet has no node and no saved step, so it is not in this list, and it
+  // is still a step the user can run (that run is what creates it).
+  const branchRoot = roots.find((one) => one.id === path[0]);
+  const described = rerunStepsOf({
+    roots,
+    path,
+    active,
+    saved: work.drafts,
+    live: branchRoot !== undefined && liveRootOf(branchRoot, active, sessionIds),
+  });
+  const steps: RerunStep[] = stack.map((element, depth) => {
+    const known = described.find((one) => one.depth === depth);
+    if (known !== undefined) return known;
+    // A level not on the branch yet: it is the step about to be created, so it has nothing live and needs
+    // a run. Its arguments are its form's (see `valuesOf`), so none are stored here.
+    return {
+      depth,
+      nodeId: element.nodeId,
+      action: element.action,
+      short:
+        element.tool === undefined
+          ? splitToolName(toolNameOf(element.action)).action
+          : splitToolName(element.tool.name).action,
+      label: "",
+      params: {},
+      stale: true,
+      onServer: false,
+      ...(element.draft === true ? { draft: true } : {}),
+    };
+  });
   /**
-   * Whether the pane decides which steps are open: with it on, **only the step being worked on** is
-   * open and the rest are collapsed — and since the step being worked on is the one that moves as the
-   * work goes down a level, the open step follows on its own.
+   * Whether a level can be run at all: its action has a tool in this group, and that tool is not one that
+   * works through its own form (see `runButton`). A level with nothing to invoke is listed without a box.
+   */
+  const runsAt = (depth: number): boolean => {
+    const action = stack.find((one) => one.depth === depth)?.action;
+    const tool = tools.find((one) => actionOfTool(one) === action);
+    return tool !== undefined && tool.runButton !== false;
+  };
+  /** The branch as one string: what a per-branch pick (the checks, the edited levels) is held against. */
+  const branchKey = path.join("/");
+  /**
+   * Which steps' forms have been **changed** since the room ran them, by level, held against the branch the
+   * change was made on (like the checks, so an edit cannot follow the user onto another branch).
+   *
+   * A step whose form differs from the arguments the room recorded needs a run as much as a stale one does,
+   * and running it means running the steps under it — so an edited step checks the whole path below it. The
+   * comparison is against the element's own values, which is where the room's arguments and the user's
+   * typing meet (see `NdmspcElement`'s `edited`).
+   */
+  const [editedBy, setEditedBy] = useState<{ branch: string; depths: Set<number> } | null>(null);
+  const editedDepths = editedBy !== null && editedBy.branch === branchKey ? editedBy.depths : null;
+  /**
+   * Note that a step's form was changed (or put back). The child reports it from an effect, so this runs
+   * after the render that saw the change and cannot loop: it only writes when the answer differs.
+   */
+  const markEdited = (depth: number, edited: boolean) => {
+    setEditedBy((current) => {
+      const depths =
+        current !== null && current.branch === branchKey ? current.depths : new Set<number>();
+      if (depths.has(depth) === edited) return current;
+      const next = new Set(depths);
+      if (edited) next.add(depth);
+      else next.delete(depth);
+      return { branch: branchKey, depths: next };
+    });
+  };
+  /**
+   * Which steps run. A step's checkbox selects it **and everything below it** — a step cannot rerun
+   * without the steps under it — so the selection is the suffix rule the dialog uses (`toggleStep`).
+   * Held against the branch it was made on, so picking another branch hands the checks back to the
+   * branch's own stale ones rather than carrying a selection onto a branch it does not describe.
+   */
+  const [chosen, setChosen] = useState<{ branch: string; set: Set<number> } | null>(null);
+  /** The steps that can be run, and the checked ones among them, shallowest first. */
+  const runnable = steps.filter((one) => runsAt(one.depth));
+  /** What the user last picked, or nothing when they have not picked anything. */
+  const picked = chosen !== null && chosen.branch === branchKey ? chosen.set : new Set<number>();
+  /**
+   * The checks shown: what the user ticked, **plus** what the branch needs — the steps that are not live
+   * and every step whose form was changed (see `withEdited`).
+   *
+   * They are added together rather than one replacing another, because they answer different halves of the
+   * same question: a tick is the user saying "run this", the rest is the branch saying "this does not match
+   * what the room holds". Nothing is checked for merely being the last step: a branch with nothing to run
+   * opens with nothing checked, so Save & Run stays off until the user asks for something.
+   */
+  const selected = withEdited(
+    picked,
+    [...preselected(steps), ...(editedDepths ?? [])],
+    stack.length,
+  );
+  const choose = (set: Set<number>) => setChosen(() => ({ branch: branchKey, set }));
+  const togglePick = (depth: number) => choose(toggleStep(selected, depth, stack.length));
+  const checked = runnable.filter((one) => selected.has(one.depth));
+  /**
+   * Whether there is anything to **review**: a branch of one step that has not been created is what starts
+   * a combination, so there is nothing to look at before running it — that run is what makes the branch.
+   */
+  const canReview = steps.length > 1 || steps[0]?.nodeId !== "";
+
+  /** The branch's last step: what the pane opens on, and where it lands after a delete. */
+  const lastStep = Math.max(0, stack.length - 1);
+  /**
+   * The steps opened by hand, when **One step** is off. It starts on the last one, so turning One step off
+   * shows the step the work ended on rather than nothing.
+   */
+  const [open, setOpen] = useState<Set<number>>(() => new Set([lastStep]));
+  /**
+   * Whether the pane decides which steps are open: with it on, **exactly one** step is open and every
+   * other is collapsed — opening one closes the one that was open, so the pane never shows two forms at
+   * once. Off, the steps open and close by hand, as many as the user likes.
    */
   const [auto, setAuto] = useState(true);
-  /** What is shown open: Auto's rule, or what was opened by hand. */
-  const shown = auto ? new Set([current]) : open;
+  /**
+   * The step **One step** was pointed at, and the branch it was pointed at it on. Held together so a pick
+   * cannot follow the user onto another branch, where that level is a different step (the same guard the
+   * checks use).
+   *
+   * Unset means **the last step**: that is the pane's default, and it is what it returns to when the step it
+   * was on goes away (a delete, a re-run that replaces the tail). Pointing at a level that no longer exists
+   * would leave the pane with nothing open.
+   */
+  const [oneChosen, setOneChosen] = useState<{ branch: string; depth: number } | null>(null);
+  const oneStep =
+    oneChosen !== null &&
+    oneChosen.branch === branchKey &&
+    stack.some((one) => one.depth === oneChosen.depth)
+      ? oneChosen.depth
+      : lastStep;
+  /** What is shown open: One step's single rule, or what was opened by hand. */
+  const shown = auto
+    ? new Set([oneStep])
+    : // A hand-opened level that no longer exists (a delete took it) falls back to the last step, so the
+      // pane never ends up with every step shut after a delete.
+      new Set(
+        open.size === 0 || [...open].some((depth) => stack.some((one) => one.depth === depth))
+          ? open
+          : [lastStep],
+      );
 
-  /** Opening anything by hand is taking the decision back, so Auto goes off with it — unless the result
-   *  is exactly what Auto shows (only the step being worked on), in which case it takes over again. */
-  const openByHand = (next: Set<number>) => {
-    if (sameOpen(next, new Set([current]))) {
-      setAuto(true);
-      return;
-    }
-    setAuto(false);
-    setOpen(next);
+  /** Point One step at a step of this branch. */
+  const showOnly = (depth: number | null) => {
+    setOneChosen(depth === null ? null : { branch: branchKey, depth });
   };
 
   const toggle = (depth: number) => {
-    const next = new Set(shown);
+    // **One step**: a step opens *instead of* the one that was open. There is always one, so pressing
+    // the open one leaves it open rather than emptying the pane.
+    if (auto) {
+      showOnly(depth);
+      return;
+    }
+    const next = new Set(open);
     if (next.has(depth)) next.delete(depth);
     else next.add(depth);
-    openByHand(next);
+    setOpen(next);
   };
 
-  /** Leaving Auto keeps what is on screen: the step it was showing stays open, the rest collapsed. */
+  /**
+   * Turning One step on keeps the step that is open now (the first, if several are) as the single one, so
+   * nothing disappears. Turning it off keeps what is on screen as the hand-opened set.
+   */
   const changeAuto = (on: boolean) => {
-    if (!on) setOpen(new Set(shown));
+    if (on) {
+      const [first] = [...shown];
+      showOnly(first ?? null);
+    } else {
+      setOpen(new Set(shown));
+    }
     setAuto(on);
+  };
+
+  /**
+   * Show every step at once. One step cannot: it holds the pane to a single open form, so this is a
+   * decision made by hand and takes it off — the same way opening one by hand does.
+   */
+  const expandAll = () => {
+    setAuto(false);
+    setOpen(new Set(elements.map((one) => one.depth)));
+  };
+
+  /**
+   * Put every step away. Under One step that is a step of its own — the last one — so the pane is not left
+   * empty: folding the whole lot still leaves the step being worked on, and its name opens the others.
+   */
+  const collapseAll = () => {
+    if (auto) showOnly(null);
+    else setOpen(new Set());
   };
 
   /**
@@ -258,53 +431,69 @@ export default function NdmspcCombinationEditor({
   };
 
   /**
-   * Holding a step's configuration. The merged **Save & Run** stores it before running, so a refused run
-   * does not lose it: the step stays saved (and shown as such) until it succeeds or the pane moves on.
+   * Holding a step's configuration. Save & Run stores it before running, so a refused run does not lose
+   * it: the step stays saved (and shown as such) until it succeeds or the pane moves on.
    */
   const saveStep = (depth: number, action: string, values: Record<string, unknown>) => {
     saveDraft(scope, depth, action, values);
   };
 
   /**
-   * A step that ran: the branch grew, so the pane moves on — and a run that replaced a node carries the
-   * chain that hung below it along, so the tail is not lost (see `carriedDrafts`).
+   * What each step's form holds right now, by depth. The pane derives a form's values from the element,
+   * the fields' defaults and what was typed (see `NdmspcElement`), so the values a run should send are the
+   * element's to know — the pane asks it here instead of lifting that state up, which would make the pane
+   * and the form disagree about what is on screen.
+   */
+  const valuesOf = useRef(new Map<number, () => Record<string, unknown>>());
+  const registerValues = useCallback(
+    (depth: number, read: (() => Record<string, unknown>) | null) => {
+      if (read === null) valuesOf.current.delete(depth);
+      else valuesOf.current.set(depth, read);
+    },
+    [],
+  );
+
+  /**
+   * A run landed: the branch grew, so the pane moves on — and a run that replaced a node carries the chain
+   * that hung below it along, so the tail is not lost (see `carriedDrafts`).
+   *
+   * Every successful run ends here, whichever surface started it — the pane's Save & Run and the run
+   * dialog's Execute both report through it — so this is where the **checks** are let go: the ticks were
+   * the answer to "what needs running", and they have just run. Leaving them would offer to rerun steps
+   * that are live; dropping them hands the pane back to its default, the branch's last step.
    */
   const advanced = (next: string[]) => {
     advance(scope, next, carriedDrafts(roots, path, next));
+    setChosen(null);
+    setEditedBy(null);
     // A **redirect**'s focus is spent on the run that used it, so the pane is the user's again. A tour
     // keeps its own and takes it back as it moves on (see `NdmspcCombinationFocus.once`).
     if (focus?.once === true) setFocus(null);
   };
 
-  const anyOpen = elements.some((one) => shown.has(one.depth));
+  /** Whether every step is open at once — what only the hand-opened mode reaches. */
+  const allOpen = elements.length > 0 && elements.every((one) => shown.has(one.depth));
   // The run dialog: the room bar owns it (so a combination can be run from there) when it passes `runOpen`,
   // otherwise the pane keeps its own.
   const [ownRunOpen, setOwnRunOpen] = useState(false);
   /**
-   * **Review & run**: whether a step's Save & Run holds its configuration and opens the run dialog,
-   * where the steps to (re)run are picked, instead of running it there and then.
+   * **Review & run**: whether Save & Run holds the checked steps' configurations and opens the run dialog,
+   * where the same steps are shown, instead of running them here and there.
    *
    * One value, held by the **setting** (`explorer/review`, also in the Settings dialog): the header's box
-   * and a step's own box are the same choice, so they never disagree. The first step of a combination is
-   * never reviewed either way (see `startsCombination`) — there is nothing to review until it has run.
+   * decides it, so every pane agrees. Reviewing only makes sense once something exists to look at, so the
+   * option is off while the branch is a single, not-yet-created step.
    */
   const reviewSetting = useSyncExternalStore(subscribeReviewRun, getReviewRun, getReviewRun);
   /**
-   * The step **Review & run** was pressed on, as the dialog should read it. The store's own save and this
-   * pane's props are not ordered — the dialog can render before that update lands — so the configuration
-   * the button just held is handed to the dialog directly: reviewing what was replaced instead of what
-   * was just configured is what makes the button look like it did nothing.
+   * The steps Save & Run just held, as the dialog should read them. The store's own save and this pane's
+   * props are not ordered — the dialog can render before that update lands — so the configuration the
+   * button just held is handed to the dialog directly: reviewing what was replaced instead of what was
+   * just configured is what makes the button look like it did nothing.
    */
   const [reviewed, setReviewed] = useState<Record<number, StackDraft>>({});
-  /**
-   * Whether a step's box is ticked: the pane's own answer where the user gave one, else the **global**
-   * setting. A step that starts a combination is never reviewed — nothing exists to review there, and
-   * running it is what creates the combination.
-   */
-  const reviewOf = (element: StackElement): boolean =>
-    startsCombination(element) ? false : reviewSetting;
-  // Either opener shows it: the caller's (the room bar, so a combination can be run from there) or the
-  // pane's own (Review & run).
+  // Either opener shows the dialog: the caller's (the room bar, so a combination can be run from there) or
+  // the pane's own (Save & Run with Review on).
   const showRun = (runOpen ?? false) || ownRunOpen;
   const closeRun = () => {
     setOwnRunOpen(false);
@@ -312,16 +501,67 @@ export default function NdmspcCombinationEditor({
     onRunClose?.();
   };
 
+  /** Whether a run is in flight here, the step it is on, and why the last one stopped. */
+  const [busy, setBusy] = useState(false);
+  const [runningDepth, setRunningDepth] = useState(-1);
+  const [runError, setRunError] = useState("");
+
+  /**
+   * Save & Run: hold every checked step's configuration, then run them in order (see `runSteps`).
+   *
+   * Holding first is what keeps a refused run from losing the work — the steps stay saved and shown as
+   * such — and the values are each form's own, read through `registerValues`. With **Review** on the
+   * configurations are only held and the dialog opens on them; the user runs them there.
+   */
+  const runChecked = async () => {
+    if (checked.length === 0) return;
+    const valuesAt = (step: RerunStep): Record<string, unknown> =>
+      valuesOf.current.get(step.depth)?.() ?? step.params;
+    const actionAt = (step: RerunStep): string =>
+      stack.find((one) => one.depth === step.depth)?.action ?? step.action;
+    for (const step of checked) saveStep(step.depth, actionAt(step), valuesAt(step));
+    // Review twice nothing there is to review: a run that is only the branch's first step is what creates
+    // the combination, so holding it and asking about it would be asking about nothing (see `canReview`).
+    if (reviewSetting && canReview) {
+      const held: Record<number, StackDraft> = {};
+      for (const step of checked)
+        held[step.depth] = { action: actionAt(step), values: valuesAt(step) };
+      setReviewed(held);
+      setOwnRunOpen(true);
+      return;
+    }
+    setBusy(true);
+    setRunError("");
+    const outcome = await runSteps({
+      invoke: (name, args) => session.invoke(name, args),
+      steps,
+      selected: new Set(checked.map((one) => one.depth)),
+      argsOf: valuesAt,
+      onStep: setRunningDepth,
+    });
+    setRunningDepth(-1);
+    setBusy(false);
+    if (!outcome.ok) {
+      setRunError(outcome.failure);
+      return;
+    }
+    // `advanced` lets the checks go — it is the one place every run lands, the dialog's included.
+    if (outcome.ranTo.length > 0) {
+      setRan((previous) => new Set(previous).add(outcome.ranTo[outcome.ranTo.length - 1] ?? ""));
+      advanced(outcome.ranTo);
+    }
+  };
+
   return (
     <div className={cn("flex min-h-0 flex-1 flex-col", className)}>
       <div className="flex items-center gap-1.5 border-b border-border px-3 py-2 text-[11px] tracking-wide text-muted-foreground uppercase">
         <SlidersHorizontal className="h-3.5 w-3.5" />
         {title}
-        {/* The pane's own controls, together at the right: **One step** (only the step being worked on stays
-            open, and it follows the work down) beside the one button that collapses or opens the lot, which
-            takes it off since that is the same decision made by hand — and **Review**, which is what a
-            step's Save & Run does (see `reviewOf`). Shown for a single step too, so the header does not
-            come and go. */}
+        {/* The pane's own controls, together at the right: **One step** (exactly one step open — the last
+            by default — where pressing a step opens that one instead) beside the button that opens or
+            folds the lot, which leaves One step since showing them all is not a single-step decision —
+            and **Review**, which is what the footer's Save & Run does (see `runChecked`). Shown for a
+            single step too, so the header does not come and go. */}
         {elements.length > 0 ? (
           <span className="ml-auto flex items-center gap-1.5">
             {elements.length > 0 ? (
@@ -330,7 +570,7 @@ export default function NdmspcCombinationEditor({
                   className="flex items-center gap-1.5 text-[10px] tracking-wide text-muted-foreground uppercase"
                   title={
                     auto
-                      ? "Only the step being worked on is open, and it follows the work down"
+                      ? "One step open at a time: pressing another step's name opens that one instead, last step by default"
                       : "Steps stay exactly as they are opened here"
                   }
                 >
@@ -346,8 +586,8 @@ export default function NdmspcCombinationEditor({
                   className="flex items-center gap-1.5 text-[10px] tracking-wide text-muted-foreground uppercase"
                   title={
                     reviewSetting
-                      ? "Save & Run reviews first: it holds the step and opens the combinations dialog"
-                      : "Save & Run runs the step at once, without the combinations dialog"
+                      ? "Save & Run reviews first: it holds the checked steps and opens the combinations dialog"
+                      : "Save & Run runs the checked steps at once, without the combinations dialog"
                   }
                 >
                   <input
@@ -363,11 +603,14 @@ export default function NdmspcCombinationEditor({
                   variant="ghost"
                   size="sm"
                   className="h-6 gap-1 px-2 text-[10px]"
-                  onClick={() =>
-                    openByHand(anyOpen ? new Set() : new Set(elements.map((one) => one.depth)))
-                  }
+                  // One step never opens them all, so the button offers what it can: with every step open
+                  // (only the hand-opened mode gets there) it folds them, otherwise it opens them — leaving
+                  // One step, since showing them all is not a single-step decision. A single step has
+                  // nothing to fold or unfold.
+                  disabled={elements.length <= 1}
+                  onClick={allOpen ? collapseAll : expandAll}
                 >
-                  {anyOpen ? (
+                  {allOpen ? (
                     <>
                       <ChevronsDownUp className="h-3 w-3" />
                       Collapse all
@@ -391,46 +634,79 @@ export default function NdmspcCombinationEditor({
           </p>
         ) : (
           <div className="space-y-1">
-            {stack.map((element) => (
-              <NdmspcElement
-                // A step that exists is identified by the node it is; its form must not be thrown away when
-                // the room refreshes that node's values, or typing would be lost. A *fresh* level (nothing
-                // created there yet) is identified by what it was **seeded** with instead: re-seeding it — a
-                // tour moving to another step, or the same step opened again — starts a clean form rather
-                // than keeping what was typed into the previous one. Only a seed that differs from the
-                // schema's own defaults counts: the defaults the room republishes are not a new step, and
-                // remounting for them lost what was typed (a tool whose answer fills the rest of the form —
-                // a choice publishing a list — would drop the choice that asked for it).
-                key={`${element.depth}:${element.action}:${element.nodeId}${
-                  element.nodeId === "" ? `:${JSON.stringify(seedOf(element))}` : ""
-                }`}
-                session={session}
-                element={element}
-                path={path}
-                firstStep={element.options.length === 0}
-                open={shown.has(element.depth)}
-                onToggle={() => toggle(element.depth)}
-                readOnly={readOnly}
-                onSelect={select}
-                onNewStep={() => newStepAt(element.depth)}
-                onAdvanced={advanced}
-                {...(readOnly
-                  ? {}
-                  : {
-                      onSave: (values: Record<string, unknown>) =>
-                        saveStep(element.depth, element.action, values),
-                    })}
-                onRan={(nodeId) => setRan((previous) => new Set(previous).add(nodeId))}
-                review={reviewOf(element)}
-                onReview={(values) => {
-                  // The dialog reads this step as it is configured **now**, not as the room last ran it.
-                  setReviewed({ [element.depth]: { action: element.action, values } });
-                  setOwnRunOpen(true);
-                }}
-                onReviewChange={setReviewRun}
-                anchor={element.nodeId === "" && element.draft !== true}
-              />
-            ))}
+            {stack.map((element) => {
+              const step = steps.find((one) => one.depth === element.depth);
+              return (
+                <NdmspcElement
+                  // A step that exists is identified by the node it is; its form must not be thrown away when
+                  // the room refreshes that node's values, or typing would be lost. A *fresh* level (nothing
+                  // created there yet) is identified by what it was **seeded** with instead: re-seeding it — a
+                  // tour moving to another step, or the same step opened again — starts a clean form rather
+                  // than keeping what was typed into the previous one. Only a seed that differs from the
+                  // schema's own defaults counts: the defaults the room republishes are not a new step, and
+                  // remounting for them lost what was typed (a tool whose answer fills the rest of the form —
+                  // a choice publishing a list — would drop the choice that asked for it).
+                  key={`${element.depth}:${element.action}:${element.nodeId}${
+                    element.nodeId === "" ? `:${JSON.stringify(seedOf(element))}` : ""
+                  }`}
+                  session={session}
+                  element={element}
+                  path={path}
+                  firstStep={element.options.length === 0}
+                  open={shown.has(element.depth)}
+                  onToggle={() => toggle(element.depth)}
+                  readOnly={readOnly}
+                  onSelect={select}
+                  onNewStep={() => newStepAt(element.depth)}
+                  onValues={registerValues}
+                  onEdited={markEdited}
+                  // A step's own box picks what runs (see `selected`); a step with no tool to invoke, or one
+                  // whose tool works through its own form, has none — nothing would run.
+                  {...(readOnly || !runsAt(element.depth)
+                    ? {}
+                    : {
+                        checked: selected.has(element.depth),
+                        onCheck: () => togglePick(element.depth),
+                        needsRun: step?.onServer === false,
+                        running: busy && runningDepth === element.depth,
+                      })}
+                  anchor={element.nodeId === "" && element.draft !== true}
+                />
+              );
+            })}
+            {/* One **Save & Run** for the branch, below its last step: it holds every checked step's
+                configuration and runs them in order — so what to (re)run is picked here, on the steps
+                themselves, rather than in the Combinations dialog. With **Review** on it opens that dialog
+                instead, on the same steps. */}
+            {readOnly ? null : (
+              <div className="flex flex-wrap items-center gap-2 border-t border-border pt-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={busy || checked.length === 0}
+                  onClick={() => void runChecked()}
+                  data-tour="save-run"
+                  title={
+                    checked.length === 0
+                      ? "Check a step to run it"
+                      : `Run the ${checked.length} checked ${checked.length === 1 ? "step" : "steps"} in order`
+                  }
+                >
+                  {busy ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Play className="h-3.5 w-3.5" />
+                  )}
+                  {reviewSetting && canReview ? "Review & Run" : "Save & Run"}
+                </Button>
+                <span className="text-[10px] text-muted-foreground">
+                  {checked.length} of {runnable.length} checked
+                </span>
+                {runError !== "" ? (
+                  <p className="text-[10px] text-destructive">{runError}</p>
+                ) : null}
+              </div>
+            )}
             {blocked.text !== "" ? <Notice {...blocked} /> : null}
           </div>
         )}
@@ -452,6 +728,9 @@ export default function NdmspcCombinationEditor({
           {...(Object.keys(work.drafts).length === 0 && Object.keys(reviewed).length === 0
             ? {}
             : { saved: { ...work.drafts, ...reviewed } })}
+          // The pane's own checks, so Review & Run opens on the steps that are ticked here rather than on a
+          // selection of the dialog's making.
+          checked={checked.map((one) => one.depth)}
           onSelect={select}
           onRan={advanced}
           onClose={closeRun}
@@ -461,7 +740,7 @@ export default function NdmspcCombinationEditor({
   );
 }
 
-/** One level of the combination: what it is, what it may be, its arguments, and its Run. */
+/** One level of the combination: what it is, what it may be, its arguments, and whether it runs. */
 function NdmspcElement({
   session,
   element,
@@ -472,12 +751,12 @@ function NdmspcElement({
   readOnly,
   onSelect,
   onNewStep,
-  onSave,
-  review = false,
-  onReview,
-  onReviewChange,
-  onAdvanced,
-  onRan,
+  onValues,
+  onEdited,
+  checked = false,
+  onCheck,
+  needsRun = false,
+  running = false,
   anchor = false,
 }: {
   session: NdmspcRoomSession;
@@ -492,21 +771,27 @@ function NdmspcElement({
   onSelect: (path: string[]) => void;
   /** Called when the picker's "New step" (or "New session", at the first level) is chosen. */
   onNewStep: () => void;
-  /** Called with the fields' values before a run: hold the configuration so a refusal does not lose it. */
-  onSave?: (values: Record<string, unknown>) => void;
   /**
-   * Whether **Review & run** is on: Save & Run then holds the configuration and opens the run dialog
-   * instead of creating the step, so the steps to (re)run are picked there. Off unless the pane says so.
+   * Registers how to read **what this form holds**; called with `null` when the element goes. The pane's
+   * Save & Run sends exactly what is on screen, and only the form knows that (see `registerValues`).
    */
-  review?: boolean;
-  /** Called when Save & Run should open the run dialog instead of running the step (see `review`). */
-  onReview?: (values: Record<string, unknown>) => void;
-  /** Called when the Review & run box is changed: the pane keeps the choice for every step. */
-  onReviewChange?: (on: boolean) => void;
-  /** Called with the path a successful run produced, so the pane can move on to the next step. */
-  onAdvanced: (path: string[]) => void;
-  /** Called with the node id a run produced, once it succeeded. */
-  onRan: (nodeId: string) => void;
+  onValues: (depth: number, read: (() => Record<string, unknown>) | null) => void;
+  /**
+   * Called when this form starts or stops **differing from what the room ran** (see `edited`), so the pane
+   * can check the step and the path below it: a changed step has to run again.
+   */
+  onEdited?: (depth: number, edited: boolean) => void;
+  /**
+   * Whether this step is among those the pane's Save & Run runs. A step with no box to tick (a tool that
+   * works through its own form, or one this group does not declare) keeps these at their defaults.
+   */
+  checked?: boolean;
+  /** Called when this step's box is ticked or unticked. */
+  onCheck?: () => void;
+  /** Whether the room does not report this step live, so the row says it needs a run. */
+  needsRun?: boolean;
+  /** Whether the pane's run is on this step now. */
+  running?: boolean;
   /** Whether this element describes a step not created yet: the tutorial anchors Save & Run here. */
   anchor?: boolean;
   /** Whether this element's level holds no configuration yet: the *first* step there, which the sample seeds. */
@@ -566,41 +851,41 @@ function NdmspcElement({
     : "Delete this step and everything under it";
   const deleteLabel = atRoot ? "Delete this session" : "Delete this step";
 
-  // **Save & Run**: hold the configuration, then create/refresh the step. Identical arguments are the
-  // same instance (the server refreshes it), changed ones are a new instance and come back as a sibling —
-  // which is why the path the server resolved is handed up rather than assumed. Running is also what fills
-  // the server's defaults for the step below, so the pane moves on to it when this succeeds.
-  const commit = () => {
-    if (element.tool === undefined) return;
-    onSave?.(values);
-    // **Review & run**: the configuration is held and the run dialog opens, where the steps to (re)run
-    // are picked and its Execute runs them. Nothing runs here - reviewing first is the whole point.
-    if (review) {
-      onReview?.(values);
-      return;
-    }
-    setBusy(true);
-    setError("");
-    const args = element.depth === 0 ? values : { ...values, path: parentPath };
-    void session
-      .invoke(element.tool.name, args)
-      .then((payload: unknown) => {
-        const failure = failureOf(payload);
-        if (failure !== "") {
-          setError(failure);
-          return;
-        }
-        const created = createdPathOf(payload);
-        if (created !== undefined) {
-          // Say which node the run produced, so the pane can move on to the next step: for a session's
-          // first step that is the session itself, and what follows it exists only once this has run.
-          onRan(created[created.length - 1] ?? "");
-          onAdvanced(created);
-        }
-      })
-      .catch((reason: unknown) => setError(messageOf(reason)))
-      .finally(() => setBusy(false));
-  };
+  // What this form holds, read on demand by the pane's Save & Run: the values above are derived on every
+  // render, and the ref carries the latest one to whoever registered (see `onValues`). Written after the
+  // render rather than during it — a form's values are read on a click, never in the same pass that made
+  // them.
+  const latest = useRef(values);
+  useEffect(() => {
+    latest.current = values;
+  });
+  useEffect(() => {
+    onValues(element.depth, () => latest.current);
+    return () => onValues(element.depth, null);
+  }, [onValues, element.depth]);
+
+  /**
+   * Whether the user has **changed** this step's configuration — by typing into it, not by the form simply
+   * holding more than the node does.
+   *
+   * The comparison is the node's own arguments against those plus what was typed (`typed`), and nothing
+   * else: `values` also carries the schema's seed defaults and the room's live defaults, which a step the
+   * user never touched has as well. Comparing against `values` made every first step — and every step whose
+   * tool republishes a live default — read as edited the moment it rendered, which checked the whole branch
+   * for no reason.
+   *
+   * A change needs a run again (the room would otherwise redraw what it already has), and the pane turns
+   * that into checking this step and every step below it.
+   */
+  const edited = !sameArguments({ ...element.values, ...typed }, element.values);
+  // Reported only when the answer **changes**: the pane's handler is rebuilt every render (it closes over
+  // the branch), so running this effect on identity alone would report the same answer over and over.
+  const toldEdited = useRef<boolean | null>(null);
+  useEffect(() => {
+    if (toldEdited.current === edited) return;
+    toldEdited.current = edited;
+    onEdited?.(element.depth, edited);
+  }, [onEdited, element.depth, edited]);
 
   const remove = () => {
     setBusy(true);
@@ -642,6 +927,19 @@ function NdmspcElement({
             : {})}
       >
         <div className="flex items-center gap-1.5" data-tour="own-step">
+          {/* What the pane's one Save & Run runs: the step itself and, by the suffix rule, everything
+              below it. Before the name, so the row reads «this one runs» → what it is. */}
+          {onCheck === undefined ? null : (
+            <input
+              type="checkbox"
+              className="h-3.5 w-3.5 shrink-0 accent-primary"
+              checked={checked}
+              onChange={onCheck}
+              title={checked ? "This step runs — uncheck to leave it out" : "Run this step"}
+              aria-label={`Run ${short}`}
+            />
+          )}
+          {running ? <Loader2 className="h-3 w-3 shrink-0 animate-spin text-primary" /> : null}
           {/* The step's own name opens and closes it, as the chevron at the row's end does. */}
           <button
             type="button"
@@ -734,6 +1032,16 @@ function NdmspcElement({
               ))}
             </SelectContent>
           </Select>
+          {/* Whether the room reports this step live, when it does not: the one fact that decides whether
+              there is anything to run, said as colour rather than as another word on the row. */}
+          {needsRun ? (
+            <span
+              className="shrink-0 rounded-full bg-amber-500/10 px-1.5 py-0.5 text-[9px] tracking-wide text-amber-600 uppercase"
+              title="Not on the server — checking it and pressing Save & Run brings it back"
+            >
+              needs run
+            </span>
+          ) : null}
           {readOnly || here === undefined ? null : confirming ? (
             <>
               <Button
@@ -840,87 +1148,27 @@ function NdmspcElement({
         ) : null}
       </div>
 
-      {/* What the step recorded, and what running it does, sit under the same rule but outside the step the
-          tour frames (`step-block` above): a click meant for the tour's card must not be able to land on
-          Save & Run while a tour is still explaining the step. */}
+      {/* What the step recorded, under the same rule but outside the step the tour frames (`step-block`
+          above). The run itself is the pane's, below the last step — one Save & Run for the steps that are
+          checked, rather than one per step. */}
       {open ? (
         <div className="ml-1 space-y-3 border-l border-primary/10 pb-2 pl-3">
           {/* What the step recorded for itself — the layer a drill landed on, the object a browser step
-              picked — above the run control: it is read before deciding to run the step, and it is kept
-              behind its own heading so it costs one line when it is not being read. */}
+              picked — read before deciding whether to run the step, and kept behind its own heading so it
+              costs one line when it is not being read. */}
           {element.state === undefined ? null : (
             <Disclosure title="State">
               <JsonTree value={element.state} />
             </Disclosure>
           )}
 
-          {/* A step that works through its own form has nothing to run: its tool says so, and the button
-            and its note stay out (a click in the form is what does the work). A read-only link has none
-            either: the room would refuse the run, so offering it would only promise what it cannot do. */}
-          <div className="flex flex-wrap items-center gap-2">
-            {readOnly || element.tool?.runButton === false ? null : (
-              <>
-                <Button
-                  type="button"
-                  size="sm"
-                  disabled={busy || element.tool === undefined}
-                  onClick={commit}
-                  title={
-                    review
-                      ? `Hold ${element.action} and open the run dialog to choose the steps to run`
-                      : `Save and run ${element.action}`
-                  }
-                  {...(anchor ? { "data-tour": "save-run" } : {})}
-                >
-                  {busy ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <Play className="h-3.5 w-3.5" />
-                  )}
-                  {review ? "Review & Run" : "Save & Run"}
-                </Button>
-                {/* Beside the button because that is exactly what it changes: on, Save & Run becomes
-                    Review & Run — it holds this step's configuration and opens the run dialog, where the
-                    steps to (re)run are picked, rather than running it there and then. On by default, and
-                    off on the first step: that one starts the combination, so there is nothing to review
-                    until it has run. */}
-                <label
-                  className="flex items-center gap-1.5 text-[10px] tracking-wide text-muted-foreground uppercase"
-                  title="Review before running: open the run dialog so the steps to (re)run can be picked"
-                >
-                  <input
-                    type="checkbox"
-                    className="h-3.5 w-3.5 accent-primary"
-                    checked={review}
-                    onChange={(event) => onReviewChange?.(event.target.checked)}
-                  />
-                  Review
-                </label>
-              </>
-            )}
-          </div>
-
+          {/* A refusal from the form's own controls (a click the room would not do): the run's own reason
+              is the pane's to show, since the run is its. */}
           {error !== "" ? <p className="text-[10px] text-destructive">{error}</p> : null}
         </div>
       ) : null}
     </div>
   );
-}
-
-/** Whether two open-step sets hold the same levels. */
-function sameOpen(a: ReadonlySet<number>, b: ReadonlySet<number>): boolean {
-  if (a.size !== b.size) return false;
-  for (const depth of a) if (!b.has(depth)) return false;
-  return true;
-}
-
-/**
- * Whether this step **starts a combination**: the first level — its root *is* the session, and running it is
- * what makes the combination, so there is nothing yet to review. Review & run starts **off** there; every
- * step inside a combination starts on.
- */
-function startsCombination(element: StackElement): boolean {
-  return element.depth === 0;
 }
 
 /**

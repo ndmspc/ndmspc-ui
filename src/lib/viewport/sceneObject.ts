@@ -103,6 +103,23 @@ export function sceneTreeLevels(nested: unknown): number {
   return deepest;
 }
 
+/**
+ * Whether an export is a *nested drawing* — a tree with children, or one carrying parameter arrays.
+ *
+ * A mapping's export always carries `fArrays` (one per parameter), and one with more than one level carries
+ * `children` as well. Either makes it something only NDMVR draws properly: JSROOT sees a histogram, not the
+ * hierarchy or the arrays a mapping is read through.
+ */
+export function sceneIsNested(nested: unknown): boolean {
+  if (nested === null || typeof nested !== "object") return false;
+  const record = nested as Record<string, unknown>;
+  for (const key of ["children", "fArrays"]) {
+    const value = record[key];
+    if (value !== undefined && value !== null) return true;
+  }
+  return false;
+}
+
 /** The file stem for an exported object: its ROOT name when it has one, else the fallback. */
 export function sceneExportName(object: unknown, fallback: string): string {
   const name =
