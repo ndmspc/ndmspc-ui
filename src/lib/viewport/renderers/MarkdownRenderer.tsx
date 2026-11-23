@@ -22,6 +22,7 @@ import { useEffect, useRef, useState } from "react";
 import { highlightToHtml, isCpp } from "../../components/common/highlight";
 import { messageOf } from "../../tools";
 import { drawDiagram } from "./mermaid";
+import TextActions from "./TextActions";
 import type { NdmspcRendererProps } from "./index";
 
 /** The slice of `marked` this renderer uses. */
@@ -155,13 +156,24 @@ export default function MarkdownRenderer({ object }: NdmspcRendererProps) {
 
   if (error !== "") return <p className="text-[11px] text-destructive">{error}</p>;
   return (
-    <div
-      ref={container}
-      className={MARKDOWN_CLASS}
-      // `html` has been through `sanitize`, which is what makes this safe to set.
-      dangerouslySetInnerHTML={{ __html: html }}
-    />
+    // The actions ride in the corner of the scroll area, so a long table still offers them without the
+    // reader scrolling back up; `relative` is what they are positioned against.
+    <div className="relative h-full w-full overflow-auto">
+      <TextActions text={text} filename={downloadName(object)} type="text/markdown" />
+      <div
+        ref={container}
+        className={MARKDOWN_CLASS}
+        // `html` has been through `sanitize`, which is what makes this safe to set.
+        dangerouslySetInnerHTML={{ __html: html }}
+      />
+    </div>
   );
+}
+
+/** What a markdown pane's download is called: the object's own name, else its tab's. */
+function downloadName(object: NdmspcRendererProps["object"]): string {
+  const name = typeof object.label === "string" && object.label !== "" ? object.label : "message";
+  return `${name}.md`;
 }
 
 /** Elements that can execute or load something: dropped with their contents. */

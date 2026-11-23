@@ -195,6 +195,36 @@ export class NdmspcPadSource {
   }
 
   /**
+   * Restate a session's drawings from scratch, keeping the tab each pad is showing.
+   *
+   * A replay is the room reading its drawings back — a state frame, a session re-subscribed — and not the
+   * reader moving, so it must not put them back on the first layer: that is the tab they clicked away
+   * from. A tab the replay no longer carries falls back to whatever the placements themselves showed.
+   */
+  replay(envelopes: unknown[]): void {
+    const shownTab = new Map(this.layout.pads.map((pad) => [pad.id, pad.activeTabId]));
+    this.layout = { ...this.layout, pads: [] };
+    if (envelopes.length > 0) this.handle({ pad: envelopes });
+    else this.publish();
+
+    const kept = new Map<string, string>();
+    const pads = this.layout.pads.map((pad) => {
+      const tabId = shownTab.get(pad.id);
+      if (tabId === undefined || !pad.tabs.some((tab) => tab.id === tabId)) return pad;
+      kept.set(pad.id, tabId);
+      return { ...pad, activeTabId: tabId };
+    });
+    if (kept.size === 0) return;
+
+    this.layout = { ...this.layout, pads };
+    const activeTab = this.active === undefined ? undefined : kept.get(this.active.padId);
+    if (this.active !== undefined && activeTab !== undefined) {
+      this.active = { padId: this.active.padId, tabId: activeTab };
+    }
+    this.publish();
+  }
+
+  /**
    * Pin which tab a pad shows, without changing what it holds. A placement does this for what it puts
    * on screen; a caller does it when the user picks a tab (the pad reports it through
    * `onActiveTabChange`), so the pad and the source never disagree about what is shown.
