@@ -22,6 +22,12 @@ export const LEVELS_UNSET = -1;
 /** A level: the bins one navigator level projects onto. */
 export type Levels = number[][];
 
+/**
+ * How the bins of one level read: in the list's own order (`"list"`, the default), or in the order they
+ * were picked (`"pick"`).
+ */
+export type LevelsOrder = "list" | "pick";
+
 /** One bin as the editor reads it: an integer, or zero when it is not a number at all. */
 export function toBin(value: unknown): number {
   const number = typeof value === "number" ? value : Number(value);
@@ -113,6 +119,27 @@ export function maxItemsFor(property: Record<string, unknown>): number {
   const items = asObject(property["items"]);
   const inner = items === undefined ? undefined : asObject(items["items"]);
   return inner?.["type"] === "integer" ? LEVELS_INTEGER_MAX_ITEMS : LEVELS_MAX_ITEMS;
+}
+
+/**
+ * The order a levels property asks its bins to read in (`order`): `"pick"` keeps the order the bins were
+ * picked in, which becomes the order the projection's axes take; anything else is the list's own order.
+ */
+export function levelsOrderOf(property: Record<string, unknown>): LevelsOrder {
+  return property["order"] === "pick" ? "pick" : "list";
+}
+
+/**
+ * What one row's picked bins become, before they are written: the axes as they were picked or in the
+ * list's order, bounded by what the level may hold.
+ *
+ * Two orders are the tool's to ask for. The list's (`"list"`) is what a navigator compares by, and what the
+ * form has always sent; the pick's (`"pick"`) is what a tool that reads the row as a projection wants —
+ * `[[0, 1, 2]]` picked as `1, 0, 2` is sent as `[[1, 0, 2]]`, so the histogram's axes follow the pick.
+ */
+export function toRow(picked: unknown[], order: LevelsOrder, maxItems: number): number[] {
+  const bins = picked.map((one) => toBin(one));
+  return (order === "pick" ? bins : bins.sort((left, right) => left - right)).slice(0, maxItems);
 }
 
 /**
