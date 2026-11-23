@@ -62,12 +62,14 @@ import {
   freeIndex,
   isLevels,
   LEVELS_UNSET,
+  levelsOrderOf,
   maxItemsFor,
   removeItem,
   removeLevel,
   setItem,
   toBin,
   toLevels,
+  toRow,
   withoutTaken,
 } from "./levels";
 import {
@@ -1426,6 +1428,9 @@ function TableCell({
  * built: **Multi** (one multi-select of the axes — where it starts), **Names** (one select an axis) or
  * **IDs** (the numbers). The value is the row's axis indices either way, so the three are interchangeable
  * and nothing downstream knows which one was used.
+ *
+ * The property may also say the order a row reads in (`order`): the list's own, or — for a tool that reads
+ * the row as a projection — the order the axes were **picked** in (see `toRow`).
  */
 type LevelsView = "multi" | "names" | "ids";
 
@@ -1576,14 +1581,16 @@ function LevelsField({
                 // Nothing chosen shows as nothing selected: the not-chosen marker is no option of the list.
                 value={items.filter((one) => one >= 0).map(String)}
                 disabled={disabled}
-                // The axes keep the order the list shows them, and a pick past the bound is dropped rather
-                // than silently making a projection of more axes than an object can project onto. Unique
-                // axes are taken off the other rows — a row may not hold one another already has.
+                // The axes keep the order the property asks for — the list's, or the one they were picked
+                // in — and a pick past the bound is dropped rather than silently making a projection of
+                // more axes than an object can project onto. Unique axes are taken off the other rows — a
+                // row may not hold one another already has.
                 onChange={(picked) => {
-                  const chosen = (Array.isArray(picked) ? picked.map(String) : [])
-                    .map((one) => toBin(one))
-                    .sort((left, right) => left - right)
-                    .slice(0, maxItems);
+                  const chosen = toRow(
+                    Array.isArray(picked) ? picked : [],
+                    levelsOrderOf(property),
+                    maxItems,
+                  );
                   onChange(keepUnique(withRow(level, chosen), level, chosen));
                 }}
               />

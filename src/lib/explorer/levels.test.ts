@@ -7,12 +7,14 @@ import {
   freeIndex,
   isLevels,
   LEVELS_UNSET,
+  levelsOrderOf,
   maxItemsFor,
   removeItem,
   removeLevel,
   setItem,
   toBin,
   toLevels,
+  toRow,
   withoutTaken,
 } from "./levels";
 
@@ -123,5 +125,31 @@ describe("levels against the axes the object has", () => {
   it("leaves the levels alone when it does not know the axes", () => {
     // No axis names published: nothing says which indices exist, so nothing is guessed away.
     expect(clampLevels([[0, 9]], 0, 10)).toEqual([[0, 9]]);
+  });
+});
+
+describe("the order a row's bins read in", () => {
+  it("reads the order the property asks for, list order by default", () => {
+    expect(levelsOrderOf({ order: "pick" })).toBe("pick");
+    expect(levelsOrderOf({ order: "list" })).toBe("list");
+    // A property saying nothing keeps the order the editor has always sent.
+    expect(levelsOrderOf({})).toBe("list");
+    expect(levelsOrderOf({ order: "whatever" })).toBe("list");
+  });
+
+  it("sorts a picked row into list order by default", () => {
+    expect(toRow(["1", "0", "2"], "list", 3)).toEqual([0, 1, 2]);
+    expect(toRow([2, 1, 0], "list", 10)).toEqual([0, 1, 2]);
+  });
+
+  it("keeps the order the bins were picked in when the property asks for it", () => {
+    // What a projection reads: `[[0, 1, 2]]` picked as 1, 0, 2 is sent as `[[1, 0, 2]]`.
+    expect(toRow(["1", "0", "2"], "pick", 3)).toEqual([1, 0, 2]);
+    expect(toRow([2, 0, 1], "pick", 10)).toEqual([2, 0, 1]);
+  });
+
+  it("still bounds the row to what the level may hold, in either order", () => {
+    expect(toRow([2, 0, 1], "list", 2)).toEqual([0, 1]);
+    expect(toRow([2, 0, 1], "pick", 2)).toEqual([2, 0]);
   });
 });
