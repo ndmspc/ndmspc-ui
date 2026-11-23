@@ -97,9 +97,17 @@ export function useNdmspcViewport(
     // `clear()` keeps a pad in its cell, so clearing alone would leave the previous session's cells and
     // add this session's on top (a session with one pad would show the last one's left behind).
     const show = (name: string) => {
+      const previous = showingSession.current;
       showingSession.current = name;
-      source.setLayout({ ...source.getState().layout, pads: [] });
       const kept = groupPads(padsBySession.current, name);
+      // A replay of the session already on screen is the room reading its drawings back, not the reader
+      // moving — so it keeps the tab each pad is showing (`replay`). Only a *switch* starts from nothing
+      // and lets the placements choose, which is what makes a switch a switch rather than an append.
+      if (previous !== "" && previous === name) {
+        source.replay(kept);
+        return;
+      }
+      source.setLayout({ ...source.getState().layout, pads: [] });
       if (kept.length > 0) source.handle({ pad: kept });
     };
     show(shown);

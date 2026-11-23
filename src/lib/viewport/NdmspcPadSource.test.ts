@@ -320,6 +320,33 @@ describe("the shown tab", () => {
     expect(source.getState().layout.pads[0]?.activeTabId).toBe("second");
   });
 
+  it("keeps the tab a drill revealed when the room reads its drawings back", () => {
+    // A drill moves the pad on to the deeper layer; a state frame then replays the session's drawings.
+    // A replay is not the reader moving, so it must not put the pad back on the first layer.
+    const source = new NdmspcPadSource();
+    const layers = [
+      { pad: "pad2", tab: "Top", kind: "log", value: ["a"] },
+      { pad: "pad2", tab: "Deeper", kind: "log", value: ["b"] },
+    ];
+    source.handle({ pad: layers });
+    source.handle({
+      reveal: true,
+      pad: { pad: "pad2", tab: "Deeper", kind: "log", value: ["b2"] },
+    });
+    expect(source.getState().layout.pads[0]?.activeTabId).toBe("deeper");
+
+    source.replay(layers);
+    expect(source.getState().layout.pads[0]?.activeTabId).toBe("deeper");
+  });
+
+  it("takes the first tab back when the replay does not carry the shown one", () => {
+    // Nothing else is on offer: the pad cannot point at a tab that is gone.
+    const source = new NdmspcPadSource();
+    source.handle({ pad: { pad: "pad2", tab: "Gone", kind: "log", value: ["a"] } });
+    source.replay([{ pad: "pad2", tab: "Fresh", kind: "log", value: ["b"] }]);
+    expect(source.getState().layout.pads[0]?.activeTabId).toBe("fresh");
+  });
+
   it("drops the previous drawing when an envelope says replace", () => {
     // A server that composes the whole picture itself (the browser's overlay canvas, which already
     // holds every curve) marks the envelope `replace`, so the pad ends up with just that drawing rather

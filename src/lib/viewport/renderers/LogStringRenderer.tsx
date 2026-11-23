@@ -11,6 +11,7 @@ import JsonRenderer from "./JsonRenderer";
 import MarkdownRenderer from "./MarkdownRenderer";
 import MermaidRenderer from "./MermaidRenderer";
 import { logStringOf } from "./logString";
+import TextActions from "./TextActions";
 import type { NdmspcRendererProps } from "./index";
 
 export default function LogStringRenderer({ object }: NdmspcRendererProps) {
@@ -29,10 +30,15 @@ export default function LogStringRenderer({ object }: NdmspcRendererProps) {
   }
 
   // `txt`, and anything the room names that is not one of the above: the message as it was written. A
-  // format that is not rendered as its own is shown as text rather than not at all.
+  // format that is not rendered as its own is shown as text rather than not at all. The text itself is
+  // worth taking away — a tool's log, a report — so it offers copy and download like the markdown pane.
+  const name = object.label !== undefined && object.label !== "" ? object.label : "message";
   return (
-    <pre className="h-full w-full overflow-auto p-2 font-mono text-[11px] whitespace-pre-wrap break-words text-foreground">
-      {text}
-    </pre>
+    <div className="relative h-full w-full overflow-auto">
+      <TextActions text={text} filename={`${name}.txt`} title={name} />
+      <pre className="h-full w-full overflow-auto p-2 font-mono text-[11px] whitespace-pre-wrap break-words text-foreground">
+        {text}
+      </pre>
+    </div>
   );
 }
