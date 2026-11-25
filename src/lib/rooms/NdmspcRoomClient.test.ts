@@ -150,6 +150,48 @@ describe("NdmspcRoomClient usage statistics", () => {
     ]);
   });
 
+  it("asks for the caller's own rows when the scope is 'me'", async () => {
+    const { calls, client } = clientRecording((name) =>
+      name === "ndmspc_stats_users"
+        ? { users: [{ user: "alice", roomSeconds: 60, roomSessions: 1 }] }
+        : { enabled: true, scope: "me" },
+    );
+
+    const summary = await client.stats("24h", "me");
+    const rows = await client.statsUsers("24h", "me");
+
+    expect(calls[0]).toMatchObject({
+      name: "ndmspc_stats_summary",
+      args: { method: "GET", range: "24h", scope: "me" },
+    });
+    expect(calls[1]).toMatchObject({
+      name: "ndmspc_stats_users",
+      args: { method: "GET", range: "24h", scope: "me" },
+    });
+    expect(summary.scope).toBe("me");
+    expect(rows.map((row) => row.user)).toEqual(["alice"]);
+  });
+
+  it("sends no scope when everyone is asked for", async () => {
+    const { calls, client } = clientRecording(() => ({ enabled: true }));
+
+    await client.stats("24h");
+
+    expect(calls[0]?.args).not.toHaveProperty("scope");
+  });
+
+  it("names a person when an admin narrows to one user", async () => {
+    const { calls, client } = clientRecording(() => ({ enabled: true, user: "bob" }));
+
+    const summary = await client.stats("24h", "all", "bob");
+
+    expect(calls[0]).toMatchObject({
+      name: "ndmspc_stats_summary",
+      args: { method: "GET", range: "24h", scope: "all", user: "bob" },
+    });
+    expect(summary.user).toBe("bob");
+  });
+
   it("reports a tab's presence and exports the raw rows", async () => {
     const { calls, client } = clientRecording((name) =>
       name === "ndmspc_stats_export" ? { type: "users", csv: "ts,event\n1,connect\n" } : {},

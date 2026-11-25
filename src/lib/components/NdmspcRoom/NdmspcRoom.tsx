@@ -63,6 +63,7 @@ import { clearTourContext, countDraw, openHelp, setTourContext, startToolTour } 
 import { useNdmspcRoom } from "../../react/useNdmspcRoom";
 import { useRoomLifecycle } from "../../react/useRoomLifecycle";
 import { useOptionalNdmspcAuth } from "../../react/useOptionalNdmspcAuth";
+import { useAttentionPulse } from "../../react/useAttentionPulse";
 import { MAX_RECONNECT_ATTEMPTS, roomApiPath, roomIdOf, roomRouterBaseOf } from "../../room";
 import type { NdmspcMessageHandler, NdmspcRoomFile, NdmspcWsPhase } from "../../room";
 import type { NdmspcRoomAccess, NdmspcRoomAccessLevel } from "../../rooms/types";
@@ -94,6 +95,9 @@ import RoomStatusPanel from "./RoomStatusPanel";
 /** Default `/api` endpoint, matching `ndmspc-server`'s own default port. */
 export const NDMSPC_ROOM_DEFAULT_API_URL = "http://localhost:8080/api";
 
+/** How long the Connect button keeps its rings: enough to be noticed, then the button settles. */
+const CONNECT_PULSE_MS = 5000;
+
 export interface NdmspcRoomProps {
   /** Room API base URL, e.g. `http://localhost:8080/api`. */
   apiUrl?: string;
@@ -108,9 +112,9 @@ export interface NdmspcRoomProps {
   /** Extra websocket message handlers, tried before the built-in ones. */
   handlers?: NdmspcMessageHandler[];
   /**
-   * Which tool panel the room shows: `"group"` (`NdmspcGroupTools`, tools
-   * picked by name-prefix group) or `"mcp"` (`NdmspcMcpTools`, one flat list).
-   * Defaults to `"group"`.
+   * The view a browser that has no saved state starts in: `"group"` (`NdmspcGroupTools`, the shown
+   * group's own list), `"mcp"` (`NdmspcMcpTools`, one flat list of every tool), or `"explorer"`.
+   * Defaults to `"group"`; the pane's own selector switches freely between the three.
    */
   toolsView?: NdmspcToolsView;
   /**
@@ -508,8 +512,8 @@ export default function NdmspcRoom({
   // another, and a focus a tour left is dropped with it. A read-only link binds **following only**: it takes
   // no branch of its own, so its pane tracks the room's active step instead of a pick that stopped moving.
   useEffect(() => {
-    bindCombinationState(roomId, readOnly);
-  }, [roomId, readOnly]);
+    bindCombinationState(roomId, readOnly, toolsView);
+  }, [roomId, readOnly, toolsView]);
 
   // Whether the deployment has a newer image than this room runs, and whether the room will move to it by
   // itself: read from the router while the room is open, because the room cannot say it - what it reports
@@ -609,6 +613,9 @@ export default function NdmspcRoom({
   // and the URL field is locked, so it can only be changed once disconnected.
   const connectionActive =
     connected || room$.phase === "connecting" || room$.phase === "authenticating";
+  // The disconnected Connect button draws the eye for a few seconds — a nudge, not a state: a room
+  // left disconnected must not keep flashing.
+  const connectPulse = useAttentionPulse(!connectionActive, CONNECT_PULSE_MS);
 
   // What the room is *doing*: the count of actions it has in flight, which it publishes with every
   // heartbeat. A viewer who did not start the work — a read-only link above all — otherwise cannot
@@ -1337,17 +1344,21 @@ export default function NdmspcRoom({
                 </Button>
               ) : (
                 // A disconnected room has nothing else drawing the eye to the one control that opens
-                // it, so the button pulses the way Create does on an empty rooms list — until it is
-                // pressed and the room connects.
+                // it, so the button pulses the way Create does on an empty rooms list — for a few
+                // seconds after it appears, then it settles.
                 <span className="relative inline-flex">
-                  <span
-                    aria-hidden
-                    className="pointer-events-none absolute inset-0 rounded-lg bg-primary/30 motion-safe:animate-ping [animation-duration:3.5s]"
-                  />
-                  <span
-                    aria-hidden
-                    className="pointer-events-none absolute inset-0 rounded-lg bg-primary/20 motion-safe:animate-ping [animation-delay:1.4s] [animation-duration:3.5s]"
-                  />
+                  {connectPulse ? (
+                    <>
+                      <span
+                        aria-hidden
+                        className="pointer-events-none absolute inset-0 rounded-lg bg-primary/30 motion-safe:animate-ping [animation-duration:3.5s]"
+                      />
+                      <span
+                        aria-hidden
+                        className="pointer-events-none absolute inset-0 rounded-lg bg-primary/20 motion-safe:animate-ping [animation-delay:1.4s] [animation-duration:3.5s]"
+                      />
+                    </>
+                  ) : null}
                   <Button
                     type="button"
                     variant="outline"
@@ -2156,7 +2167,6 @@ export default function NdmspcRoom({
           key={`room-pane-${paneCloseSignal}`}
           apiUrl={activeUrl}
           session={room$.session}
-          toolsView={toolsView}
           readOnly={readOnly}
           onToolTour={startToolTour}
           onHelp={openHelp}

@@ -207,6 +207,7 @@ function toTool(value: unknown): NdmspcMcpTool {
   const inputSchema = tool["inputSchema"];
   const title = asString(tool["title"]);
   const dependsOn = dependsOnOf(tool["_meta"]);
+  const root = rootOf(tool["_meta"]);
   const runButton = runButtonOf(tool["_meta"]);
   const explorer = explorerOf(tool["_meta"]);
   const tutorials = tutorialsOf(tool["_meta"]);
@@ -222,6 +223,7 @@ function toTool(value: unknown): NdmspcMcpTool {
     inputSchema: isRecord(inputSchema) ? inputSchema : {},
     ...(title === "" ? {} : { title }),
     ...(dependsOn.length === 0 ? {} : { dependsOn }),
+    ...(root ? { root: true } : {}),
     ...(runButton ? {} : { runButton: false }),
     ...(explorer ? {} : { explorer: false }),
     ...(tutorials.length === 0 ? {} : { tutorials }),
@@ -335,6 +337,11 @@ function dependsOnOf(meta: unknown): string[] {
   return asArray(meta["ndmspc.io/dependsOn"]).filter(
     (value): value is string => typeof value === "string",
   );
+}
+
+/** Whether a tool published that it starts a combination on its own (`_meta["ndmspc.io/root"]`). */
+function rootOf(meta: unknown): boolean {
+  return isRecord(meta) && meta["ndmspc.io/root"] === true;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

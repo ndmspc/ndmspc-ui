@@ -5,15 +5,26 @@
  * `panel` (the rooms view's Usage section, admin detail included) and `page` (a full view).
  *
  * The numbers come from the router's `ndmspc/stats/summary` (and, for an admin, `/users` and
- * `/export`). A `public` instance reads the aggregate summary over plain HTTP, without a token:
- * that is what the sign-in page shows, so the answer never carries a user name.
+ * `/export`). `scope="me"` asks the router to narrow the answer to the caller's own sessions and
+ * rooms, which is what a non-admin sees; the router decides who "me" is, so the pane never names
+ * anybody. A `public` instance reads the aggregate summary over plain HTTP, without a token: that
+ * is what the sign-in page shows, so the answer never carries a user name.
  */
 import { BarChart3, Download, Info, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
-import { NdmspcRoomClient, statsSummaryFromPayload } from "../../rooms/NdmspcRoomClient";
+import {
+  NdmspcRoomClient,
+  NdmspcRoomError,
+  statsSummaryFromPayload,
+} from "../../rooms/NdmspcRoomClient";
 import { roomBaseUrl } from "../../rooms/url";
-import type { NdmspcStatsRange, NdmspcStatsSummary, NdmspcStatsUser } from "../../rooms/types";
+import type {
+  NdmspcStatsRange,
+  NdmspcStatsScope,
+  NdmspcStatsSummary,
+  NdmspcStatsUser,
+} from "../../rooms/types";
 import { cn } from "../../utils";
 import { Button } from "../ui/button";
 import { formatAge, formatBucket, formatCount, formatDuration } from "./format";
@@ -31,6 +42,19 @@ export interface NdmspcStatsProps {
    * `undefined` asks and hides it when the router refuses (the stats tab does not know).
    */
   admin?: boolean;
+  /**
+   * Who the numbers are about. `all` (the default) is everyone the router recorded; `me` is this
+   * caller's own sessions and the rooms they own, which is what a non-admin sees. An explicit
+   * `admin={false}` implies `me`.
+   */
+  scope?: NdmspcStatsScope;
+  /**
+   * The identity to assert when nothing verifies the request - a deployment with no login acts as
+   * this name, and the router scopes `me` to it.
+   */
+  owner?: string;
+  /** The email that goes beside `owner`, for the same reason. */
+  ownerEmail?: string;
   /** Seconds between refreshes while visible. Defaults to 60. */
   refreshSeconds?: number;
   /**
@@ -49,6 +73,9 @@ export default function NdmspcStats({
   variant = "panel",
   public: isPublic = false,
   admin,
+  scope,
+  owner,
+  ownerEmail,
   refreshSeconds = 60,
   showTitle = true,
   className,
@@ -59,6 +86,21 @@ export default function NdmspcStats({
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [exporting, setExporting] = useState("");
+  /**
+   * What the router said about this caller, when the caller was not already known (the statistics
+   * tab): an admin reads everyone, anybody else is shown their own usage.
+   */
+  const [discovered, setDiscovered] = useState<"admin" | "self" | null>(null);
+  /** The person an admin drilled into from the table; "" is everyone. */
+  const [focused, setFocused] = useState("");
+  // Known when the view that mounted this pane already decided; otherwise it is asked once.
+  const role: "admin" | "self" | null =
+    admin === true ? "admin" : admin === false ? "self" : discovered;
+  const personal =
+    focused !== "" ||
+    // Once the router has answered, its scope is what the numbers really are; before that, what the
+    // pane was asked for is the best guess (a caller it cannot name is answered with the aggregate).
+    (summary === null ? role === "self" || scope === "me" : summary.scope === "me");
 
   // A new client when the base or the header provider changes; the provider is read per request,
   // so a token refreshed while this pane is open is used without rebuilding anything.
@@ -67,12 +109,34 @@ export default function NdmspcStats({
       new NdmspcRoomClient({
         baseUrl,
         getAuthHeaders: () => getAuthHeaders?.() ?? {},
+        // A deployment with no login has no token to identify the caller with; the router falls back
+        // to this asserted name, exactly as the room requests do.
+        getOwner: () => owner ?? "",
+        getOwnerEmail: () => ownerEmail ?? "",
       }),
-    [baseUrl, getAuthHeaders],
+    [baseUrl, getAuthHeaders, owner, ownerEmail],
   );
 
   const load = useCallback(async () => {
     setLoading(true);
+    // Who this pane is looking at: an admin sees everyone, everybody else only their own rows. The
+    // statistics tab does not know which it is, so it asks once and remembers the answer.
+    let resolved = role;
+    let probedUsers: NdmspcStatsUser[] | null = null;
+    if (!isPublic && resolved === null && variant !== "strip") {
+      try {
+        probedUsers = await client.statsUsers(range);
+        setUsers(probedUsers);
+        resolved = "admin";
+      } catch (reason) {
+        resolved = reason instanceof NdmspcRoomError && reason.code === "not_admin" ? "self" : null;
+      }
+      setDiscovered(resolved);
+    }
+    const scoped: NdmspcStatsScope =
+      focused === "" && (resolved === "self" || scope === "me") ? "me" : "all";
+    const named = focused === "" ? undefined : focused;
+
     let next: NdmspcStatsSummary | null = null;
     let failure = "";
     if (isPublic) {
@@ -83,9 +147,20 @@ export default function NdmspcStats({
       }
     } else {
       try {
-        next = await client.stats(range);
+        next = await client.stats(range, scoped, named);
       } catch (reason) {
-        failure = messageOf(reason);
+        // "me" needs a name. A deployment with no login and no claimed user (VITE_NDMSPC_ANONYMOUS_USER)
+        // has none, so the pane shows what such a caller may read instead of failing: the aggregate,
+        // which carries counts and never a person.
+        if (scoped === "me" && reason instanceof NdmspcRoomError && reason.code === "no_identity") {
+          try {
+            next = await client.stats(range, "all", named);
+          } catch (fallbackReason) {
+            failure = messageOf(fallbackReason);
+          }
+        } else {
+          failure = messageOf(reason);
+        }
       }
     }
     if (next !== null) {
@@ -94,7 +169,10 @@ export default function NdmspcStats({
     } else {
       setError(failure);
     }
-    if (!isPublic && variant !== "strip" && admin !== false) {
+    if (scoped === "me" || focused !== "" || isPublic) {
+      // A personal pane shows its own totals, not a table of people, and the CSV is admin-only.
+      setUsers(null);
+    } else if (resolved === "admin" && variant !== "strip" && probedUsers === null) {
       try {
         setUsers(await client.statsUsers(range));
       } catch {
@@ -103,7 +181,7 @@ export default function NdmspcStats({
       }
     }
     setLoading(false);
-  }, [admin, baseUrl, client, isPublic, range, variant]);
+  }, [baseUrl, client, focused, isPublic, range, role, scope, variant]);
 
   useEffect(() => {
     // Scheduled rather than called here: the first read updates state, which is the effect's
@@ -155,6 +233,9 @@ export default function NdmspcStats({
   const usersToday = summary.users.last24h;
   const usersWeek = summary.users.last7d;
   const usersMonth = summary.users.last30d;
+  const heading = focused === "" ? (personal ? "My usage" : "Usage") : `Usage for ${focused}`;
+  // "your" only when the pane really is about the reader; a person an admin drilled into is not.
+  const whose = personal && focused === "" ? "your " : "";
 
   if (variant === "strip") {
     return (
@@ -180,14 +261,22 @@ export default function NdmspcStats({
         {showTitle ? (
           <>
             <BarChart3 className="h-4 w-4 text-primary" />
-            <h2 className="text-sm font-semibold">Usage</h2>
+            <h2 className="text-sm font-semibold">{heading}</h2>
           </>
-        ) : null}
+        ) : focused === "" ? null : (
+          // The dialog around this pane already titles itself "Usage"; a drill-down still says who.
+          <h2 className="text-sm font-semibold">{heading}</h2>
+        )}
         <span className="text-[11px] text-muted-foreground">
           {summary.range?.name === "all"
-            ? "all recorded events"
-            : `from ${summary.range?.name ?? range} of recorded events`}
+            ? `all ${whose}recorded events`
+            : `from ${summary.range?.name ?? range} of ${whose}recorded events`}
         </span>
+        {focused === "" ? null : (
+          <Button type="button" size="xs" variant="outline" onClick={() => setFocused("")}>
+            Show everyone
+          </Button>
+        )}
         <div className="ml-auto flex items-center gap-1" role="group" aria-label="Range">
           {RANGES.map((entry) => (
             <Button
@@ -214,30 +303,32 @@ export default function NdmspcStats({
         </div>
       </header>
 
-      <div className="grid gap-2 md:grid-cols-3">
-        <MetricGroup
-          title="Users"
-          items={[
-            {
-              label: "Today",
-              value: formatCount(usersToday),
-              hint: `${formatCount(usersWeek)} this week · ${formatCount(usersMonth)} this month`,
-              description: "Distinct users seen since midnight, in a room or in the rooms UI.",
-            },
-            {
-              label: "In window",
-              value: formatCount(summary.users.distinct),
-              hint: `${formatCount(summary.users.sessions)} session(s)`,
-              description: "Distinct users seen in the selected time window.",
-            },
-            {
-              label: "Sessions",
-              value: formatCount(summary.users.sessions),
-              hint: `${formatCount(summary.users.distinct)} distinct user(s)`,
-              description: "Room sessions in the window: one per user connecting to a room.",
-            },
-          ]}
-        />
+      <div className={cn("grid gap-2", personal ? "md:grid-cols-2" : "md:grid-cols-3")}>
+        {personal ? null : (
+          <MetricGroup
+            title="Users"
+            items={[
+              {
+                label: "Today",
+                value: formatCount(usersToday),
+                hint: `${formatCount(usersWeek)} this week · ${formatCount(usersMonth)} this month`,
+                description: "Distinct users seen since midnight, in a room or in the rooms UI.",
+              },
+              {
+                label: "In window",
+                value: formatCount(summary.users.distinct),
+                hint: `${formatCount(summary.users.sessions)} session(s)`,
+                description: "Distinct users seen in the selected time window.",
+              },
+              {
+                label: "Sessions",
+                value: formatCount(summary.users.sessions),
+                hint: `${formatCount(summary.users.distinct)} distinct user(s)`,
+                description: "Room sessions in the window: one per user connecting to a room.",
+              },
+            ]}
+          />
+        )}
 
         <MetricGroup
           title="Rooms"
@@ -245,24 +336,30 @@ export default function NdmspcStats({
             {
               label: "Active",
               value: formatCount(summary.rooms.active),
-              hint: `${formatCount(summary.rooms.tracked)} held by router · ${formatCount(summary.rooms.opened)} opened in window`,
-              description:
-                "Active counts rooms with at least one user connected right now. Tracked is every room the router currently holds, including idle rooms with nobody connected; opened counts rooms created in the selected window.",
+              hint: personal
+                ? `${formatCount(summary.rooms.tracked)} of yours held · ${formatCount(summary.rooms.opened)} opened in window`
+                : `${formatCount(summary.rooms.tracked)} held by router · ${formatCount(summary.rooms.opened)} opened in window`,
+              description: personal
+                ? "Your rooms with at least one user connected right now. Held is every room of yours the router currently holds, including idle ones; opened counts the rooms you created in the selected window."
+                : "Active counts rooms with at least one user connected right now. Tracked is every room the router currently holds, including idle rooms with nobody connected; opened counts rooms created in the selected window.",
             },
             {
               label: "Room time",
               value: formatDuration(summary.users.avgSessionSeconds),
               note: `n=${formatCount(summary.users.sessions)}`,
               hint: `${formatDuration(summary.users.totalSessionSeconds)} total over ${formatCount(summary.users.sessions)} session(s)`,
-              description:
-                "Average time a user spent in a room per room session (connect to disconnect), not the room's lifetime.",
+              description: personal
+                ? "Average time you spent in a room per room session (connect to disconnect), not the room's lifetime."
+                : "Average time a user spent in a room per room session (connect to disconnect), not the room's lifetime.",
             },
             {
               label: "Room idle",
               value: formatDuration(summary.rooms.avgIdleSeconds),
               note: `n=${formatCount(summary.rooms.intervals)}`,
               hint: `${formatDuration(summary.rooms.totalIdleSeconds)} total over ${formatCount(summary.rooms.intervals)} room interval(s)`,
-              description: "Average time inside a room's open interval when nobody was connected.",
+              description: personal
+                ? "Average time inside one of your rooms' open interval when nobody was connected."
+                : "Average time inside a room's open interval when nobody was connected.",
             },
           ]}
         />
@@ -270,12 +367,20 @@ export default function NdmspcStats({
         <MetricGroup
           title="UI"
           items={[
-            {
-              label: "Users",
-              value: formatCount(summary.ui.distinct),
-              hint: "used the rooms view",
-              description: "Distinct users who used the rooms view in the window.",
-            },
+            personal
+              ? {
+                  label: "Sessions",
+                  value: formatCount(summary.ui.sessions),
+                  hint: "rooms UI tabs opened",
+                  description:
+                    "Your rooms UI sessions in the window: one per tab that reported itself.",
+                }
+              : {
+                  label: "Users",
+                  value: formatCount(summary.ui.distinct),
+                  hint: "used the rooms view",
+                  description: "Distinct users who used the rooms view in the window.",
+                },
             {
               label: "UI time",
               value: sessionDuration(summary.ui.avgSessionSeconds, summary.ui.sessions),
@@ -306,8 +411,10 @@ export default function NdmspcStats({
                 ? "day"
                 : "week"}
           </div>
-          <div className="grid gap-3 md:grid-cols-3">
-            <SeriesChart summary={summary} metric="users" label="Users" color="bg-primary" />
+          <div className={cn("grid gap-3", personal ? "md:grid-cols-2" : "md:grid-cols-3")}>
+            {personal ? null : (
+              <SeriesChart summary={summary} metric="users" label="Users" color="bg-primary" />
+            )}
             <RoomStateChart summary={summary} />
             <SeriesChart
               summary={summary}
@@ -319,14 +426,18 @@ export default function NdmspcStats({
         </div>
       ) : null}
 
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <VersionList title="UI versions" counts={summary.versions.client} />
-        <VersionList title="Server versions" counts={summary.versions.server} />
-        <VersionList title="Room images" counts={summary.versions.imageTag} />
-        <VersionList title="Tools used" counts={summary.tools} />
-      </div>
+      {personal ? (
+        <VersionLine summary={summary} />
+      ) : (
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <VersionList title="UI versions" counts={summary.versions.client} />
+          <VersionList title="Server versions" counts={summary.versions.server} />
+          <VersionList title="Room images" counts={summary.versions.imageTag} />
+          <VersionList title="Tools used" counts={summary.tools} />
+        </div>
+      )}
 
-      {users !== null ? (
+      {!personal && users !== null ? (
         <div className="rounded-lg border border-border/60 p-3">
           <div className="mb-2 flex flex-wrap items-center gap-2">
             <h3 className="text-[11px] font-semibold tracking-wide text-muted-foreground uppercase">
@@ -372,8 +483,15 @@ export default function NdmspcStats({
                 <tbody>
                   {users.map((user) => (
                     <tr key={user.user} className="border-t border-border/40">
-                      <td className="max-w-48 truncate py-1 pr-2" title={user.user}>
-                        {user.user}
+                      <td className="max-w-48 py-1 pr-2">
+                        <button
+                          type="button"
+                          onClick={() => setFocused(user.user)}
+                          title={`Show only ${user.user}'s usage`}
+                          className="block max-w-full truncate text-left underline-offset-2 hover:text-foreground hover:underline"
+                        >
+                          {user.user}
+                        </button>
                       </td>
                       <td className="py-1 pr-2">{formatDuration(user.roomSeconds)}</td>
                       <td className="py-1 pr-2">{formatCount(user.roomSessions)}</td>
@@ -611,6 +729,44 @@ function VersionList({ title, counts }: { title: string; counts: Record<string, 
       )}
     </div>
   );
+}
+
+/**
+ * The versions one caller used: a personal pane has a single reading per version, so a histogram
+ * would be one bar per row. The most-used entry of each is the whole answer.
+ */
+function VersionLine({ summary }: { summary: NdmspcStatsSummary }) {
+  const client = topEntry(summary.versions.client);
+  const server = topEntry(summary.versions.server);
+  if (client === "" && server === "") return null;
+  return (
+    <p className="text-[11px] text-muted-foreground">
+      {client === "" ? null : (
+        <>
+          Client <span className="font-mono text-foreground">{client}</span>
+        </>
+      )}
+      {client !== "" && server !== "" ? " · " : null}
+      {server === "" ? null : (
+        <>
+          Server <span className="font-mono text-foreground">{server}</span>
+        </>
+      )}
+    </p>
+  );
+}
+
+/** The most-seen key of a name -> count histogram ("" when there is none). */
+function topEntry(counts: Record<string, number>): string {
+  let best = "";
+  let bestCount = 0;
+  for (const [name, count] of Object.entries(counts)) {
+    if (count > bestCount) {
+      best = name;
+      bestCount = count;
+    }
+  }
+  return best;
 }
 
 /** The anonymous aggregate summary, read over plain HTTP (the sign-in page's strip). */

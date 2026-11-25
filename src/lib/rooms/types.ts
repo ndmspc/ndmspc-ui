@@ -720,6 +720,13 @@ export interface NdmspcRoomStateSnapshot {
 /** The windows the usage statistics answer for. `all` is everything still on disk. */
 export type NdmspcStatsRange = "24h" | "7d" | "30d" | "all";
 
+/**
+ * Who a statistics answer is about: `all` is everyone the router recorded, `me` is the caller's own
+ * sessions and the rooms they own. The router decides what "me" is from the verified identity, so a
+ * client can never ask for somebody else.
+ */
+export type NdmspcStatsScope = "all" | "me";
+
 /** The window a statistics answer covers. */
 export interface NdmspcStatsWindow {
   name: string;
@@ -797,6 +804,10 @@ export interface NdmspcStatsSummary {
   tools: Record<string, number>;
   series: NdmspcStatsPoint[];
   server?: { name?: string; version?: string; public?: boolean };
+  /** Which caller the answer was narrowed to, as the router reported it. */
+  scope?: NdmspcStatsScope;
+  /** The person an admin narrowed the answer to, as the router reported it. */
+  user?: string;
 }
 
 /** One user's usage in a window (`ndmspc/stats/users`, admins only). */

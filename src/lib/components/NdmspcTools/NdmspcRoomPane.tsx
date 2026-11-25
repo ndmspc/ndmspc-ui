@@ -1,9 +1,9 @@
 /**
  * NDMSPC UI — `NdmspcRoomPane`.
  *
- * What a room shows under its header, in one place: the **view** select (the tools, or the analysis)
- * and the two views themselves. It is deliberately thin — a selector, the tools panel and the
- * Explorer, nothing else — so how a room is laid out can be decided on its own later.
+ * What a room shows under its header, in one place: the **view** select (the MCP tools, the group's
+ * tools, or the Explorer) and the views themselves. It is deliberately thin — a selector, the tools
+ * panels and the Explorer, nothing else — so how a room is laid out can be decided on its own later.
  *
  * The Explorer is kept **mounted and hidden** while the tools are shown, because it follows the room's
  * stream: unmounting it would throw away what it holds and miss a drawing that arrives meanwhile,
@@ -23,7 +23,6 @@ import {
 import { getAutoSave, setAutoSave, subscribeAutoSave } from "../../explorer/autosave";
 import { notify } from "../../notifications";
 import type { NdmspcRoomSession } from "../../room/NdmspcRoomSession";
-import type { NdmspcToolsView } from "../../tools";
 import { groupTools } from "../../tools";
 import { cn } from "../../utils";
 import NdmspcExplorer from "../NdmspcExplorer";
@@ -42,8 +41,6 @@ export interface NdmspcRoomPaneProps {
   apiUrl: string;
   /** The room's session — the one websocket the tree, the inspector, the pads and the tools share. */
   session: NdmspcRoomSession;
-  /** How the tools panel lists tools: grouped by name prefix (the default), or flat. */
-  toolsView?: NdmspcToolsView;
   /** Whether the session may only read: the Explorer offers no writing action. */
   readOnly?: boolean;
   /**
@@ -94,7 +91,6 @@ export interface NdmspcRoomPaneProps {
 export default function NdmspcRoomPane({
   apiUrl,
   session,
-  toolsView = "group",
   readOnly = false,
   group,
   onGroupChange,
@@ -175,18 +171,21 @@ export default function NdmspcRoomPane({
       >
         <span className="text-[10px] tracking-wide text-muted-foreground uppercase">View</span>
         <Select
-          items={{ tools: toolsLabel, explorer: explorerLabel }}
+          items={{ mcp: "MCP tools", group: "Group tools", explorer: explorerLabel }}
           value={view}
           onValueChange={(next: string | null) => {
-            if (next === "tools" || next === "explorer") setView(next);
+            if (next === "mcp" || next === "group" || next === "explorer") setView(next);
           }}
         >
           <SelectTrigger className="h-7 w-36 rounded-sm border-none bg-muted/30 px-2 text-[10px]">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="tools" label={toolsLabel} className="text-[10px]">
-              {toolsLabel}
+            <SelectItem value="mcp" label="MCP tools" className="text-[10px]">
+              MCP tools
+            </SelectItem>
+            <SelectItem value="group" label="Group tools" className="text-[10px]">
+              Group tools
             </SelectItem>
             <SelectItem value="explorer" label={explorerLabel} className="text-[10px]">
               {explorerLabel}
@@ -358,7 +357,7 @@ export default function NdmspcRoomPane({
         </span>
       </div>
 
-      {view === "explorer" ? null : toolsView === "group" ? (
+      {view === "explorer" ? null : view === "group" ? (
         <NdmspcGroupTools
           apiUrl={apiUrl}
           session={session}

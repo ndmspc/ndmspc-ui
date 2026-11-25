@@ -5,9 +5,12 @@ import type { NdmspcRoomSession } from "../room/NdmspcRoomSession";
 import type { NdmspcCombinationNode } from "../room/types";
 import {
   actionOfTool,
+  childTools,
   dispatchFieldAction,
+  explorerTools,
   focusBranchOf,
   refreshStep,
+  rootTools,
   withLiveDefaults,
 } from "./actions";
 
@@ -247,5 +250,40 @@ describe("focusBranchOf", () => {
 
   it("has nowhere to attach when the session has no such prerequisite yet", () => {
     expect(focusBranchOf("browser/browse", [], roots, tools)).toEqual([]);
+  });
+});
+
+describe("which groups take part in the combination tree", () => {
+  const say: NdmspcMcpTool = {
+    name: "hello_world_say",
+    description: "",
+    inputSchema: {},
+    action: "hello/world/say",
+    group: "hello/world",
+  };
+
+  it("leaves a lone action without root out of the tree", () => {
+    expect(explorerTools([say])).toEqual([]);
+    expect(rootTools([say])).toEqual([]);
+  });
+
+  it("takes a root action in, even with nothing depending on it", () => {
+    const tools = [{ ...say, root: true }];
+    expect(explorerTools(tools)).toEqual(tools);
+    expect(rootTools(tools)).toEqual(tools);
+  });
+
+  it("offers the root first and what depends on it below", () => {
+    const more: NdmspcMcpTool = {
+      name: "hello_world_more",
+      description: "",
+      inputSchema: {},
+      action: "hello/world/more",
+      group: "hello/world",
+      dependsOn: ["hello/world/say"],
+    };
+    const tools = [{ ...say, root: true }, more];
+    expect(rootTools(tools).map(actionOfTool)).toEqual(["hello/world/say"]);
+    expect(childTools(tools, "hello/world/say").map(actionOfTool)).toEqual(["hello/world/more"]);
   });
 });
