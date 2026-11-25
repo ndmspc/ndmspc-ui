@@ -238,6 +238,7 @@ export {
   toolNameOf,
   withLiveDefaults,
 } from "./explorer/actions";
+export type { NdmspcRoomView } from "./explorer/state";
 export { NdmspcMcpToolsStore, UNGROUPED_LABEL, groupTools, splitToolName } from "./tools";
 export type {
   NdmspcMcpToolsSnapshot,

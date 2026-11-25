@@ -4,7 +4,7 @@
  * Pure, so the parsing rules can be exercised on their own; `services.ts` is
  * where the environment is actually read.
  */
-import type { NdmspcToolsView } from "@/lib";
+import type { NdmspcRoomView } from "@/lib";
 
 /** A view this build can show. */
 export type NdmspcServiceKey = "rooms" | "room" | "tools" | "pad" | "schema" | "browser" | "stats";
@@ -64,10 +64,12 @@ export function servicesFromEnv(value: string | undefined): NdmspcService[] {
   return services;
 }
 
-/** Parses the tool-panel choice; `undefined` keeps the library default ("group"). */
-export function toolsViewFromEnv(value: string | undefined): NdmspcToolsView | undefined {
+/** Parses the room's view choice; `undefined` keeps the library default ("explorer"). */
+export function toolsViewFromEnv(value: string | undefined): NdmspcRoomView | undefined {
   const normalized = value?.trim().toLowerCase();
-  return normalized === "mcp" || normalized === "group" ? normalized : undefined;
+  return normalized === "mcp" || normalized === "group" || normalized === "explorer"
+    ? normalized
+    : undefined;
 }
 
 /**

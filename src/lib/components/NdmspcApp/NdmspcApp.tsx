@@ -3,7 +3,7 @@ import { useState } from "react";
 import type { NdmspcAuthService } from "../../auth";
 import type { NdmspcAuthConfig } from "../../auth/types";
 import type { NdmspcRoomEntry } from "../../rooms/types";
-import type { NdmspcToolsView } from "../../tools";
+import type { NdmspcRoomView } from "../../explorer/state";
 import NdmspcAuthProvider from "../../react/NdmspcAuthProvider";
 import NdmspcLogin from "../NdmspcLogin/NdmspcLogin";
 import NdmspcRoom from "../NdmspcRoom/NdmspcRoom";
@@ -117,12 +117,12 @@ export interface NdmspcAppProps {
    */
   roomApiUrl?: string;
   /**
-   * Which tool panel the single-room view shows: `"group"` (`NdmspcGroupTools`,
-   * tools picked by name-prefix group) or `"mcp"` (`NdmspcMcpTools`, one flat
-   * list). Defaults to `"group"`; the app feeds it
-   * `VITE_NDMSPC_ROOM_TOOLS_VIEW`.
+   * Which body the single-room view shows: `"explorer"` (`NdmspcExplorer`, the
+   * analysis — the default), `"group"` (`NdmspcGroupTools`, tools picked by
+   * name-prefix group) or `"mcp"` (`NdmspcMcpTools`, one flat list). The app feeds
+   * it `VITE_NDMSPC_ROOM_TOOLS_VIEW`.
    */
-  roomToolsView?: NdmspcToolsView;
+  roomToolsView?: NdmspcRoomView;
   /**
    * Show the signed-in user in the app's own header (rendered by `NdmspcLogin`). Defaults to `true`.
    * Set `false` when the host renders its own toolbar, so the user appears in one place rather than two.
