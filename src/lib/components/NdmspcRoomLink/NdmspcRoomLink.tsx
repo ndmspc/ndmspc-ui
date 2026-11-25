@@ -38,7 +38,7 @@ import NdmspcAuthProvider from "../../react/NdmspcAuthProvider";
 import { NdmspcRoomClient } from "../../rooms";
 import type { NdmspcRoomAccessLevel } from "../../rooms/types";
 import { ROOM_ACCESS_PARAM, ROOM_LEVEL_PARAM, roomServingUrl } from "../../rooms/url";
-import type { NdmspcToolsView } from "../../tools";
+import type { NdmspcRoomView } from "../../explorer/state";
 import { messageOf } from "../../tools";
 import NdmspcLogin from "../NdmspcLogin/NdmspcLogin";
 import { Button } from "../ui/button";
@@ -77,8 +77,8 @@ export interface NdmspcRoomLinkProps {
    */
   auth?: NdmspcAuthConfig;
   authService?: NdmspcAuthService;
-  /** Which tool panel the entered room shows (`NdmspcRoom.toolsView`). */
-  toolsView?: NdmspcToolsView;
+  /** Which body the entered room shows (`NdmspcRoom.toolsView`). */
+  toolsView?: NdmspcRoomView;
   /** Heading for the entered room. Defaults to the room id. */
   title?: string;
   /**

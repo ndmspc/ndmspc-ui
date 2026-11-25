@@ -8,9 +8,9 @@
  * heartbeat, clients) are built in, and a tool that needs its own handling
  * contributes a handler through `handlers`.
  *
- * The tool panel itself is `NdmspcGroupTools` (grouped by name prefix, the
- * default) or `NdmspcMcpTools` (a flat list) — see `toolsView`. Both are handed
- * this room's session, so the panel and the toolbar read one connection.
+ * The room's body is one of three: `NdmspcExplorer` (the analysis — the default),
+ * `NdmspcGroupTools` (grouped by name prefix) or `NdmspcMcpTools` (a flat list) — see `toolsView`.
+ * All are handed this room's session, so the panel and the toolbar read one connection.
  *
  * The room's name opens the router's own account of it (`RoomStatusPanel`) — whose it is, its
  * revision and size, when it was last touched — the same fields the room list shows for a room. A
@@ -56,6 +56,7 @@ import {
   setFocus,
   subscribeCombinationState,
 } from "../../explorer/state";
+import type { NdmspcRoomView } from "../../explorer/state";
 import { getAutoSave } from "../../explorer/autosave";
 import { notify } from "../../notifications";
 import { controlToolName, groupTools, messageOf } from "../../tools";
@@ -70,7 +71,6 @@ import type { NdmspcRoomAccess, NdmspcRoomAccessLevel } from "../../rooms/types"
 import { roomUrlWithToken } from "../../rooms/url";
 import { NdmspcRoomClient } from "../../rooms/NdmspcRoomClient";
 import { ROOM_GONE_EVENT } from "../../rooms/lifecycle";
-import type { NdmspcToolsView } from "../../tools";
 import { cn } from "../../utils";
 import { rememberedSignIn } from "../NdmspcLogin/remember";
 import { formatAge, formatClock } from "../NdmspcRooms/format";
@@ -112,11 +112,12 @@ export interface NdmspcRoomProps {
   /** Extra websocket message handlers, tried before the built-in ones. */
   handlers?: NdmspcMessageHandler[];
   /**
-   * The view a browser that has no saved state starts in: `"group"` (`NdmspcGroupTools`, the shown
-   * group's own list), `"mcp"` (`NdmspcMcpTools`, one flat list of every tool), or `"explorer"`.
-   * Defaults to `"group"`; the pane's own selector switches freely between the three.
+   * The view a browser that has no saved state starts in: `"explorer"` (`NdmspcExplorer`, the
+   * analysis — the default), `"group"` (`NdmspcGroupTools`, the shown group's own list) or `"mcp"`
+   * (`NdmspcMcpTools`, one flat list of every tool). The pane's own selector switches freely between
+   * the three, and a room the browser has visited before starts in the view it was left in.
    */
-  toolsView?: NdmspcToolsView;
+  toolsView?: NdmspcRoomView;
   /**
    * Whether to open the websocket as soon as the room is rendered. Defaults to
    * `true`; `false` leaves the first connect to the user's `Connect`, which the
@@ -308,7 +309,7 @@ export default function NdmspcRoom({
   token,
   getAuthHeaders,
   handlers,
-  toolsView = "group",
+  toolsView = "explorer",
   autoConnect = true,
   accessLevel,
   access,
