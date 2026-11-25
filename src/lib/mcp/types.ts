@@ -22,6 +22,12 @@ export interface NdmspcMcpTool {
    */
   dependsOn?: string[];
   /**
+   * Whether the action starts a combination on its own (`_meta["ndmspc.io/root"]: true`): the group is
+   * then a tree even when nothing depends on it, and this action is its first step. Set by a tool whose
+   * whole job is one form — without it such a group has no tree and appears only in the Tools panel.
+   */
+  root?: boolean;
+  /**
    * Whether the step is run with a Run button; `false` for a tool that works through its own form
    * instead (`_meta["ndmspc.io/run"]: false`, e.g. `browse`, whose tree draws an object on a click).
    * Absent means run, which is what almost every step is.

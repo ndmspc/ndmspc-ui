@@ -30,6 +30,7 @@ import type { LayoutStorage } from "react-resizable-panels";
 
 import { useNdmspcRooms } from "../../react/useNdmspcRooms";
 import { useOptionalNdmspcAuth } from "../../react/useOptionalNdmspcAuth";
+import { useAttentionPulse } from "../../react/useAttentionPulse";
 import type { NdmspcRoomApplyReport, NdmspcRoomChange } from "../../rooms/NdmspcRoomService";
 import { needsUpdateOnEntry, roomAutoUpdate, setRoomAutoUpdate } from "../../rooms/autoUpdate";
 import { noteRoomUpdated } from "../../rooms/justUpdated";
@@ -288,23 +289,11 @@ export default function NdmspcRooms({
   /**
    * The rings on Create: a beat after the view finds itself empty, then a few seconds of them, then
    * quiet. The beat matters — a ring that fires the instant the view paints reads as a glitch rather
-   * than an invitation — and once they have had their turn they stay off, so deleting the last room
-   * does not set them going again.
+   * than an invitation — and they do not run for as long as the list stays empty: the pulse is an
+   * invitation, not a state. A list that fills and empties again pulses again.
    */
-  const [wavesReady, setWavesReady] = useState(false);
-  const [wavesDone, setWavesDone] = useState(false);
   const nothingToShow = count === 0 && rooms.connected && dialog === "none";
-  const showWaves = nothingToShow && wavesReady && !wavesDone;
-  useEffect(() => {
-    if (!nothingToShow || wavesReady) return;
-    const timer = window.setTimeout(() => setWavesReady(true), WAVE_DELAY_MS);
-    return () => window.clearTimeout(timer);
-  }, [nothingToShow, wavesReady]);
-  useEffect(() => {
-    if (!showWaves) return;
-    const timer = window.setTimeout(() => setWavesDone(true), WAVE_MS);
-    return () => window.clearTimeout(timer);
-  }, [showWaves]);
+  const showWaves = useAttentionPulse(nothingToShow, WAVE_MS, WAVE_DELAY_MS);
   // Which row that is: the room the selection names, or the first one when it names none (a fresh
   // view) or names a room the list no longer holds (one that was closed or swept).
   const index =
@@ -829,15 +818,13 @@ export default function NdmspcRooms({
                 ))}
               </div>
             ) : null}
-            {adminView ? (
-              // Reads the list now, and the selected room's session with it - the session is otherwise
-              // read only when the selection changes (see above).
-              <ToolbarButton
-                icon={<BarChart3 className="h-3.5 w-3.5" />}
-                label="Usage"
-                onClick={() => setShowStats((wasOpen) => !wasOpen)}
-              />
-            ) : null}
+            {/* Usage is there for everyone: an admin sees every user, anybody else their own
+                numbers - and a view with no identity at all falls back to the aggregate. */}
+            <ToolbarButton
+              icon={<BarChart3 className="h-3.5 w-3.5" />}
+              label="Usage"
+              onClick={() => setShowStats((wasOpen) => !wasOpen)}
+            />
             <ToolbarButton
               icon={<RotateCw className="h-3.5 w-3.5" />}
               label="Refresh"
@@ -944,8 +931,9 @@ export default function NdmspcRooms({
         </footer>
 
         {/* The router's usage statistics: read only while the dialog is open, so the view costs
-            nothing when nobody is looking at it. */}
-        {adminView && showStats ? (
+            nothing when nobody is looking at it. An admin is shown everyone; anybody else is shown
+            their own sessions and rooms, which the router scopes for them. */}
+        {showStats ? (
           <Dialog
             open
             onOpenChange={(next) => {
@@ -954,9 +942,13 @@ export default function NdmspcRooms({
           >
             <DialogContent className="flex h-[80vh] w-[80vw] max-w-[calc(100vw-2rem)] flex-col gap-0 p-0 sm:max-w-none">
               <DialogHeader className="border-b border-border px-4 py-3">
-                <DialogTitle>Usage</DialogTitle>
+                <DialogTitle>{adminView || owner === "" ? "Usage" : "My usage"}</DialogTitle>
                 <DialogDescription className="text-xs">
-                  What the room router recorded about rooms and the people using them.
+                  {adminView
+                    ? "What the room router recorded about rooms and the people using them."
+                    : owner === ""
+                      ? "What the room router recorded. Sign in to see your own usage."
+                      : "What the room router recorded about you."}
                 </DialogDescription>
               </DialogHeader>
               <div className="min-h-0 flex-1 overflow-auto p-4">
@@ -965,7 +957,10 @@ export default function NdmspcRooms({
                   showTitle={false}
                   baseUrl={baseUrl}
                   getAuthHeaders={getAuthHeaders ?? auth?.getAuthHeaders}
-                  admin={adminView}
+                  admin={adminView ? true : owner === "" ? undefined : false}
+                  scope={adminView ? "all" : owner === "" ? undefined : "me"}
+                  owner={owner}
+                  ownerEmail={email}
                 />
               </div>
             </DialogContent>

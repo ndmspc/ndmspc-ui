@@ -233,6 +233,14 @@ The router is what enforces everything (it holds the same list in `NDMSPC_ROOM_A
 OIDC configured an asserted owner is a convenience rather than a boundary); the view only shows what
 comes back. `ndmspc-room-tui --owner <email>` acts the same way from a terminal.
 
+When the router records usage, the rooms view's **Usage** button opens the statistics pane. An admin
+sees every user the router recorded, and clicking a name in the table narrows the pane to that
+person ("Show everyone" returns); anybody else is shown **My usage** — their own sessions, UI time
+and the rooms they own. The router resolves that scope from the caller's identity (`scope=me`), so
+the page never asks for somebody else's numbers and a non-admin cannot read them. A view with no
+identity at all (no login, and no `VITE_NDMSPC_ANONYMOUS_USER`) has no "me" to show: the pane then
+falls back to the aggregate (counts only, never a name) and says so.
+
 ### UI primitives (shadcn, on Base UI)
 
 The library ships its own shadcn/ui primitives in `src/lib/components/ui/`

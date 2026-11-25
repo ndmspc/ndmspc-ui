@@ -100,16 +100,24 @@ export function refreshStep(
 
 /**
  * The tools that take part in the combination tree: those of any group in which at least one action
- * declares a dependency. A group that declares none keeps its plain, single-session behaviour and
- * has no tree to show.
+ * declares a dependency **or says it starts a combination on its own** (`root`). A group that declares
+ * neither keeps its plain, single-session behaviour and has no tree to show.
  */
 export function explorerTools(tools: NdmspcMcpTool[]): NdmspcMcpTool[] {
   const groups = new Set(
     tools
-      .filter((tool) => (tool.dependsOn ?? []).length > 0)
-      .map((tool) => splitToolName(tool.name).group),
+      .filter((tool) => (tool.dependsOn ?? []).length > 0 || tool.root === true)
+      .map(groupNameOf),
   );
-  return tools.filter((tool) => groups.has(splitToolName(tool.name).group));
+  return tools.filter((tool) => groups.has(groupNameOf(tool)));
+}
+
+/**
+ * The group a tool belongs to: what the server published, else what its name says. The MCP name flattens
+ * `/` to `_`, so the published group is the only correct answer for a name with a subgroup.
+ */
+function groupNameOf(tool: NdmspcMcpTool): string {
+  return tool.group ?? splitToolName(tool.name).group;
 }
 
 /** The actions that start a new combination: the group's actions with no prerequisite. */

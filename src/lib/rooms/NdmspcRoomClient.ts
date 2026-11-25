@@ -35,6 +35,7 @@ import type {
   NdmspcRoomStatus,
   NdmspcRoomUpgrade,
   NdmspcStatsRange,
+  NdmspcStatsScope,
   NdmspcStatsSummary,
   NdmspcStatsUser,
 } from "./types";
@@ -228,19 +229,43 @@ export class NdmspcRoomClient {
   }
 
   /**
-   * The router's aggregate usage statistics for a window.
+   * The router's usage statistics for a window.
    *
    * Always carries the distinct-user counts for the last day, week and month; `range` picks the
-   * window whose breakdown and per-bucket series the answer also reports.
+   * window whose breakdown and per-bucket series the answer also reports. `scope` narrows it to the
+   * caller (`"me"`) instead of everyone, and `user` names a person instead - an admin's question.
    */
-  async stats(range: NdmspcStatsRange = "24h"): Promise<NdmspcStatsSummary> {
-    const payload = await this.callTool("ndmspc_stats_summary", { method: "GET", range });
+  async stats(
+    range: NdmspcStatsRange = "24h",
+    scope?: NdmspcStatsScope,
+    user?: string,
+  ): Promise<NdmspcStatsSummary> {
+    const payload = await this.callTool("ndmspc_stats_summary", {
+      method: "GET",
+      range,
+      ...(scope === undefined ? {} : { scope }),
+      ...(user === undefined || user === "" ? {} : { user }),
+    });
     return toStatsSummary(payload);
   }
 
-  /** The per-user usage breakdown (admins only; the router refuses everyone else). */
-  async statsUsers(range: NdmspcStatsRange = "24h"): Promise<NdmspcStatsUser[]> {
-    const payload = await this.callTool("ndmspc_stats_users", { method: "GET", range });
+  /**
+   * The per-user usage breakdown.
+   *
+   * An admin sees everyone, or one named person with `user`; anyone else may pass `scope: "me"` and
+   * get their own row. The router refuses everything else.
+   */
+  async statsUsers(
+    range: NdmspcStatsRange = "24h",
+    scope?: NdmspcStatsScope,
+    user?: string,
+  ): Promise<NdmspcStatsUser[]> {
+    const payload = await this.callTool("ndmspc_stats_users", {
+      method: "GET",
+      range,
+      ...(scope === undefined ? {} : { scope }),
+      ...(user === undefined || user === "" ? {} : { user }),
+    });
     return asArray(payload["users"]).map(toStatsUser);
   }
 
@@ -1161,6 +1186,8 @@ function toStatsSummary(value: Record<string, unknown>): NdmspcStatsSummary {
       public: server["public"] === true,
     };
   }
+  if (value["scope"] === "me" || value["scope"] === "all") summary.scope = value["scope"];
+  if (typeof value["user"] === "string" && value["user"] !== "") summary.user = value["user"];
   return summary;
 }
 

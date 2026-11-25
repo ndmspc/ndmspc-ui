@@ -250,8 +250,8 @@ describe("focus", () => {
 
 describe("view and pads", () => {
   it("remembers the view", () => {
-    setView("tools");
-    expect(getCombinationState().view).toBe("tools");
+    setView("group");
+    expect(getCombinationState().view).toBe("group");
     expect(getCombinationState().dirty).toBe(true);
   });
 
@@ -272,7 +272,7 @@ describe("save and load", () => {
     bindCombinationState("room-1");
     saveDraft(A, 1, "ngnt/reshape", { binningName: "pt" });
     setPadLayout(A, { rows: 1, columns: 3 });
-    setView("tools");
+    setView("group");
 
     expect(saveCombinationState()).toBe(true);
     expect(getCombinationState().dirty).toBe(false);
@@ -282,7 +282,7 @@ describe("save and load", () => {
     bindCombinationState("room-1");
 
     const state = getCombinationState();
-    expect(state.view).toBe("tools");
+    expect(state.view).toBe("group");
     expect(state.bySession["s:i1"]?.drafts[1]?.values).toEqual({ binningName: "pt" });
     expect(state.bySession["s:i1"]?.pad).toEqual({ rows: 1, columns: 3 });
     expect(state.focus).toBeNull();
@@ -373,7 +373,7 @@ describe("forgetSavedSteps", () => {
     saveDraft(A, 2, "ngnt/map", { binningName: "y" });
     saveDraft(B, 1, "ngnt/reshape", { binningName: "x" });
     saveDraft({ group: "ngnt", session: "" }, 1, "ngnt/reshape", { binningName: "pt" });
-    setView("tools");
+    setView("group");
 
     forgetSavedSteps();
 
@@ -383,7 +383,7 @@ describe("forgetSavedSteps", () => {
     expect(state.bySession["g:ngnt"]?.drafts).toEqual({});
     // The branch picked and the view shown are not steps, so they stay where they were.
     expect(state.bySession["s:i1"]?.pick).toEqual(["i1", "i2"]);
-    expect(state.view).toBe("tools");
+    expect(state.view).toBe("group");
   });
 
   it("is written out, so a reload does not bring them back", () => {

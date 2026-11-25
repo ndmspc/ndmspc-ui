@@ -68,6 +68,12 @@ export interface NdmspcCombinationFocus {
   once?: boolean;
 }
 
+/**
+ * The room pane's views: the **group** tools (the shown group's own list), the **mcp** tools (every
+ * tool, flat), or the Explorer.
+ */
+export type NdmspcRoomView = "mcp" | "group" | "explorer";
+
 /** What the Analysis view holds in this browser. */
 export interface NdmspcCombinationState {
   /** The room the state belongs to; "" until bound. */
@@ -75,7 +81,7 @@ export interface NdmspcCombinationState {
   /** The working state, one record per session. */
   bySession: Record<string, NdmspcSessionWork>;
   /** Which view the room pane shows. */
-  view: "tools" | "explorer";
+  view: NdmspcRoomView;
   /** The step a tour asked to open, or null. Transient (never saved). */
   focus: NdmspcCombinationFocus | null;
   /** Whether anything changed since the last {@link saveCombinationState}. */
@@ -166,7 +172,11 @@ function workScope(scope: NdmspcCombinationScope, path: string[]): NdmspcCombina
 /** Whether the bound room is being followed rather than worked in (a read-only link). */
 let followingOnlyLink = false;
 
-export function bindCombinationState(room: string, readOnlyLink = false): void {
+export function bindCombinationState(
+  room: string,
+  readOnlyLink = false,
+  defaultView: NdmspcRoomView = "explorer",
+): void {
   // Idempotent for the same room **and the same kind of link**: a StrictMode remount does not drop work,
   // while a level switched RW -> RO re-binds, so a viewer starts following the room rather than holding the
   // branch the writing side was left on.
@@ -182,7 +192,7 @@ export function bindCombinationState(room: string, readOnlyLink = false): void {
   state = Object.freeze({
     room,
     bySession,
-    view: saved?.view ?? "explorer",
+    view: saved?.view ?? defaultView,
     focus: null,
     dirty: false,
   });
@@ -314,8 +324,8 @@ export function padLayoutOf(scope: NdmspcCombinationScope): NdmspcPadLayoutPatch
   return workOf(scope).pad ?? {};
 }
 
-/** Show the tools or the explorer. */
-export function setView(view: "tools" | "explorer"): void {
+/** Show one of the room pane's views. */
+export function setView(view: NdmspcRoomView): void {
   commit({ view, dirty: true });
 }
 
@@ -407,7 +417,7 @@ export interface NdmspcSavedCombinationState {
   /** When it was written (epoch ms). */
   savedAt: number;
   /** The view that was showing. */
-  view: "tools" | "explorer";
+  view: NdmspcRoomView;
   /** The working state, per session. */
   bySession: Record<string, NdmspcSessionWork>;
 }
@@ -484,7 +494,7 @@ export function dropStaleSessions(live: readonly string[]): void {
 /** The saved state for a room, or null when there is none (or it is not the shape it should be). */
 export function loadSavedState(
   room: string,
-): { view: "tools" | "explorer"; bySession: Record<string, NdmspcSessionWork> } | null {
+): { view: NdmspcRoomView; bySession: Record<string, NdmspcSessionWork> } | null {
   return savedFrom(parseSaved(readStored(keyOfRoom(room))));
 }
 
@@ -503,7 +513,7 @@ function parseSaved(text: string): unknown {
 /** Read (and validate) a parsed saved document; a malformed entry is dropped, not the whole state. */
 function savedFrom(
   value: unknown,
-): { view: "tools" | "explorer"; bySession: Record<string, NdmspcSessionWork> } | null {
+): { view: NdmspcRoomView; bySession: Record<string, NdmspcSessionWork> } | null {
   const record = asRecord(value);
   if (record === null || record["v"] !== 1) return null;
   const raw = asRecord(record["bySession"]);
@@ -513,7 +523,12 @@ function savedFrom(
     const work = workFrom(entry);
     if (work !== null) bySession[key] = work;
   }
-  return { view: record["view"] === "tools" ? "tools" : "explorer", bySession };
+  const saved = record["view"];
+  // "tools" is the two-way selector's old value: it named the grouped panel, which is what a saved
+  // state from before the three-way selector is taken to have meant.
+  const view: NdmspcRoomView =
+    saved === "mcp" || saved === "group" ? saved : saved === "tools" ? "group" : "explorer";
+  return { view, bySession };
 }
 
 /** Read one session's saved work, or null when it is not usable. */
