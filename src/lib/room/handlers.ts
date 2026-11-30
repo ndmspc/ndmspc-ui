@@ -425,6 +425,23 @@ const ngntHandler: NdmspcMessageHandler = {
       };
     }
 
+    // A session the room no longer holds takes its schemas with it: they are its open file, its tree and
+    // its form defaults, and keeping them is what left the Inspector showing a cleared session.
+    if (active.sessions !== undefined) {
+      const live = new Set(active.sessions.map((one) => one.id));
+      const gone = ctx.state.sessions.map((one) => one.id).filter((id) => !live.has(id));
+      if (gone.length > 0) {
+        const base = workspaces ?? ctx.state.workspaces;
+        workspaces = Object.fromEntries(
+          Object.entries(base).filter(([key]) => !gone.includes(key)),
+        );
+      }
+      // A room with no sessions has no workspace at all: a DELETE-based frame (the light reset) carries
+      // no `workspace` to replace them with, so the per-group and per-session entries a client already
+      // holds would keep describing the room that just went away.
+      if (active.sessions.length === 0) workspaces = {};
+    }
+
     ctx.patch({
       ...(combinations === null ? {} : { combinations }),
       ...(workspaces === undefined ? {} : { workspaces }),

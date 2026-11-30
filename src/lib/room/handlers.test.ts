@@ -291,6 +291,65 @@ describe("the live workspace per session", () => {
     expect(state().sessionsKnown).toBe(true);
     expect(state().sessions).toEqual([]);
   });
+
+  it("drops a cleared session's schemas so the Inspector does not keep its open file", () => {
+    const { ctx, state } = harness();
+    handler.handle(
+      {
+        event: "ngnt",
+        requestId: null,
+        contentType: "",
+        raw: {},
+        payload: {
+          session: "i1",
+          sessions: [
+            { id: "i1", group: "browser", label: "first.root" },
+            { id: "i2", group: "browser", label: "second.root" },
+          ],
+          sessionWorkspaces: {
+            i1: { open: openSchema("first.root") },
+            i2: { open: openSchema("second.root") },
+          },
+        },
+      },
+      ctx,
+    );
+    expect(state().workspaces["i1"]).toBeDefined();
+
+    // One session cleared: its schema goes, the other's stays.
+    handler.handle(
+      {
+        event: "message",
+        requestId: null,
+        contentType: "",
+        raw: {},
+        payload: { sessions: [{ id: "i2", group: "browser", label: "second.root" }] },
+      },
+      ctx,
+    );
+    expect(state().workspaces["i1"]).toBeUndefined();
+    expect(state().workspaces["i2"]?.properties["open"]).toEqual(openSchema("second.root"));
+  });
+
+  it("clears every workspace when the room is emptied, since a DELETE frame carries none", () => {
+    const { ctx, state } = harness();
+    handler.handle(sessionFrame("i1", "browser", { open: openSchema("first.root") }), ctx);
+    expect(state().workspaces["i1"]).toBeDefined();
+
+    // The light reset's broadcast: pads/tree/sessions, and no workspace (DELETE suppresses it).
+    handler.handle(
+      {
+        event: "message",
+        requestId: null,
+        contentType: "",
+        raw: {},
+        payload: { sessions: [], session: "", combinations: { active: [], roots: [] } },
+      },
+      ctx,
+    );
+    expect(state().workspaces).toEqual({});
+    expect(state().sessions).toEqual([]);
+  });
 });
 
 describe("the dialog a tool opens", () => {

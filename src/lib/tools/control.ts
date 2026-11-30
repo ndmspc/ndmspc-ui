@@ -20,7 +20,8 @@ export type NdmspcControlRole =
   | "heartbeat"
   | "health"
   | "macro"
-  | "warmup";
+  | "warmup"
+  | "empty";
 
 /**
  * The tool that plays a control role, by its name — what {@link NdmspcRoomSession.invoke} takes.
