@@ -8,6 +8,7 @@
  */
 import { NdmspcMcpClient } from "../mcp";
 import type { NdmspcMcpClientOptions, NdmspcMcpTool } from "../mcp";
+import { controlToolName } from "./control";
 
 /** The tools known to a store. */
 export interface NdmspcMcpToolsSnapshot {
@@ -42,6 +43,8 @@ export class NdmspcMcpToolsStore {
   private readonly autoList: boolean;
   private started = false;
   private tools: NdmspcMcpTool[] = [];
+  /** The tools already asked to be warmed, so passing over a list again sends nothing. */
+  private warmed = new Set<string>();
   private toolsLoading = false;
   private toolsError = "";
   private snapshot: NdmspcMcpToolsSnapshot;
@@ -93,6 +96,7 @@ export class NdmspcMcpToolsStore {
   dispose = (): void => {
     this.started = false;
     this.tools = [];
+    this.warmed.clear();
     this.toolsLoading = false;
     this.toolsError = "";
     this.snapshot = Object.freeze({ ...INITIAL_STATE });
@@ -117,6 +121,27 @@ export class NdmspcMcpToolsStore {
   invoke = async (name: string, args: Record<string, unknown> = {}): Promise<unknown> => {
     const result = await this.client.callTool(name, args);
     return result.payload;
+  };
+
+  /**
+   * Asks the room to load the macro behind one tool, without running it (the HTTP twin of the
+   * session's `warm`).
+   *
+   * Sent once per tool per store: a user passing over a list again and again must not send the same
+   * request again. Best effort — a room without a warmup tool, or one that refuses, leaves the tool to
+   * load on its first call.
+   */
+  warm = async (name: string): Promise<void> => {
+    if (name === "" || this.warmed.has(name) || this.tools.length === 0) return;
+    this.warmed.add(name);
+    const tool = this.tools.find((candidate) => candidate.name === name);
+    const action = tool?.action ?? name.replace(/_/g, "/");
+    const warmup = controlToolName(this.tools, "warmup");
+    try {
+      await this.client.callTool(warmup, { action });
+    } catch {
+      this.warmed.delete(name);
+    }
   };
 
   private rebuild(): void {

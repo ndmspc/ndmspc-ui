@@ -18,7 +18,7 @@ import { offerStepOf, openToolStep, runOfferOf } from "../explorer/openToolStep"
 import { NdmspcMcpClient } from "../mcp";
 import type { NdmspcMcpTool } from "../mcp";
 import { notify } from "../notifications";
-import { splitToolName } from "../tools";
+import { controlToolName, splitToolName } from "../tools";
 import {
   CANCELLED_REQUEST_CODE,
   DEFAULT_REQUEST_TIMEOUT_MS,
@@ -186,6 +186,12 @@ export class NdmspcRoomSession {
    * the broadcast list; an id is dropped once the room stops listing it (see the heartbeat sampling).
    */
   private readonly inFlight = new Set<string>();
+  /**
+   * The tools whose macro this connection has already asked the room to load (`warm`). A selection is
+   * a user moving around a list, so the same tool is passed over again and again; only the first sends
+   * a request. Cleared when the connection goes: the room may be a new process after it comes back.
+   */
+  private readonly warmed = new Set<string>();
   /** The room's `/api` base, for the out-of-band cancel request. */
   private readonly apiUrl: string;
   /** Supplies the `Authorization` header for the cancel request. */
@@ -320,6 +326,8 @@ export class NdmspcRoomSession {
     this.lastSample = null;
     this.lastConnected = null;
     this.inFlight.clear();
+    // What was warmed belongs to the process that answered; a later connection may be another one.
+    this.warmed.clear();
     // Nothing is connected, so no action is the room's to show (the overlay reads this, not the session).
     clearRoomBusy();
   };
@@ -351,6 +359,38 @@ export class NdmspcRoomSession {
     } finally {
       this.toolsLoading = false;
       this.rebuild();
+    }
+  };
+
+  /**
+   * Asks the room to load the macro behind one tool, without running it (see `ndmspc/warmup`).
+   *
+   * A tool's macro loads on its first use, so that use pays for the load — which is what a user feels
+   * as a slow first Run. Selecting the tool is the moment the room can be told instead: nothing is
+   * waiting on the answer, so the cost lands there rather than inside the action.
+   *
+   * Deliberately not routed through {@link invoke}: nothing the user asked for is happening, so it
+   * raises no activity wait and no notice, and it is not retried or reported. A name already warmed on
+   * this connection sends nothing, and a failure is swallowed — an older room, or one whose socket is
+   * down, simply loads the tool when it is called, as it always did.
+   */
+  warm = async (name: string): Promise<void> => {
+    if (name === "" || this.warmed.has(name) || !this.ws.getState().connected) return;
+    this.warmed.add(name);
+    // The handler key, which is what the room resolves: the MCP name flattens `/` to `_`, and a key
+    // with a subgroup cannot be un-flattened, so the tool's own `action` is read when it published one.
+    const tool = this.tools.find((candidate) => candidate.name === name);
+    const action = tool?.action ?? name.replace(/_/g, "/");
+    const warmup = controlToolName(this.tools, "warmup");
+    try {
+      await this.ws.request({
+        method: "POST",
+        path: warmup.replace(/_/g, "/"),
+        payload: { action },
+      });
+    } catch {
+      // Best effort: a room that cannot warm loads the tool on its first call instead.
+      this.warmed.delete(name);
     }
   };
 
@@ -847,6 +887,8 @@ export class NdmspcRoomSession {
     this.toolsLoading = false;
     this.toolsError = "";
     this.listed = false;
+    // Nothing of this connection's is left to have been warmed.
+    this.warmed.clear();
   }
 
   /**

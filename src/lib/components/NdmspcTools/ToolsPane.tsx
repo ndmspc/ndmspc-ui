@@ -110,6 +110,9 @@ export default function ToolsPane({
   /** A user picking a tool by hand: select it, and let the caller know (to start its guided tour). */
   const chooseTool = (name: string) => {
     selectTool(name);
+    // Picking a tool is when the room can be told to load its macro: nothing is waiting on the
+    // answer, so the load lands here rather than inside the first Run. Best effort, no UI.
+    void api.warm(name);
     onSelectTool?.(name);
   };
 
@@ -119,6 +122,9 @@ export default function ToolsPane({
     // its first action (the groups are always non-empty).
     const first = grouped.find((group) => group.name === name)?.tools.at(0);
     selectTool(first === undefined ? "" : first.tool.name);
+    // Picking a group is what moves a user between tools, so the first one of the new group is
+    // worth loading while they look at it.
+    if (first !== undefined) void api.warm(first.tool.name);
   };
 
   const invoke = () => {

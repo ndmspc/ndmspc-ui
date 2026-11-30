@@ -70,6 +70,16 @@ export interface NdmspcToolsSource {
   status: NdmspcToolsStatus;
   /** Lists the tools again. */
   refresh: () => void;
+  /**
+   * Asks the room to load the macro behind one tool, without running it (`ndmspc/warmup`).
+   *
+   * A tool's macro loads the first time the tool is used, so that first use pays for the load. A
+   * view that knows which tool its user just picked asks for it here instead, while nothing is
+   * waiting on an answer — the tool's own form is then ready when the user presses Run. Best effort
+   * and silent: a source that cannot warm (an older server, a transport that is down) leaves the
+   * tool to load on its first call, as it always did.
+   */
+  warm: (name: string) => Promise<void>;
   /** Invokes a tool by its full name (`ngnt_open`). */
   invoke: (name: string, args?: Record<string, unknown>) => Promise<unknown>;
 }

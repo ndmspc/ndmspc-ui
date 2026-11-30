@@ -455,6 +455,12 @@ export default function NdmspcRoom({
   const changeGroup = (name: string) => {
     setStoredGroup(name);
     writeStored(groupKey, name);
+    // The tool the room moves to has its macro loaded while the user is on the new group, rather
+    // than inside their first Run there. The group's first tool is the one the pane will show.
+    const first = groupTools(room$.tools)
+      .find((one) => one.name === name)
+      ?.tools.at(0);
+    if (first !== undefined) void room$.warm(first.tool.name);
     // Tell the room, so the others follow rather than staying on the group they had.
     void room$
       .invoke(controlToolName(room$.tools, "group"), { method: "PATCH", group: name })

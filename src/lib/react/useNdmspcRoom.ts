@@ -66,6 +66,12 @@ export interface NdmspcRoomApi extends NdmspcRoomSnapshot {
    */
   setSync: (on: boolean) => void;
   refreshTools: () => Promise<void>;
+  /**
+   * Asks the room to load the macro behind one tool, without running it (`ndmspc/warmup`) — what a view
+   * calls when its user selects a tool, so the load lands there rather than inside the first Run. Best
+   * effort and silent.
+   */
+  warm: (name: string) => Promise<void>;
   /** Invokes a tool over the websocket; resolves with the reply payload. */
   invoke: (name: string, args?: Record<string, unknown>) => Promise<unknown>;
   /** Sends a raw websocket frame (for advanced use). */
@@ -145,6 +151,7 @@ export function useNdmspcRoom(options: UseNdmspcRoomOptions): NdmspcRoomApi {
     reauthenticate: session.reauthenticate,
     setSync: session.setSync,
     refreshTools: session.refreshTools,
+    warm: session.warm,
     invoke: session.invoke,
     send: session.send,
     clearMessages: session.clearMessages,

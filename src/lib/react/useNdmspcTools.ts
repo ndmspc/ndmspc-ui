@@ -54,6 +54,7 @@ export function useOwnedRoomTools(options: UseNdmspcRoomOptions): NdmspcToolsApi
     toolsHint: room.toolsHint,
     status: statusOf(room.phase),
     refresh: () => void room.refreshTools(),
+    warm: room.warm,
     invoke: room.invoke,
   };
 }
@@ -72,6 +73,7 @@ export function useProvidedRoomTools(session: NdmspcRoomSession): NdmspcToolsApi
     toolsHint: state.toolsHint,
     status: statusOf(state.phase),
     refresh: () => void session.refreshTools(),
+    warm: session.warm,
     invoke: session.invoke,
   };
 }
@@ -111,6 +113,7 @@ export function useHttpTools(options: UseHttpToolsOptions): NdmspcToolsApi {
     // is no waiting state to show — and no room scaling up behind it.
     status: "ready",
     refresh: () => void store.refresh(),
+    warm: store.warm,
     invoke: store.invoke,
   };
 }
