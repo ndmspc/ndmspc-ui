@@ -109,6 +109,11 @@ export function useNdmspcViewport(
       }
       source.setLayout({ ...source.getState().layout, pads: [] });
       if (kept.length > 0) source.handle({ pad: kept });
+      // A session shown with nothing drawn must also empty the shared 3D scene: switching to a session
+      // that was cleared (or to the emptiness the light reset leaves) otherwise kept the old meshes.
+      else if (typeof window !== "undefined") {
+        window.dispatchEvent(new Event("ndmspc:scene-clear"));
+      }
     };
     show(shown);
 
@@ -158,6 +163,12 @@ export function useNdmspcViewport(
             groupPads(padsBySession.current, shown).length === 0
           ) {
             source.clear();
+            // The room forgot the shown session's drawings (a Clear all, or the light reset): the 3D
+            // scene must let go of them too, or it keeps rendering objects the room no longer has. It is
+            // a signal rather than a source call because the scene lives in the pad view, not here.
+            if (typeof window !== "undefined") {
+              window.dispatchEvent(new Event("ndmspc:scene-clear"));
+            }
           } else {
             show(shown);
           }

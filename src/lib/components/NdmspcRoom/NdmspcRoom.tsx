@@ -86,6 +86,7 @@ import {
   DialogTitle,
 } from "../ui/dialog";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
+import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "../ui/menu";
 import RoomInfoPanel from "./RoomInfoPanel";
 import RoomMenu from "./RoomMenu";
 import RoomMessageLog, { type NdmspcServerLogSlice } from "./RoomMessageLog";
@@ -1015,8 +1016,16 @@ export default function NdmspcRoom({
     void room$.invoke(toolNameOf(root.action), { method: "DELETE", path: [id] }).catch(() => {});
   };
 
+  /**
+   * The room's light-reset tool, by its control role. An older room image does not publish one, so the
+   * "Empty room" item is hidden rather than sent to a name that does not exist.
+   */
+  const emptyToolName = room$.tools.find((tool) => tool.control === "empty")?.name ?? "";
+
   /** The room reset awaiting confirmation: it empties everything the room has accumulated. */
   const [pendingReset, setPendingReset] = useState(false);
+  /** The light reset awaiting confirmation: sessions and drawings go, the connection stays. */
+  const [pendingEmpty, setPendingEmpty] = useState(false);
 
   /**
    * Resets the room to a freshly started one: the server's `DELETE ndmspc/state` (see `ResetServer`)
@@ -1093,6 +1102,48 @@ export default function NdmspcRoom({
   );
 
   const roomSession = room$.session;
+
+  // A session the room no longer holds (a light reset, or a session cleared here or elsewhere) must not
+  // leave this browser pointing at its branch: drop the saved work that named it, and a focus on a step
+  // it carried. The workspace schemas go with it in the frame handler (see `ngntHandler`).
+  const roomSessions = room$.sessions;
+  const lastSessionIds = useRef<string[] | null>(null);
+  useEffect(() => {
+    const ids = roomSessions.map((one) => one.id);
+    const previous = lastSessionIds.current;
+    lastSessionIds.current = ids;
+    if (previous === null || ids.length >= previous.length) return;
+    dropStaleSessions(ids);
+    if (ids.length === 0) setFocus(null);
+  }, [roomSessions]);
+
+  /**
+   * Empties the room in place: the server's light reset (`ndmspc/empty`) drops every session and its
+   * drawings and answers with a broadcast, so every viewer empties without a reload and the websocket
+   * connection stays. Nothing navigates here, unlike the hard `resetRoom`.
+   */
+  const emptyRoom = () => {
+    setPendingEmpty(false);
+    if (emptyToolName === "") return;
+    void room$
+      .invoke(emptyToolName, { method: "DELETE" })
+      .then(() => {
+        // Same local cleanup a killed room performs (see the restart effect), minus the reload.
+        roomSession.clearDialog();
+        roomSession.cancelAll();
+        clearRoomBusy();
+        endAllActivity();
+        setFocus(null);
+        setPanel("none");
+      })
+      .catch((error: unknown) =>
+        notify({
+          level: "error",
+          title: "Could not empty the room",
+          description: messageOf(error),
+        }),
+      );
+  };
 
   /**
    * Starts over: forgets the room's stored session so the next entry is empty - which is what keeps a
@@ -1433,21 +1484,51 @@ export default function NdmspcRoom({
               Reload all
             </Button>
           )}
-          {/* Reset to a freshly started room: everything the room has accumulated — its workspace
-              history, every session's drawings and schema defaults, its objects and names — goes. It
-              asks first (see the dialog) because it is not reversible and it is the whole room's, not
-              one viewer's. Only an owner has it, like Reload all. */}
+          {/* Reset, in two strengths. **Empty room** drops every session and drawing in place: the
+              server broadcasts the empty room, so every viewer follows and this connection stays.
+              **Reset room** is the hard one — the whole room is rebuilt as if freshly started, which
+              answers with no broadcast, so it reloads. Both ask first (see the dialogs), and only an
+              owner has them, like Reload all. */}
           {readOnly || !connected ? null : (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => setPendingReset(true)}
-              title="Reset the room to a freshly started one — its combinations, drawings and saved state are all dropped"
-            >
-              <RotateCcw className="h-3.5 w-3.5" />
-              Reset
-            </Button>
+            <Menu>
+              <MenuTrigger
+                render={
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    title="Empty this room in place, or reset it to a freshly started one"
+                  />
+                }
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                Reset
+                <ChevronDown className="h-3 w-3" />
+              </MenuTrigger>
+              <MenuContent>
+                <MenuItem
+                  onClick={() => setPendingEmpty(true)}
+                  disabled={emptyToolName === ""}
+                  title={
+                    emptyToolName === ""
+                      ? "This room does not offer an in-place empty"
+                      : "Clear every session and drawing — the connection stays"
+                  }
+                >
+                  <Trash2 className="h-3.5 w-3.5 shrink-0" />
+                  Empty room
+                </MenuItem>
+                <MenuSeparator />
+                <MenuItem
+                  variant="destructive"
+                  onClick={() => setPendingReset(true)}
+                  title="Reset the room to a freshly started one — its combinations, drawings and saved state are all dropped"
+                >
+                  <RotateCcw className="h-3.5 w-3.5 shrink-0" />
+                  Reset room (hard)
+                </MenuItem>
+              </MenuContent>
+            </Menu>
           )}
           {/* A newer image than this room runs, when the router reports one: beside Storage, where the room's
               own facts live, rather than in the tools toolbar where it was a control among controls. It jumps
@@ -2029,6 +2110,33 @@ export default function NdmspcRoom({
                   Cancel
                 </Button>
                 <Button onClick={resetRoom}>Reset room</Button>
+              </DialogFooter>
+            </DialogContent>
+          </Dialog>
+        ) : null}
+
+        {/* The light reset: sessions and drawings go, the connection stays. Confirmed like the hard
+            one, since it still takes every session this room holds. */}
+        {pendingEmpty ? (
+          <Dialog
+            open
+            onOpenChange={(next) => {
+              if (!next) setPendingEmpty(false);
+            }}
+          >
+            <DialogContent>
+              <DialogHeader>
+                <DialogTitle>Empty room</DialogTitle>
+                <DialogDescription>
+                  Delete every session and drawing in this room? The room stays connected and every
+                  viewer starts empty. This cannot be undone.
+                </DialogDescription>
+              </DialogHeader>
+              <DialogFooter>
+                <Button variant="outline" onClick={() => setPendingEmpty(false)}>
+                  Cancel
+                </Button>
+                <Button onClick={emptyRoom}>Empty room</Button>
               </DialogFooter>
             </DialogContent>
           </Dialog>

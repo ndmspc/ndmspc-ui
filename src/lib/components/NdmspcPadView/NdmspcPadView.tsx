@@ -30,7 +30,7 @@ import {
   sceneTreeLevels,
 } from "../../viewport/sceneObject";
 
-import { Box, ChevronDown, Download, FileJson, SlidersHorizontal } from "lucide-react";
+import { Box, ChevronDown, Download, Eraser, FileJson, SlidersHorizontal } from "lucide-react";
 
 import {
   getCombinationState,
@@ -100,6 +100,16 @@ const DEFAULT_SIZE_GROWTH: SizeGrowth = "cubic";
 
 /** The frames above the deepest start as structure, which is what makes a nested map readable. */
 const DEFAULT_FRAME_SCALE: FrameScale = "structure";
+
+/**
+ * How an **id** projection's cells are sized.
+ *
+ * `normal` scales them by the bin's value, the scene's usual reading. `same` draws every populated bin at one
+ * size: an entry id is a label, not a magnitude, and scaling by it makes every populated bin a near full-size
+ * box, so the map's levels run into one another. The id projection starts on `normal`.
+ */
+type IdCellScale = "normal" | "same";
+const DEFAULT_ID_CELL_SCALE: IdCellScale = "normal";
 
 /** How many actions the log keeps. */
 const ACTION_LOG_LIMIT = 20;
@@ -174,6 +184,30 @@ function padSceneTree(layout: NdmspcPadLayout, padId: string): ReturnType<typeof
   // Nothing names a tree: a tool of its own sending an export with its object (or a plain histogram).
   const withTree = drawings.find((drawing) => drawing.nested !== undefined);
   return withTree === undefined ? undefined : { ...withTree, nested: withTree.nested };
+}
+
+/**
+ * Drop pads from the 3D scene.
+ *
+ * The scene keeps whatever it was last given — a pad with nothing drawable is deliberately left alone
+ * (see the send effect), so clearing the pads would otherwise leave their objects on screen. ndmvr has
+ * no clear event (`HistogramSubject.next` refuses an empty object); removing the pads from the scene's
+ * configuration is what unmounts their `HistogramWrapper`s and disposes their meshes. Only the pads the
+ * caller names go — the scene's default grid is not touched — and the next draw re-appends them (see
+ * the send effect's `appendPads`).
+ *
+ * @param ids The pads to remove (the ones this view sent or last showed).
+ */
+function clearScenePads(ids: string[]) {
+  keptTrees.clear();
+  if (ids.length === 0) return;
+  const configured = listConfiguredHistogramPads();
+  const remove = ids.filter((id) => configured.includes(id));
+  if (remove.length === 0) return;
+  const pads = configSubjectGet().getValue()?.config?.environment?.histogramPads;
+  if (!Array.isArray(pads)) return;
+  const keep = pads.filter((pad) => !remove.includes((pad as { id?: string }).id ?? ""));
+  configSubjectGet().next({ config: { environment: { histogramPads: keep } } });
 }
 
 /**
@@ -373,6 +407,7 @@ export default function NdmspcPadView({
   const [pickedRenderer, setPickedRenderer] = useState<SceneRenderer>(DEFAULT_SCENE_RENDERER);
   const [sizeGrowth, setSizeGrowth] = useState<SizeGrowth>(DEFAULT_SIZE_GROWTH);
   const [frameScale, setFrameScale] = useState<FrameScale>(DEFAULT_FRAME_SCALE);
+  const [idCellScale, setIdCellScale] = useState<IdCellScale>(DEFAULT_ID_CELL_SCALE);
   const [stlOpen, setStlOpen] = useState(false);
   const [jsonOpen, setJsonOpen] = useState(false);
   // What the STL dialog offers: the pads that hold a histogram right now, read when it is opened so a
@@ -488,11 +523,15 @@ export default function NdmspcPadView({
                     max: 1,
                   })),
             scaleBy: tree?.errors ? "error" : "value",
+            // The id projection: an entry id is a label, so the reader may want its cells all alike instead
+            // of scaled by the id (see `IdCellScale`); `fixed` is the scene's normal value scaling.
+            content:
+              sceneTreeOf?.content === "id" && idCellScale === "same" ? "structure" : "fixed",
           },
         },
       },
     });
-  }, [session, viewport.layout, renderer, scenePadId, sizeGrowth, frameScale]);
+  }, [session, viewport.layout, renderer, scenePadId, sizeGrowth, frameScale, idCellScale]);
 
   // Only the scene's own pad feeds the 3D scene: it mounts one wrapper, and the STL export names the
   // same pad. Sending every pad put each of their histograms in the scene at once.
@@ -537,7 +576,7 @@ export default function NdmspcPadView({
       .next({
         id: pad.id,
         obj: scene,
-        opts: { render: renderer },
+        opts: { render: renderer, ...(generation === undefined ? {} : { generation }) },
       })
       .then(() => {
         // Recorded for **every** renderer: an ndmvr entry left behind by a switch to jsroot would match
@@ -555,6 +594,20 @@ export default function NdmspcPadView({
     // No switch in the dependencies: a switch only changes *how* the drawing looks, and re-sending the object
     // would rebuild the painter — and the drill position with it.
   }, [session, viewport.layout, renderer, scenePadId]);
+
+  // The room forgot what was drawn (a Clear all, or the light reset): drop those objects from the 3D
+  // scene too (see `useNdmspcViewport`, which raises this when an empty pads map arrives). Explicit
+  // rather than watching the layout: a run empties the pads for a moment between steps, and rebuilding
+  // the scene there left the previous drawing's meshes behind.
+  useEffect(() => {
+    const clearScene = () => {
+      const ids = [...sentGenerations.current.keys()];
+      sentGenerations.current.clear();
+      clearScenePads(ids);
+    };
+    window.addEventListener("ndmspc:scene-clear", clearScene);
+    return () => window.removeEventListener("ndmspc:scene-clear", clearScene);
+  }, []);
 
   // The grid is remembered per key, and a caller passes the group's own key, so switching groups brings
   // back that group's own arrangement — its rows, columns, page and pad in hand. It is **replaced**, not
@@ -761,6 +814,36 @@ export default function NdmspcPadView({
                   </SelectItem>
                 </SelectContent>
               </Select>
+              {sceneTreeOf?.content === "id" ? (
+                <>
+                  <span className="text-[10px] tracking-wide text-muted-foreground uppercase">
+                    Id cells
+                  </span>
+                  <Select
+                    value={idCellScale}
+                    items={{ normal: "Normal", same: "Same size" }}
+                    onValueChange={(value) => {
+                      if (value === "normal" || value === "same") setIdCellScale(value);
+                    }}
+                  >
+                    <SelectTrigger
+                      className="h-6 w-28 rounded-sm border-none bg-muted/30 px-2 text-[10px]"
+                      aria-label="Id cell size"
+                      title="How the id projection's cells are sized: Normal scales each cell by its entry id; Same size draws every populated bin alike, since an id is a label rather than a magnitude"
+                    >
+                      <SelectValue>{idCellScale === "same" ? "Same size" : "Normal"}</SelectValue>
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="normal" label="Normal" className="text-[10px]">
+                        Normal
+                      </SelectItem>
+                      <SelectItem value="same" label="Same size" className="text-[10px]">
+                        Same size
+                      </SelectItem>
+                    </SelectContent>
+                  </Select>
+                </>
+              ) : null}
             </>
           )}
           <Menu>
@@ -802,6 +885,25 @@ export default function NdmspcPadView({
               </MenuItem>
             </MenuContent>
           </Menu>
+          {/* Clear the 3D scene itself: its objects go, the 2D pads and the room are untouched, and the
+              next draw puts the drawing back (see `clearScenePads`). */}
+          <Button
+            type="button"
+            variant="outline"
+            size="xs"
+            disabled={
+              sceneTreeOf === undefined && padHistogramType(viewport.layout, scenePadId) === ""
+            }
+            title="Clear the 3D scene — the pads' objects are removed (the 2D pads stay)"
+            onClick={() => {
+              const ids = [...sentGenerations.current.keys()];
+              sentGenerations.current.clear();
+              clearScenePads(ids);
+            }}
+          >
+            <Eraser className="h-3.5 w-3.5" />
+            Clear
+          </Button>
           <span className="ml-auto">{trailing}</span>
         </div>
       )}
