@@ -34,7 +34,12 @@ import {
 } from "./busy";
 import { publishRoomReadings } from "./readings";
 import { failureOf } from "./reply";
-import type { NdmspcMessageHandler, NdmspcServerStats, NdmspcWsState } from "./types";
+import type {
+  NdmspcMessageHandler,
+  NdmspcServerStats,
+  NdmspcWsFrame,
+  NdmspcWsState,
+} from "./types";
 import { roomWsUrl } from "./url";
 
 /** The room's websocket state, plus its tool list and server stats. */
@@ -109,6 +114,8 @@ export interface NdmspcRoomSessionOptions {
   getAuthHeaders?: () => Record<string, string>;
   /** Extra websocket message handlers, tried before the built-in ones. */
   handlers?: NdmspcMessageHandler[];
+  /** Receives decoded frames after dispatch until a view supplies its own observer. */
+  onFrame?: (frame: NdmspcWsFrame, session: NdmspcRoomSession) => void;
   /** How many websocket messages the log keeps (shown in the room's Logs dialog). Defaults to 100. */
   maxLogEntries?: number;
   /** Whether to connect on `start()`. Defaults to `true`. */
@@ -196,6 +203,8 @@ export class NdmspcRoomSession {
   private readonly apiUrl: string;
   /** Supplies the `Authorization` header for the cancel request. */
   private readonly getAuthHeaders: () => Record<string, string>;
+  private readonly onFrame?: NdmspcRoomSessionOptions["onFrame"];
+  private frameObserver?: (frame: NdmspcWsFrame) => void;
 
   constructor(options: NdmspcRoomSessionOptions) {
     this.autoConnect = options.autoConnect ?? true;
@@ -203,6 +212,7 @@ export class NdmspcRoomSession {
     this.timeoutMs = options.timeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
     this.apiUrl = options.apiUrl;
     this.getAuthHeaders = options.getAuthHeaders ?? (() => ({}));
+    this.onFrame = options.onFrame;
     this.ws = new NdmspcWsClient({
       wsUrl:
         options.wsUrl || roomWsUrl(options.apiUrl, { room: options.room, token: options.token }),
@@ -274,6 +284,14 @@ export class NdmspcRoomSession {
    */
   addHandler = (handler: NdmspcMessageHandler): (() => void) => this.ws.addHandler(handler);
 
+  /** Let the selected view observe decoded frames after the room's handlers have run. */
+  setFrameObserver = (observer: (frame: NdmspcWsFrame) => void): (() => void) => {
+    this.frameObserver = observer;
+    return () => {
+      if (this.frameObserver === observer) this.frameObserver = undefined;
+    };
+  };
+
   /** Close the dialog a tool opened (its submit and its cancel both do). */
   clearDialog = (): void => this.ws.clearDialog();
 
@@ -303,7 +321,7 @@ export class NdmspcRoomSession {
       this.rebuild();
     });
     this.syncConnectionActivity();
-    if (this.autoConnect) this.ws.connect();
+    if (this.autoConnect) this.connect();
   };
 
   /**
@@ -332,7 +350,13 @@ export class NdmspcRoomSession {
     clearRoomBusy();
   };
 
-  connect = (): void => this.ws.connect();
+  connect = (): void => {
+    this.ws.setFrameObserver((frame) => {
+      if (this.frameObserver) this.frameObserver(frame);
+      else this.onFrame?.(frame, this);
+    });
+    this.ws.connect();
+  };
 
   disconnect = (): void => {
     // End the wait here as well as on the websocket's own state change: a disconnect while the room
