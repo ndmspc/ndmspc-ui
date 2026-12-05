@@ -10,6 +10,7 @@
 import { useMemo, useEffect, useSyncExternalStore } from "react";
 
 import { NdmspcRoomSession } from "../room";
+import { forwardRoomFrame } from "../room/forwardRoomFrame";
 import type {
   NdmspcMessageHandler,
   NdmspcRoomFiles,
@@ -108,7 +109,11 @@ export function useNdmspcRoom(options: UseNdmspcRoomOptions): NdmspcRoomApi {
     options;
 
   const session = useMemo(() => {
-    const sessionOptions: NdmspcRoomSessionOptions = { apiUrl, autoConnect };
+    const sessionOptions: NdmspcRoomSessionOptions = {
+      apiUrl,
+      autoConnect,
+      onFrame: forwardRoomFrame,
+    };
     if (wsUrl !== undefined) sessionOptions.wsUrl = wsUrl;
     if (room !== undefined) sessionOptions.room = room;
     if (token !== undefined) sessionOptions.token = token;

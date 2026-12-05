@@ -67,6 +67,8 @@ export interface NdmspcRenderable {
   kind: string;
   /** What to draw — interpreted by the renderer the `kind` names. */
   value: unknown;
+  /** The room's target when the envelope leaves the pad to the client. */
+  targetPad?: string;
   /** Renderer-specific options (draw options, `minmaxMode`, `language`, …). */
   options?: Record<string, unknown>;
   /** What a click does; forwarded to the host as an action. */

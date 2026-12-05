@@ -81,6 +81,7 @@ export class NdmspcWsClient {
   private readonly endpoint: string;
   private readonly authTimeoutMs: number;
   private readonly maxLogEntries: number;
+  private frameObserver?: (frame: NdmspcWsFrame) => void;
   private getToken: () => string | null;
   /** The handlers consulted, in order (see {@link rebuildHandlers}). */
   private handlers: NdmspcMessageHandler[] = [];
@@ -147,6 +148,11 @@ export class NdmspcWsClient {
   setHandlers = (handlers: NdmspcMessageHandler[] | undefined): void => {
     this.baseHandlers = handlers ?? [];
     this.rebuildHandlers();
+  };
+
+  /** Observe decoded frames after dispatch, including frames claimed by a handler. */
+  setFrameObserver = (observer?: (frame: NdmspcWsFrame) => void): void => {
+    this.frameObserver = observer;
   };
 
   /** Close the dialog a tool opened (its submit and its cancel both do). */
@@ -242,6 +248,7 @@ export class NdmspcWsClient {
   /** Closes the socket and drops all listeners (a later `connect()` still works). */
   dispose = (): void => {
     this.disconnect();
+    this.frameObserver = undefined;
     this.listeners.clear();
   };
 
@@ -448,7 +455,15 @@ export class NdmspcWsClient {
 
     if (event === "message_reply") this.settle(requestId, frame);
 
-    this.dispatch(frame);
+    try {
+      this.dispatch(frame);
+    } finally {
+      try {
+        this.frameObserver?.(frame);
+      } catch {
+        this.logEntry("error", "frame-observer", "Could not forward the decoded frame.");
+      }
+    }
   }
 
   private onError(): void {

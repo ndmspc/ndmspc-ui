@@ -17,7 +17,7 @@
  * become a request (the click's own action, say), with the renderer's `args` beside the action's own
  * payload. A tool that expects a different shape passes its own `dispatch`.
  */
-import { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 
 import { toolNameOf } from "../explorer/actions";
 import type { NdmspcRoomSession } from "../room/NdmspcRoomSession";
@@ -39,6 +39,8 @@ export interface NdmspcViewportApi {
   onAction: NdmspcActionReporter;
   /** The source, for a caller that wants to direct objects itself (`show`, `clear`, `setLayout`). */
   source: NdmspcPadSource;
+  /** The scope currently applied to the source, including updates before React renders. */
+  readScope: () => string;
 }
 
 /** Options for {@link useNdmspcViewport}: the source's, plus whether to follow the session. */
@@ -86,9 +88,16 @@ export function useNdmspcViewport(
   const padsBySession = useRef<Record<string, unknown[]>>({});
   /** The session this view last showed, so a frame for the *same* one is told from a move to another. */
   const showingSession = useRef("");
+  const followedRoom = useRef<NdmspcRoomSession | undefined>(undefined);
+  const readScope = useCallback(() => showingSession.current, []);
 
   useEffect(() => {
     if (!follow || session === undefined) return;
+    if (followedRoom.current !== session) {
+      followedRoom.current = session;
+      padsBySession.current = {};
+      showingSession.current = "";
+    }
 
     // The session on screen, falling back to its group for a caller that names none.
     const shown = sessionId || group || "";
@@ -203,6 +212,7 @@ export function useNdmspcViewport(
     error: snapshot.error,
     onAction: source.dispatch,
     source,
+    readScope,
   };
 }
 

@@ -13,7 +13,7 @@ import { ChevronDown, ChevronRight } from "lucide-react";
 import { useMemo, useState } from "react";
 
 import { cn } from "../../utils";
-import { INITIAL_OPEN_DEPTH, branchPaths, isBranchValue } from "./jsonTree";
+import { INITIAL_OPEN_DEPTH, branchPaths, isBranchValue } from "./jsonTreeUtils";
 
 export interface JsonTreeProps {
   /** The parsed value to render. */

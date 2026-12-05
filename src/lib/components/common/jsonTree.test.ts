@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { INITIAL_OPEN_DEPTH, branchPaths, isBranchValue } from "./jsonTree";
+import { INITIAL_OPEN_DEPTH, branchPaths, isBranchValue } from "./jsonTreeUtils";
 
 describe("branchPaths", () => {
   it("lists every expandable path with its depth, root first", () => {

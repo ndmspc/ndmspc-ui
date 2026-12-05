@@ -465,13 +465,14 @@ function envelopePlacement(
   defaultPad: string,
   defaultTab: string,
 ): Placement {
+  const targetPad = stringOf(envelope["pad"]);
   const label =
     stringOf(envelope["tab"]) ||
     stringOf(envelope["label"]) ||
     stringOf(envelope["kind"]) ||
     defaultTab;
   return {
-    padId: stringOf(envelope["pad"]) || defaultPad,
+    padId: targetPad || defaultPad,
     tabId: slug(label),
     tabLabel: label,
     mode: envelope["append"] === true ? "append" : "replace",
@@ -479,6 +480,7 @@ function envelopePlacement(
     object: {
       kind: stringOf(envelope["kind"]) || "json",
       value: envelope["value"],
+      ...(targetPad.trim() === "" ? { targetPad } : {}),
       options: isRecord(envelope["options"]) ? envelope["options"] : undefined,
       handlers: handlersOf(envelope["handlers"]),
       label: stringOf(envelope["label"]),
