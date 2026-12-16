@@ -171,9 +171,27 @@ export function createdPathOf(payload: unknown): string[] | undefined {
  * always wins, even over one the form already carries (the copy `tools/list` baked in when it was
  * listed, which is stale as soon as the data grows). Without the flag, such a list stayed empty for
  * ever while the data it names arrived.
+ *
+ * The keywords the live workspace is the authority on; the tool's declaration carries the rest.
+ * `hidden` is one of them, with `format`: a tool declares a field whose choices only exist after a step
+ * has run (the parameters a query returns, the label keys a legend offers) and has to start it hidden —
+ * only the live schema knows whether there is anything to offer yet, so the declaration's `hidden: true`
+ * must not outlive the answer that fills it.
+ *
+ * `axisLabels`/`axisNames` are data too: they name what a levels field's rows offer (the axes of the
+ * object being looked at, the parameters an answer carries). A tool declares them at load time, before it
+ * can know either, so the live schema is the one that read the answer.
  */
-/** The keywords the live workspace is the authority on; the tool's declaration carries the rest. */
-const LIVE_KEYWORDS = ["enum", "items", "format", "default", "nodes"] as const;
+const LIVE_KEYWORDS = [
+  "enum",
+  "items",
+  "format",
+  "default",
+  "nodes",
+  "hidden",
+  "axisLabels",
+  "axisNames",
+] as const;
 
 export function withLiveDefaults(
   schema: Record<string, unknown> | undefined,

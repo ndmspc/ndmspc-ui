@@ -459,4 +459,68 @@ describe("live schemas", () => {
     expect(stack[1].draft).toBe(true);
     expect(stack[1].values["levels"]).toEqual([[0]]);
   });
+
+  it("carries a row's statistics with it, and drops one the new tool no longer offers", () => {
+    // A projection's row keeps what its menu wrote; carrying the step to another object must not lose it.
+    const schema = (choices: string[]) => ({
+      type: "array",
+      items: { type: "array", items: { type: "integer" } },
+      axisLabels: ["Farm", "Site"],
+      rowMenu: {
+        key: "stats",
+        items: { type: "string", enum: choices },
+        default: ["entries"],
+      },
+    });
+    const tools = [
+      { name: "ngnt_open", description: "", inputSchema: {} },
+      {
+        name: "ngnt_reshape",
+        description: "",
+        inputSchema: { properties: { levels: schema(["entries", "mean"]) } },
+        dependsOn: ["ngnt/open"],
+      },
+    ];
+    const stack = stackOf({
+      roots: [{ id: "i1", action: "ngnt/open", label: "f.root", params: {}, children: [] }],
+      path: ["i1"],
+      tools,
+      workspace: null,
+      readOnly: false,
+      showNext: true,
+      saved: {
+        1: {
+          action: "ngnt/reshape",
+          values: { levels: [{ bins: [0], stats: ["mean"] }] },
+        },
+      },
+    });
+    expect(stack[1].values["levels"]).toEqual([{ bins: [0], stats: ["mean"] }]);
+
+    // The same carried value against a tool that no longer offers `mean`: the statistic goes, and with
+    // nothing left beside its bins the row settles back to the plain array it started as.
+    const narrowed = stackOf({
+      roots: [{ id: "i1", action: "ngnt/open", label: "f.root", params: {}, children: [] }],
+      path: ["i1"],
+      tools: [
+        { name: "ngnt_open", description: "", inputSchema: {} },
+        {
+          name: "ngnt_reshape",
+          description: "",
+          inputSchema: { properties: { levels: schema(["entries"]) } },
+          dependsOn: ["ngnt/open"],
+        },
+      ],
+      workspace: null,
+      readOnly: false,
+      showNext: true,
+      saved: {
+        1: {
+          action: "ngnt/reshape",
+          values: { levels: [{ bins: [0], stats: ["mean"] }] },
+        },
+      },
+    });
+    expect(narrowed[1].values["levels"]).toEqual([[0]]);
+  });
 });

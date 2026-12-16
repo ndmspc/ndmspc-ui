@@ -15,6 +15,43 @@ import {
 } from "./actions";
 
 describe("folding the live workspace into a tool's schema", () => {
+  it("lets the live schema un-hide a field the tool declared hidden", () => {
+    // A tool with a picker whose choices only exist after a step has run declares it `hidden`, so a form
+    // built before that answer is not an empty box. The live schema is what says the choices are here —
+    // and its `hidden: false` has to win, or the field would stay hidden for ever.
+    const declared = {
+      properties: {
+        parameters: {
+          type: "array",
+          format: "multiselect",
+          hidden: true,
+          items: { type: "string" },
+        },
+      },
+    };
+    const live = {
+      properties: {
+        parameters: {
+          type: "array",
+          format: "multiselect",
+          hidden: false,
+          items: { type: "string", enum: ["A", "B"] },
+        },
+      },
+    };
+
+    expect(withLiveDefaults(declared, live)).toEqual({
+      properties: {
+        parameters: {
+          type: "array",
+          format: "multiselect",
+          hidden: false,
+          items: { type: "string", enum: ["A", "B"] },
+        },
+      },
+    });
+  });
+
   it("brings the options a form needs, not only the default", () => {
     // A schema fetched before the action first ran: the select has nothing to offer.
     const declared = {
@@ -35,6 +72,45 @@ describe("folding the live workspace into a tool's schema", () => {
           enum: ["pt", "y"],
           default: "pt",
         },
+      },
+    });
+  });
+
+  it("takes the axes a levels field offers from the live schema", () => {
+    // A tool declares its levels field at load time, before it can know the axes (or parameters) a step
+    // will return — so its `axisLabels` is empty and the row editor draws no Multi / Names / IDs switch
+    // and no choices. The live schema read the answer, so its axes are the ones to show.
+    const declared = {
+      properties: {
+        projections: {
+          type: "array",
+          items: { type: "array", items: { type: "integer" } },
+          axisLabels: [] as string[],
+          axisNames: [] as string[],
+          unique: false,
+          order: "pick",
+        },
+      },
+    };
+    const live = {
+      properties: {
+        projections: {
+          type: "array",
+          items: { type: "array", items: { type: "integer" } },
+          axisLabels: ["CPU_iowait", "Load1"],
+          axisNames: ["CPU_iowait", "Load1"],
+        },
+      },
+    };
+
+    expect(withLiveDefaults(declared, live)?.properties).toEqual({
+      projections: {
+        type: "array",
+        items: { type: "array", items: { type: "integer" } },
+        axisLabels: ["CPU_iowait", "Load1"],
+        axisNames: ["CPU_iowait", "Load1"],
+        unique: false,
+        order: "pick",
       },
     });
   });

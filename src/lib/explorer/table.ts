@@ -109,6 +109,47 @@ export function setCell(
   return rows.map((row, at) => (at === index ? { ...row, [key]: value } : row));
 }
 
+/** The empty value a cell of this column starts on: a row the user is about to fill. */
+export function blankCell(column: NdmspcTableColumn): unknown {
+  switch (cellType(column)) {
+    case "boolean":
+      return false;
+    case "number":
+    case "integer":
+      return 0;
+    default:
+      return "";
+  }
+}
+
+/** A row with every column at its empty value — what "+" adds. */
+export function blankRow(columns: NdmspcTableColumn[]): Record<string, unknown> {
+  const row: Record<string, unknown> = {};
+  for (const column of columns) row[column.key] = blankCell(column);
+  return row;
+}
+
+/**
+ * Append an empty row.
+ *
+ * The new row is **blank, not copied**: a table like a run's queries wants a second expression, not a
+ * duplicate of the first that the user must then clear.
+ */
+export function appendRow(
+  rows: Record<string, unknown>[],
+  columns: NdmspcTableColumn[],
+): Record<string, unknown>[] {
+  return [...rows, blankRow(columns)];
+}
+
+/** Drop one row, leaving the others — and their order — alone. */
+export function removeRow(
+  rows: Record<string, unknown>[],
+  index: number,
+): Record<string, unknown>[] {
+  return rows.filter((_, at) => at !== index);
+}
+
 function asObject(value: unknown): Record<string, unknown> | undefined {
   return typeof value === "object" && value !== null && !Array.isArray(value)
     ? (value as Record<string, unknown>)

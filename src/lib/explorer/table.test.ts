@@ -1,6 +1,15 @@
 import { describe, expect, it } from "vitest";
 
-import { cellType, columnsOf, isTable, setCell, toRows } from "./table";
+import {
+  appendRow,
+  blankRow,
+  cellType,
+  columnsOf,
+  isTable,
+  removeRow,
+  setCell,
+  toRows,
+} from "./table";
 
 /** A table property as the server declares it: a label column and an editable checkbox. */
 const table = {
@@ -66,5 +75,36 @@ describe("reading and editing a table", () => {
     const next = setCell(rows, 1, "use", true);
     expect(next[1]).toEqual({ axis: "1: pt", use: true, rebin: 1 });
     expect(next[0]).toEqual(rows[0]);
+  });
+});
+
+describe("adding and removing rows", () => {
+  const queryTable = {
+    type: "array",
+    format: "table",
+    columns: [
+      { key: "query", title: "Query", type: "string" },
+      { key: "table", title: "Table", type: "string" },
+    ],
+    default: [],
+  };
+
+  it("starts a new row blank, not copied from the last", () => {
+    // A run's second query wants a second expression, not a duplicate the user must clear.
+    const columns = columnsOf(queryTable);
+    const rows = appendRow([{ query: "up", table: "a" }], columns);
+    expect(rows).toHaveLength(2);
+    expect(rows[1]).toEqual({ query: "", table: "" });
+    expect(rows[0]).toEqual({ query: "up", table: "a" });
+  });
+
+  it("gives a cell the empty value its type calls for", () => {
+    expect(blankRow(columnsOf(table))).toEqual({ axis: "", use: false, rebin: 0 });
+  });
+
+  it("drops one row and keeps the others in order", () => {
+    const rows = [{ query: "a" }, { query: "b" }, { query: "c" }];
+    expect(removeRow(rows, 1)).toEqual([{ query: "a" }, { query: "c" }]);
+    expect(rows).toHaveLength(3); // the given rows are not mutated
   });
 });
