@@ -359,7 +359,7 @@ function carriedValues(
     if (property === undefined || !isLevels(property) || carried[key] === undefined) continue;
     const axes = axisLabelsOf(property).length;
     if (axes === 0) continue;
-    carried[key] = clampLevels(toLevels(carried[key]), axes, maxItemsFor(property));
+    carried[key] = clampLevels(toLevels(carried[key]), axes, maxItemsFor(property), property);
   }
   return carried;
 }

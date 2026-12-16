@@ -28,10 +28,11 @@
  * `"collapsed": true` and open otherwise. The arguments stay flat — a group is how the form reads, not what the
  * tool takes.
  */
-import { Eye, EyeOff, ListTree, Plus, Trash2, X } from "lucide-react";
+import { Eye, EyeOff, ListTree, Plus, SlidersHorizontal, Trash2, X } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { Button } from "../components/ui/button";
+import { Popover, PopoverContent, PopoverTrigger } from "../components/ui/popover";
 import Disclosure from "../components/common/Disclosure";
 import { Input } from "../components/ui/input";
 import { Label } from "../components/ui/label";
@@ -58,6 +59,7 @@ import {
 import {
   addItem,
   addLevel,
+  binsOf,
   clampLevels,
   freeIndex,
   isLevels,
@@ -66,12 +68,18 @@ import {
   maxItemsFor,
   removeItem,
   removeLevel,
+  rowExtra,
+  rowIsChanged,
+  rowMenuOf,
   setItem,
   toBin,
   toLevels,
   toRow,
+  unavailableChoices,
+  withRowExtra,
   withoutTaken,
 } from "./levels";
+import type { LevelRow, Levels, LevelsRowMenu as LevelsRowMenuSpec } from "./levels";
 import {
   addItem as addListItem,
   isList,
@@ -83,7 +91,7 @@ import {
 import { rootLatex } from "../text/rootLatex";
 import { cn } from "../utils";
 import { stepForValue } from "./stepper";
-import { cellType, columnsOf, isTable, setCell, toRows } from "./table";
+import { appendRow, cellType, columnsOf, isTable, removeRow, setCell, toRows } from "./table";
 import type { NdmspcTableColumn } from "./table";
 
 /** One property of a tool's input schema. */
@@ -1206,8 +1214,26 @@ function TableField({
   const shown = all
     .map((row, index) => ({ row, index }))
     .filter(({ row }) => rowShown(row, property, values));
+  // A table the tool **fills** (`filterBy`) follows another field, so its rows are not the user's to add or
+  // remove; every other table is a list the user edits — a run's several queries, say.
+  const editable = !disabled && property["filterBy"] === undefined;
   if (shown.length === 0) {
-    return <p className="text-[10px] text-muted-foreground">No rows.</p>;
+    return (
+      <div className="flex items-center gap-2 text-[10px] text-muted-foreground">
+        <span>No rows.</span>
+        {editable ? (
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-xs"
+            title="Add a row"
+            onClick={() => onChange(appendRow(all, columns))}
+          >
+            <Plus className="h-3 w-3" />
+          </Button>
+        ) : null}
+      </div>
+    );
   }
   return (
     // `text-[10px]` on the table itself: a cell that carries no size of its own (a read-only word, say)
@@ -1258,6 +1284,49 @@ function TableField({
             ))}
           </div>
         ))}
+        {/* One control column, beside the values: a row is added or dropped here rather than by editing a
+            cell, so no column's own meaning is overloaded. */}
+        {editable ? (
+          <div className="flex flex-col">
+            {/* A blank heading that still occupies a line box, as a boolean column's does: an `sr-only`
+                one has no height, and every row below it then sits a line-height too high — out of step
+                with the inputs beside it. */}
+            <div className="border-b border-border/20 py-1">
+              <span className="block text-[10px]">&nbsp;</span>
+            </div>
+            {shown.map(({ index }, at) => (
+              <div
+                key={index}
+                className={`py-1 ${at < shown.length - 1 ? "border-b border-border/10" : ""}`}
+              >
+                {/* `h-6`, the height of every cell's control: the buttons are then centred on the inputs
+                    they act on rather than a few pixels above them. */}
+                <span className="flex h-6 items-center gap-1">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-xs"
+                    title="Add a row"
+                    onClick={() => onChange(appendRow(all, columns))}
+                  >
+                    <Plus className="h-2.5 w-2.5" />
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-xs"
+                    title="Remove this row"
+                    onClick={() => onChange(removeRow(all, index))}
+                  >
+                    {/* A bin, like every other remove in the forms: a bare ✕ reads as "close this", and a
+                        row is not a thing to close. */}
+                    <Trash2 className="h-2.5 w-2.5" />
+                  </Button>
+                </span>
+              </div>
+            ))}
+          </div>
+        ) : null}
       </div>
     </div>
   );
@@ -1452,9 +1521,11 @@ function LevelsField({
   // Read by the axes this object **has**: an index past them is no option of the list, so a row reaching
   // for one draws only the axes it names (a held step is corrected where it is carried — see `stackOf`, so
   // the value and the row agree).
-  const levels = clampLevels(given, labels.length, maxItems);
+  const levels = clampLevels(given, labels.length, maxItems, property);
   const groupLabel = wordOf(property, "groupLabel", "Levels");
   const itemLabel = wordOf(property, "itemLabel", "Level");
+  /** What a row may carry beside its bins (`stats`, say), or undefined when it carries nothing. */
+  const menu = rowMenuOf(property);
   /** Whether an axis may stand in **one** row only: a navigator's may not (each axis is one level's),
    *  a projection's may (the same axis is legible in several). */
   const unique = property["unique"] === true;
@@ -1465,11 +1536,11 @@ function LevelsField({
   const words = names.length > 0 ? names : undefined;
 
   /** The rows with one of them replaced (the Multi select picks a set; the other rows keep their place). */
-  const withRow = (level: number, items: number[]): number[][] =>
+  const withRow = (level: number, items: number[]): Levels =>
     levels.map((row, at) => (at === level ? items : row));
 
   /** Rows changed, with the axes taken off the others where the tool says the axes are unique. */
-  const keepUnique = (rows: number[][], level: number, taken: number[]): number[][] =>
+  const keepUnique = (rows: Levels, level: number, taken: number[]): Levels =>
     unique ? withoutTaken(rows, level, taken) : rows;
 
   /** Set one bin of a row (the Names and IDs views). */
@@ -1486,7 +1557,7 @@ function LevelsField({
   const total = labels.length;
   const placed = new Set<number>();
   for (const row of levels) {
-    for (const one of row) if (one >= 0 && one < total) placed.add(one);
+    for (const one of binsOf(row)) if (one >= 0 && one < total) placed.add(one);
   }
   const complete = unique && total > 0 && placed.size === total;
 
@@ -1548,7 +1619,8 @@ function LevelsField({
         <p className="text-[10px] text-muted-foreground">{`No ${groupLabel.toLowerCase()} defined in current state.`}</p>
       ) : null}
 
-      {levels.map((items, level) => {
+      {levels.map((row, level) => {
+        const items = binsOf(row);
         // A row the user has not chosen anything for yet (a new projection, say): nothing of it names an
         // axis, so it is marked rather than quietly sent as no projection at all.
         const unset = labels.length > 0 && !items.some((one) => one >= 0 && one < labels.length);
@@ -1668,6 +1740,17 @@ function LevelsField({
                 <Plus className="h-2.5 w-2.5" />
               </Button>
             ) : null}
+            {menu !== undefined ? (
+              <LevelsRowMenu
+                menu={menu}
+                row={row}
+                // What the property says this row cannot use yet — the tool's own words (`needsBins`), so
+                // the editor holds no knowledge of what a choice means, only of what the tool allows.
+                unavailable={unavailableChoices(menu, items.length)}
+                disabled={disabled}
+                onChange={(next) => onChange(withRowExtra(menu, levels, level, next))}
+              />
+            ) : null}
             <Button
               type="button"
               variant="ghost"
@@ -1683,6 +1766,109 @@ function LevelsField({
         );
       })}
     </div>
+  );
+}
+
+/**
+ * A levels row's own menu: a button at the end of the row opening a multiselect of what the row may carry
+ * beside its bins (`rowMenu`).
+ *
+ * The property owns every word of it — the title, the choices, and which choices a row of this many bins
+ * cannot use (`needsBins`, passed as `unavailable`). The editor knows nothing about what a choice means,
+ * so the same control serves a projection's statistics, a fit's parameters, or anything else a tool wants
+ * a row to remember.
+ */
+function LevelsRowMenu({
+  menu,
+  row,
+  unavailable,
+  disabled,
+  onChange,
+}: {
+  menu: LevelsRowMenuSpec;
+  row: LevelRow;
+  /** The choices this row cannot use yet — greyed, and not offered. */
+  unavailable: string[];
+  disabled: boolean;
+  onChange: (value: unknown[]) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const chosen = rowExtra(menu, row);
+  const changed = rowIsChanged(menu, row);
+  // The choices are the property's own. One already chosen stays chosen and is drawn as it is, so a value
+  // the tool does honour is never silently dropped; one the row cannot use yet is greyed and cannot be
+  // picked until the row has the bins it needs.
+  const options = menu.enum ?? [];
+
+  const pick = (next: string[]): void => onChange(next);
+
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-xs"
+          disabled={disabled}
+          aria-label={menu.title}
+          title={
+            changed
+              ? `${menu.title}: ${chosen.join(", ")}`
+              : `${menu.title} (default: ${menu.default.join(", ")})`
+          }
+          data-tour="field:levels:menu"
+          className={cn("relative text-muted-foreground", changed && "text-primary")}
+        >
+          <SlidersHorizontal className="h-2.5 w-2.5" />
+          {changed ? (
+            <span className="absolute top-0 right-0 size-1 rounded-full bg-primary" />
+          ) : null}
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent align="end" className="w-64 p-2">
+        <p className="mb-1 text-[9px] font-bold tracking-wide text-muted-foreground uppercase">
+          {menu.title}
+        </p>
+        {menu.description === "" ? null : (
+          <p className="mb-1.5 text-[9px] text-muted-foreground">{menu.description}</p>
+        )}
+        {options.length === 0 ? (
+          <p className="text-[10px] text-muted-foreground">No choices.</p>
+        ) : (
+          <div className="flex flex-col gap-0.5">
+            {options.map((option) => {
+              const off = unavailable.includes(option);
+              const on = chosen.includes(option);
+              return (
+                <label
+                  key={option}
+                  className={cn(
+                    "flex items-center gap-1.5 rounded-sm px-1 py-0.5 text-[10px]",
+                    off && !on ? "text-muted-foreground/60" : "text-foreground",
+                  )}
+                  title={off && !on ? `${option} is not available for this row yet` : option}
+                >
+                  <input
+                    type="checkbox"
+                    className="size-3.5 accent-primary"
+                    checked={on}
+                    disabled={disabled || (off && !on)}
+                    onChange={(event) =>
+                      pick(
+                        event.target.checked
+                          ? [...chosen, option]
+                          : chosen.filter((one) => one !== option),
+                      )
+                    }
+                  />
+                  {option}
+                </label>
+              );
+            })}
+          </div>
+        )}
+      </PopoverContent>
+    </Popover>
   );
 }
 

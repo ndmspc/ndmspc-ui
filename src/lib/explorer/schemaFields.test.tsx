@@ -5,8 +5,13 @@
  * `format:"range"` is the case that shipped wrong once: its value is an object, and the generic
  * `object → JSON box` branch used to run before the range branch, so the picker never appeared. The test
  * pins the precedence — a range is a picker, not a JSON box.
+ *
+ * jsdom, because one of these clicks a button: a rendered string cannot tell a live control from a dead
+ * one (see the `+` of a levels field at the end).
  */
+// @vitest-environment jsdom
 import { renderToStaticMarkup } from "react-dom/server";
+import { createRoot } from "react-dom/client";
 import { describe, expect, it } from "vitest";
 
 import SchemaFields from "./schemaFields";
@@ -414,5 +419,180 @@ describe("a levels field against the object's axes", () => {
 
     expect(html).toContain(">Farm<");
     expect(html).not.toContain("Farm, 1");
+  });
+});
+
+describe("a levels row's own menu", () => {
+  const withMenu = {
+    type: "object",
+    properties: {
+      levels: {
+        type: "array",
+        format: "levels",
+        title: "Projections",
+        axisLabels: ["Farm"],
+        items: { type: "array", items: { type: "integer" } },
+        rowMenu: {
+          key: "stats",
+          title: "Statistics",
+          description: "What each bin keeps.",
+          items: { type: "string", enum: ["entries", "mean"] },
+          default: ["entries"],
+        },
+      },
+    },
+  };
+
+  it("draws the menu button when the property declares one", () => {
+    const html = renderToStaticMarkup(
+      <SchemaFields schema={withMenu} values={{ levels: [[0]] }} onChange={() => {}} />,
+    );
+    // The trigger is the only control carrying the menu's own title as its label.
+    expect(html).toContain('aria-label="Statistics"');
+  });
+
+  it("draws no menu when it declares none, so every other levels field is untouched", () => {
+    const plain = {
+      type: "object",
+      properties: {
+        levels: {
+          type: "array",
+          format: "levels",
+          title: "Levels",
+          axisLabels: ["Farm"],
+          items: { type: "array", items: { type: "integer" } },
+        },
+      },
+    };
+    const html = renderToStaticMarkup(
+      <SchemaFields schema={plain} values={{ levels: [[0]] }} onChange={() => {}} />,
+    );
+    expect(html).not.toContain("Statistics");
+    expect(html).not.toContain("field:levels:menu");
+  });
+});
+
+/**
+ * The `+` of a levels field, clicked for real.
+ *
+ * Every other test here renders static markup, which cannot tell a working button from a dead one — and
+ * this button *was* dead: a new row of a non-unique field starts on the not-chosen marker (`-1`), and
+ * `clampLevels` filtered it away, so the row vanished in the same tick it was added. That is invisible to
+ * a markup assertion and to a pure-function test of `clampLevels` alone — it takes a click to see.
+ */
+describe("adding a row to a non-unique levels field", () => {
+  const PROJECTIONS = {
+    type: "object",
+    properties: {
+      projections: {
+        type: "array",
+        title: "Projections",
+        items: { type: "array", items: { type: "integer" } },
+        axisLabels: ["CPU_iowait", "Load1"],
+        axisNames: ["CPU_iowait", "Load1"],
+        groupLabel: "Projections",
+        itemLabel: "Projection",
+        unique: false,
+        order: "pick",
+        default: [],
+      },
+    },
+  };
+
+  it("keeps the row it just added", async () => {
+    let latest: Record<string, unknown> = { projections: [] };
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+
+    // React 19 exposes `act` only in a test build, so the root is driven by hand and flushed a microtask.
+    const root = createRoot(host);
+    const render = (values: Record<string, unknown>) =>
+      root.render(
+        <SchemaFields
+          schema={PROJECTIONS}
+          values={values}
+          onChange={(next) => {
+            latest = next;
+            render(next);
+          }}
+        />,
+      );
+
+    render(latest);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    const plus = [...host.querySelectorAll("button")].find(
+      (one) => one.title === "Add a projection",
+    );
+    expect(plus).toBeTruthy();
+    plus!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    // The marker, not a real index: nothing is picked on the user's behalf.
+    expect(latest["projections"]).toEqual([[-1]]);
+    // And it is drawn, not only held.
+    expect(host.textContent).toContain("Projection 1");
+    root.unmount();
+  });
+
+  it("adds a query row to a table, and can drop it again", async () => {
+    // The run's `queries` table: a user types a second expression rather than only editing defaults.
+    const QUERIES = {
+      type: "object",
+      order: ["queries"],
+      properties: {
+        queries: {
+          type: "array",
+          format: "table",
+          title: "More queries",
+          columns: [
+            { key: "query", title: "Query", type: "string" },
+            { key: "table", title: "Table", type: "string" },
+          ],
+          default: [],
+        },
+      },
+    };
+
+    let latest: Record<string, unknown> = { queries: [] };
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+
+    const root = createRoot(host);
+    const render = (values: Record<string, unknown>) =>
+      root.render(
+        <SchemaFields
+          schema={QUERIES}
+          values={values}
+          onChange={(next) => {
+            latest = next;
+            render(next);
+          }}
+        />,
+      );
+
+    render(latest);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    // "No rows." still offers the way out of it.
+    expect(host.textContent).toContain("No rows.");
+    const add = [...host.querySelectorAll("button")].find((one) => one.title === "Add a row");
+    expect(add).toBeTruthy();
+    add!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(latest["queries"]).toEqual([{ query: "", table: "" }]);
+    expect(host.textContent).toContain("Query");
+
+    // And the row can go again.
+    const drop = [...host.querySelectorAll("button")].find(
+      (one) => one.title === "Remove this row",
+    );
+    expect(drop).toBeTruthy();
+    drop!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(latest["queries"]).toEqual([]);
+
+    root.unmount();
   });
 });
